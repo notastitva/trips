@@ -1,23 +1,18 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  sanitizeBookingItem,
+  sanitizeTripDefinition,
+  type BookingItem,
+  type TripDefinition,
+} from '../src/shared/tripModel.ts';
+import { buildOfflineTripDefinition, inferDateRangeAndLegs } from '../src/shared/tripPlannerEngine.ts';
 
 const MODEL_NAME = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
-const ALLOWED_MODES = new Set(['expense', 'wallet_scan']);
+const ALLOWED_MODES = new Set(['expense', 'wallet_scan', 'booking_parse', 'generate_trip_plan']);
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_WALLET_DOC_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
-const ALLOWED_WALLET_KEYS = new Set([
-  'pnr_del_gox',
-  'pnr_gox_agx',
-  'pnr_return',
-  'permit_number',
-  'goa_stay',
-  'boat_coord',
-  'agatti_port',
-  'fly91_desk',
-]);
-const ALLOWED_MASTER_CHECK_IDS = new Set(['mc_1', 'mc_2', 'mc_3', 'mc_4', 'mc_5']);
-const ALLOWED_PAY_MODES = new Set(['prepaid', 'goa_upi', 'island_cash']);
 const ALLOWED_SLOTS = new Set(['Morning', 'Afternoon', 'Evening', 'Night']);
-const ALLOWED_TAGS = new Set(['cafes', 'sunset', 'nightlife', 'scuba', 'bioluminescence']);
+const ALLOWED_SPLIT_MODES = new Set(['equal', 'selected', 'exact', 'shares']);
 const MAX_IMAGE_BASE64_CHARS = 3_600_000;
 const MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024;
 
@@ -153,7 +148,7 @@ function formatGeminiError(err: unknown): AiHandlerResult {
     return {
       status: 403,
       body: {
-        error: 'Document/receipt extraction key was rejected. Check GEMINI_API_KEY in server environment variables.',
+        error: 'AI API key was rejected. Check GEMINI_API_KEY in server environment variables.',
       },
     };
   }
@@ -169,14 +164,14 @@ function formatGeminiError(err: unknown): AiHandlerResult {
     return {
       status: 404,
       body: {
-        error: 'Extraction model is temporarily unavailable. Please try again shortly.',
+        error: 'AI model is temporarily unavailable. Please try again shortly.',
       },
     };
   }
   return {
     status: 502,
     body: {
-      error: 'Could not extract details right now. Please check your connection and try again.',
+      error: 'Could not reach AI service right now. You can continue offline anytime.',
     },
   };
 }
@@ -187,7 +182,7 @@ export async function handleAiRequest(payload: unknown): Promise<AiHandlerResult
   }
 
   const reqObj = payload as Record<string, unknown>;
-  const mode = clampText(reqObj.mode, 24);
+  const mode = clampText(reqObj.mode, 32);
   if (!ALLOWED_MODES.has(mode)) {
     return { status: 400, body: { error: 'Unsupported extraction mode.' } };
   }
@@ -197,69 +192,85 @@ export async function handleAiRequest(payload: unknown): Promise<AiHandlerResult
     return {
       status: 503,
       body: {
-        error: 'Auto-extraction is not configured on this host yet. You can still save documents offline or enter details manually.',
+        error: 'AI assistant is not configured on this host yet. You can still plan everything offline and enter details manually.',
       },
     };
   }
 
   try {
-    if (mode === 'expense') {
-      return await runExpenseLogger(ai, reqObj);
-    }
-    return await runWalletScan(ai, reqObj);
+    if (mode === 'expense') return await runExpenseLogger(ai, reqObj);
+    if (mode === 'wallet_scan') return await runWalletScan(ai, reqObj);
+    if (mode === 'booking_parse') return await runBookingParse(ai, reqObj);
+    return await runGenerateTripPlan(ai, reqObj);
   } catch (err) {
     return formatGeminiError(err);
   }
 }
 
+function validateDocPart(
+  rawDoc: unknown,
+  allowedMimes: Set<string>,
+  label: string
+): { part: { inlineData: { mimeType: string; data: string } } | null; error?: string } {
+  if (!rawDoc || typeof rawDoc !== 'object') return { part: null };
+  const obj = rawDoc as { mimeType?: unknown; data?: unknown };
+  const mimeType = clampText(obj.mimeType, 60).toLowerCase();
+  const base64Data = String(obj.data || '').trim();
+  if (!allowedMimes.has(mimeType)) {
+    return { part: null, error: `Please upload a JPG, PNG, WebP${allowedMimes.has('application/pdf') ? ', or PDF' : ''} ${label}.` };
+  }
+  if (!base64Data || base64Data.length > MAX_IMAGE_BASE64_CHARS || !/^[A-Za-z0-9+/=]+$/.test(base64Data)) {
+    return { part: null, error: `${label} is invalid or too large (keep files under 2.5 MB).` };
+  }
+  return { part: { inlineData: { mimeType, data: base64Data } } };
+}
+
 async function runExpenseLogger(ai: GoogleGenAI, reqObj: Record<string, unknown>): Promise<AiHandlerResult> {
   const note = clampText(reqObj.note, 600);
-  const rawImage = reqObj.image as { mimeType?: unknown; data?: unknown } | undefined;
-  let imagePart: { inlineData: { mimeType: string; data: string } } | null = null;
-
-  if (rawImage && typeof rawImage === 'object') {
-    const mimeType = clampText(rawImage.mimeType, 40).toLowerCase();
-    const base64Data = String(rawImage.data || '').trim();
-    if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-      return { status: 400, body: { error: 'Please upload a JPG, PNG, or WebP receipt photo.' } };
-    }
-    if (!base64Data || base64Data.length > MAX_IMAGE_BASE64_CHARS || !/^[A-Za-z0-9+/=]+$/.test(base64Data)) {
-      return { status: 400, body: { error: 'Receipt image is invalid or too large. Please try a smaller photo.' } };
-    }
-    imagePart = {
-      inlineData: {
-        mimeType,
-        data: base64Data,
-      },
-    };
-  }
-
+  const { part: imagePart, error: imgErr } = validateDocPart(reqObj.image, ALLOWED_MIME_TYPES, 'receipt photo');
+  if (imgErr) return { status: 400, body: { error: imgErr } };
   if (!note && !imagePart) {
     return { status: 400, body: { error: 'Type an expense note or attach a receipt photo first.' } };
   }
 
-  const rawCatalog = Array.isArray(reqObj.catalog) ? reqObj.catalog.slice(0, 80) : [];
+  const totalDays = safeInt(reqObj.totalDays, 1, 60, 14);
+  const activeDay = safeInt(reqObj.activeDay, 1, totalDays, 1);
+  const tripSummary = clampText(reqObj.tripSummary, 200) || 'Multi-location trip in India';
+
+  const rawTravelers = Array.isArray(reqObj.travelers) ? reqObj.travelers.slice(0, 20) : [];
+  const travelers = rawTravelers
+    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+    .map((t) => ({ id: clampText(t.id, 40), name: clampText(t.name, 40) }))
+    .filter((t) => Boolean(t.id && t.name));
+  const validTravelerIds = new Set(travelers.map((t) => t.id));
+
+  const rawModes = Array.isArray(reqObj.paymentModes) ? reqObj.paymentModes.slice(0, 8) : ['prepaid', 'upi_card', 'cash'];
+  const paymentModes = rawModes.map((m) => clampText(m, 24)).filter(Boolean);
+  const allowedPaySet = new Set(paymentModes);
+
+  const rawCatalog = Array.isArray(reqObj.catalog) ? reqObj.catalog.slice(0, 100) : [];
   const catalog = rawCatalog
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((item) => ({
       id: clampText(item.id, 40),
-      day: safeInt(item.day, 0, 8, 1),
+      day: safeInt(item.day, 0, totalDays, 1),
       title: clampText(item.title, 120),
-      est: safeInt(item.est, 0, 1000000, 0),
+      est: safeInt(item.est, 0, 10_000_000, 0),
     }))
     .filter((item) => Boolean(item.id && item.title));
-
   const validIds = new Set(catalog.map((c) => c.id));
-  const activeDay = safeInt(reqObj.activeDay, 1, 8, 1);
 
   const promptText =
-    'Extract one trip expense in Indian Rupees (INR) for a North Goa (Days 1–3) & Lakshadweep (Days 4–8) trip.\n' +
-    'Current active day: Day ' + activeDay + '.\n' +
-    'User note: ' + (note || '(Receipt photo attached with no text note)') + '\n' +
-    'Existing itinerary stops & fixed stays catalog (use exact id in matchedItemId ONLY if clearly the same place/expense; otherwise return empty string ""):\n' +
-    JSON.stringify(catalog) + '\n\n' +
-    'Payment mode rules: "prepaid" for flights/hotels/permits/online bookings, "goa_upi" for Goa cafes/restaurants/taxis/UPI/card, "island_cash" for Agatti/Bangaram/Thinnakara island boats/scuba/tips/cash.\n' +
-    'Return clean JSON matching the schema. Round amount to nearest whole rupee integer.';
+    `Extract one trip expense in Indian Rupees (INR) for: ${tripSummary}.\n` +
+    `Active day: Day ${activeDay} of ${totalDays}.\n` +
+    `Travelers: ${JSON.stringify(travelers)}\n` +
+    `Payment modes allowed: ${paymentModes.join(', ')}\n` +
+    `User note: ${note || '(Receipt photo attached with no text note)'}\n` +
+    'Existing stops/stays catalog (match matchedItemId ONLY if clearly the same item; else ""):\n' +
+    JSON.stringify(catalog) +
+    '\nIf the note says who paid (e.g. "paid by Priya"), set paidByTravelerId to that traveler id. ' +
+    'If it specifies who it was for (e.g. "for Rohan and Aman" — even excluding the payer), set splitMode="selected" and participantIds to those exact ids. ' +
+    'Otherwise set splitMode="equal" and leave participantIds empty.';
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
   if (imagePart) parts.push(imagePart);
@@ -271,23 +282,26 @@ async function runExpenseLogger(ai: GoogleGenAI, reqObj: Record<string, unknown>
       contents: { parts },
       config: {
         systemInstruction:
-          'You are an accurate receipt and travel expense parser. Extract the total grand amount in INR, best payment mode, and match to an existing stop ID when confident. Be concise and factual.',
+          'You are an accurate travel receipt and group expense parser. Extract total INR amount, payment mode, category, payer, and split participants accurately. Be concise and factual.',
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            amount: { type: Type.INTEGER, description: 'Total expense amount in INR (whole number >= 0).' },
-            paymentMode: { type: Type.STRING, description: 'One of prepaid, goa_upi, island_cash.' },
-            matchedItemId: { type: Type.STRING, description: 'Exact catalog id if matched, else empty string.' },
-            suggestedDay: { type: Type.INTEGER, description: 'Best day number 1 to 8.' },
-            title: { type: Type.STRING, description: 'Clean short vendor or expense title (max 80 chars).' },
-            slot: { type: Type.STRING, description: 'One of Morning, Afternoon, Evening, Night.' },
-            tag: { type: Type.STRING, description: 'One of cafes, sunset, nightlife, scuba, bioluminescence.' },
-            note: { type: Type.STRING, description: 'Optional brief bill detail or items ordered (max 180 chars).' },
-            confidenceNote: { type: Type.STRING, description: 'One short sentence explaining what was read.' },
+            amount: { type: Type.INTEGER },
+            paymentMode: { type: Type.STRING },
+            category: { type: Type.STRING, description: 'One of stays, flights, dining, activities, extras.' },
+            matchedItemId: { type: Type.STRING },
+            suggestedDay: { type: Type.INTEGER },
+            title: { type: Type.STRING },
+            slot: { type: Type.STRING },
+            paidByTravelerId: { type: Type.STRING },
+            splitMode: { type: Type.STRING, description: 'One of equal, selected.' },
+            participantIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+            note: { type: Type.STRING },
+            confidenceNote: { type: Type.STRING },
           },
-          required: ['amount', 'paymentMode', 'matchedItemId', 'suggestedDay', 'title', 'slot', 'tag', 'note', 'confidenceNote'],
+          required: ['amount', 'paymentMode', 'category', 'matchedItemId', 'suggestedDay', 'title', 'slot', 'paidByTravelerId', 'splitMode', 'participantIds', 'note', 'confidenceNote'],
         },
       },
     })
@@ -295,22 +309,29 @@ async function runExpenseLogger(ai: GoogleGenAI, reqObj: Record<string, unknown>
 
   const parsed = safeParseJson(response.text);
   const matchedRaw = clampText(parsed.matchedItemId, 40);
-  const paymentRaw = clampText(parsed.paymentMode, 20);
+  const paymentRaw = clampText(parsed.paymentMode, 24);
   const slotRaw = clampText(parsed.slot, 20);
-  const tagRaw = clampText(parsed.tag, 24);
-  const suggestedDay = safeInt(parsed.suggestedDay, 1, 8, activeDay);
+  const paidByRaw = clampText(parsed.paidByTravelerId, 40);
+  const splitModeRaw = clampText(parsed.splitMode, 16);
+  const participantIds = (Array.isArray(parsed.participantIds) ? parsed.participantIds : [])
+    .map((id) => clampText(id, 40))
+    .filter((id) => validTravelerIds.has(id));
+  const categoryRaw = clampText(parsed.category, 24);
 
   return {
     status: 200,
     body: {
       expense: {
-        amount: safeInt(parsed.amount, 0, 1000000, 0),
-        paymentMode: ALLOWED_PAY_MODES.has(paymentRaw) ? paymentRaw : (suggestedDay >= 4 ? 'island_cash' : 'goa_upi'),
+        amount: safeInt(parsed.amount, 0, 50_000_000, 0),
+        paymentMode: allowedPaySet.has(paymentRaw) ? paymentRaw : paymentModes[0] || 'upi_card',
+        category: ['stays', 'flights', 'dining', 'activities', 'extras'].includes(categoryRaw) ? categoryRaw : 'extras',
         matchedItemId: validIds.has(matchedRaw) ? matchedRaw : '',
-        suggestedDay,
+        suggestedDay: safeInt(parsed.suggestedDay, 1, totalDays, activeDay),
         title: clampText(parsed.title, 100) || 'Trip Expense',
         slot: ALLOWED_SLOTS.has(slotRaw) ? slotRaw : 'Afternoon',
-        tag: ALLOWED_TAGS.has(tagRaw) ? tagRaw : 'cafes',
+        paidByTravelerId: validTravelerIds.has(paidByRaw) ? paidByRaw : travelers[0]?.id || '',
+        splitMode: ALLOWED_SPLIT_MODES.has(splitModeRaw) && participantIds.length ? splitModeRaw : 'equal',
+        participantIds,
         note: clampText(parsed.note, 200),
         confidenceNote: clampText(parsed.confidenceNote, 180) || 'Extracted from your input.',
       },
@@ -319,60 +340,36 @@ async function runExpenseLogger(ai: GoogleGenAI, reqObj: Record<string, unknown>
 }
 
 async function runWalletScan(ai: GoogleGenAI, reqObj: Record<string, unknown>): Promise<AiHandlerResult> {
-  const pastedText = clampText(reqObj.text, 2500);
-  const rawDoc = reqObj.document as { mimeType?: unknown; data?: unknown } | undefined;
-  let docPart: { inlineData: { mimeType: string; data: string } } | null = null;
-
-  if (rawDoc && typeof rawDoc === 'object') {
-    const mimeType = clampText(rawDoc.mimeType, 60).toLowerCase();
-    const base64Data = String(rawDoc.data || '').trim();
-    if (!ALLOWED_WALLET_DOC_MIME_TYPES.has(mimeType)) {
-      return { status: 400, body: { error: 'Please upload a JPG, PNG, WebP image, or a PDF ticket/permit.' } };
-    }
-    if (!base64Data || base64Data.length > MAX_IMAGE_BASE64_CHARS || !/^[A-Za-z0-9+/=]+$/.test(base64Data)) {
-      return { status: 400, body: { error: 'Document is invalid or too large (keep PDFs under 2.5 MB or upload a screenshot).' } };
-    }
-    docPart = {
-      inlineData: {
-        mimeType,
-        data: base64Data,
-      },
-    };
-  }
-
+  const pastedText = clampText(reqObj.text, 3000);
+  const { part: docPart, error: docErr } = validateDocPart(reqObj.document, ALLOWED_WALLET_DOC_MIME_TYPES, 'document');
+  if (docErr) return { status: 400, body: { error: docErr } };
   if (!pastedText && !docPart) {
     return { status: 400, body: { error: 'Attach a ticket/permit photo or PDF first.' } };
   }
 
-  const rawCurrent = reqObj.currentWallet;
-  const currentWallet: Record<string, string> = {};
-  if (rawCurrent && typeof rawCurrent === 'object' && !Array.isArray(rawCurrent)) {
-    const curObj = rawCurrent as Record<string, unknown>;
-    for (const key of ALLOWED_WALLET_KEYS) {
-      const val = clampText(curObj[key], 180);
-      if (val) currentWallet[key] = val;
-    }
-  }
+  const rawFields = Array.isArray(reqObj.walletFields) ? reqObj.walletFields.slice(0, 28) : [];
+  const allowedFields = rawFields
+    .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+    .map((f) => ({ key: clampText(f.key, 40), label: clampText(f.label, 80) }))
+    .filter((f) => Boolean(f.key && f.label));
+  const allowedKeys = new Set(allowedFields.map((f) => f.key));
 
+  const rawChecks = Array.isArray(reqObj.masterChecks) ? reqObj.masterChecks.slice(0, 20) : [];
+  const masterChecks = rawChecks
+    .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+    .map((c) => ({ id: clampText(c.id, 40), text: clampText(c.text, 120) }))
+    .filter((c) => Boolean(c.id && c.text));
+  const allowedCheckIds = new Set(masterChecks.map((c) => c.id));
+
+  const tripSummary = clampText(reqObj.tripSummary, 200) || 'Trip';
   const promptText =
-    'Extract booking, flight, hotel, permit, and coordinator contact details for a North Goa (Days 1–3) & Lakshadweep (Days 4–8) trip.\n\n' +
-    'Target Booking Wallet keys (ONLY emit keys clearly found in the attached document or pasted text; NEVER guess or invent values):\n' +
-    '- pnr_del_gox: Outbound Delhi (DEL) to Goa Mopa (GOX) flight PNR & flight number.\n' +
-    '- pnr_gox_agx: Outbound Goa Mopa (GOX) to Agatti (AGX) FLY91 PNR.\n' +
-    '- pnr_return: Return flights AGX -> GOX and/or GOX -> DEL. If currentWallet already has one return leg PNR and this document has the other, merge both cleanly.\n' +
-    '- permit_number: Lakshadweep Entry Permit number/ID (include listed islands briefly if helpful).\n' +
-    '- goa_stay: North Goa hotel/villa/boutique stay name, area/address, and booking ref if shown.\n' +
-    '- boat_coord: Agatti / Bangaram speedboat coordinator or resort transfer contact name + phone number.\n' +
-    '- agatti_port: Agatti Port Control or resort emergency phone number.\n' +
-    '- fly91_desk: FLY91 airline customer desk / station phone number.\n\n' +
-    'Optional Pre-Trip Checklist ID (return "" if not clearly confirmed by this document):\n' +
-    '- mc_1: Book 2N Bangaram/Thinnakara\n' +
-    '- mc_2: Book 2N Agatti full-board + scuba slot\n' +
-    '- mc_3: Book 3N North Goa stay\n' +
-    '- mc_4: Book flights\n' +
-    '- mc_5: Apply for Lakshadweep Entry Permit\n\n' +
-    'Current saved wallet values (for safe merging only): ' + JSON.stringify(currentWallet) + '\n' +
-    'Optional text: ' + (pastedText || '(None — read from attached document)');
+    `Extract booking, PNR, stay address, permit, and contact details for: ${tripSummary}.\n\n` +
+    'Target wallet fields (ONLY emit exact keys clearly found; NEVER guess or invent values):\n' +
+    JSON.stringify(allowedFields) +
+    '\n\nOptional Pre-Trip checklist IDs (return "" if not confirmed):\n' +
+    JSON.stringify(masterChecks) +
+    '\n\nOptional pasted text:\n' +
+    (pastedText || '(None — read from attached document)');
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
   if (docPart) parts.push(docPart);
@@ -384,25 +381,24 @@ async function runWalletScan(ai: GoogleGenAI, reqObj: Record<string, unknown>): 
       contents: { parts },
       config: {
         systemInstruction:
-          'You are an exact, zero-hallucination travel document extractor. Read flight e-tickets, hotel vouchers, Lakshadweep permits, and booking screenshots with high precision. Format phone numbers cleanly and keep each extracted value concise and ready at an airport desk. If scanning a permit, note in documentCheck whether Agatti, Bangaram, and Thinnakara are all listed. Never fabricate missing PNRs or phone numbers.',
+          'You are an exact, zero-hallucination travel document extractor. Read flight/train/bus/ferry tickets, hotel vouchers, permits, and booking screenshots accurately. Never invent missing PNRs or phone numbers.',
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            documentType: { type: Type.STRING, description: 'Short label like Boarding Pass, Flight E-Ticket, Permit, or Hotel Voucher.' },
-            summary: { type: Type.STRING, description: 'One short sentence explaining what was detected.' },
-            documentCheck: { type: Type.STRING, description: 'Optional concise check (e.g. permit island coverage), or empty string.' },
-            suggestedMasterCheckId: { type: Type.STRING, description: 'One of mc_1..mc_5 if confirmed, else empty string.' },
+            documentType: { type: Type.STRING },
+            summary: { type: Type.STRING },
+            documentCheck: { type: Type.STRING },
+            suggestedMasterCheckId: { type: Type.STRING },
             fields: {
               type: Type.ARRAY,
-              description: 'Zero or more extracted Booking Wallet updates.',
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  key: { type: Type.STRING, description: 'Exact wallet key from the allowed list.' },
-                  value: { type: Type.STRING, description: 'Clean extracted value (max 160 chars).' },
-                  note: { type: Type.STRING, description: 'Brief detail such as flight time or check-in date (max 100 chars).' },
+                  key: { type: Type.STRING },
+                  value: { type: Type.STRING },
+                  note: { type: Type.STRING },
                 },
                 required: ['key', 'value', 'note'],
               },
@@ -415,34 +411,355 @@ async function runWalletScan(ai: GoogleGenAI, reqObj: Record<string, unknown>): 
   );
 
   const parsed = safeParseJson(response.text);
-  const rawFields = Array.isArray(parsed.fields) ? parsed.fields.slice(0, 8) : [];
-  const seenKeys = new Set<string>();
+  const rawOutFields = Array.isArray(parsed.fields) ? parsed.fields.slice(0, 12) : [];
+  const seen = new Set<string>();
   const fields: Array<{ key: string; value: string; note: string }> = [];
 
-  for (const item of rawFields) {
+  for (const item of rawOutFields) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
-    const key = clampText(obj.key, 32);
+    const key = clampText(obj.key, 40);
     const value = clampText(obj.value, 180);
     const note = clampText(obj.note, 120);
-    if (!ALLOWED_WALLET_KEYS.has(key) || !value || seenKeys.has(key)) continue;
-    seenKeys.add(key);
+    if ((allowedKeys.size && !allowedKeys.has(key)) || !value || seen.has(key)) continue;
+    seen.add(key);
     fields.push({ key, value, note });
   }
 
-  const checkIdRaw = clampText(parsed.suggestedMasterCheckId, 16);
-
+  const checkRaw = clampText(parsed.suggestedMasterCheckId, 40);
   return {
     status: 200,
     body: {
       scan: {
         documentType: clampText(parsed.documentType, 60) || 'Booking Document',
-        summary: clampText(parsed.summary, 220) || (fields.length ? 'Extracted booking details ready to apply.' : 'Saved offline — no booking fields were detected in this file.'),
+        summary: clampText(parsed.summary, 220) || (fields.length ? 'Extracted booking details ready to save.' : 'Saved offline — no booking fields were detected.'),
         documentCheck: clampText(parsed.documentCheck, 240),
-        suggestedMasterCheckId: ALLOWED_MASTER_CHECK_IDS.has(checkIdRaw) ? checkIdRaw : '',
+        suggestedMasterCheckId: allowedCheckIds.has(checkRaw) ? checkRaw : '',
         fields,
       },
     },
+  };
+}
+
+async function runBookingParse(ai: GoogleGenAI, reqObj: Record<string, unknown>): Promise<AiHandlerResult> {
+  const pastedText = clampText(reqObj.text, 6000);
+  const { part: docPart, error: docErr } = validateDocPart(reqObj.document, ALLOWED_WALLET_DOC_MIME_TYPES, 'booking file');
+  if (docErr) return { status: 400, body: { error: docErr } };
+  if (!pastedText && !docPart) {
+    return { status: 400, body: { error: 'Attach a ticket/voucher file or paste booking details first.' } };
+  }
+
+  const promptText =
+    'Extract ALL travel bookings (flights, trains, buses, ferries/boats, cabs, hotels/stays, permits, pre-booked activities) found in the attached document or text.\n' +
+    'Return dates strictly in YYYY-MM-DD format and times in 24h HH:MM format when present (else empty string "").\n' +
+    'Cost must be total INR whole integer if shown (else 0). Set prepaid=true if confirmed/booked.\n' +
+    'For stays, set date=check-in date, endDate=check-out date, destination=city/island name.\n' +
+    'For flights/trains/buses/ferries, set from=origin city/code, to=destination city/code, destination=destination city name.\n' +
+    'Do NOT invent dates, PNRs, or prices that are not present.\n\n' +
+    'Text (if provided):\n' +
+    (pastedText || '(Read from attached document)');
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  if (docPart) parts.push(docPart);
+  parts.push({ text: promptText });
+
+  const response = await generateWithRetry(() =>
+    ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: { parts },
+      config: {
+        systemInstruction:
+          'You are a precise travel booking parser. Extract every flight, train, bus, ferry, stay, or permit from tickets, vouchers, or confirmation emails without hallucinating missing fields.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            bookings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  type: { type: Type.STRING, description: 'flight, train, bus, ferry, cab, stay, permit, activity, or other' },
+                  label: { type: Type.STRING },
+                  provider: { type: Type.STRING },
+                  pnr: { type: Type.STRING },
+                  from: { type: Type.STRING },
+                  to: { type: Type.STRING },
+                  destination: { type: Type.STRING },
+                  date: { type: Type.STRING, description: 'YYYY-MM-DD or ""' },
+                  endDate: { type: Type.STRING, description: 'YYYY-MM-DD or ""' },
+                  startTime: { type: Type.STRING, description: 'HH:MM or ""' },
+                  endTime: { type: Type.STRING, description: 'HH:MM or ""' },
+                  address: { type: Type.STRING },
+                  baggageNote: { type: Type.STRING },
+                  transferNote: { type: Type.STRING },
+                  cost: { type: Type.INTEGER },
+                  prepaid: { type: Type.BOOLEAN },
+                },
+                required: ['type', 'label', 'provider', 'pnr', 'from', 'to', 'destination', 'date', 'endDate', 'startTime', 'endTime', 'address', 'baggageNote', 'transferNote', 'cost', 'prepaid'],
+              },
+            },
+          },
+          required: ['summary', 'bookings'],
+        },
+      },
+    })
+  );
+
+  const parsed = safeParseJson(response.text);
+  const rawBookings = Array.isArray(parsed.bookings) ? parsed.bookings.slice(0, 20) : [];
+  const bookings: BookingItem[] = [];
+  for (const item of rawBookings) {
+    const clean = sanitizeBookingItem(item);
+    if (clean) bookings.push(clean);
+  }
+
+  return {
+    status: 200,
+    body: {
+      summary: clampText(parsed.summary, 240) || `Found ${bookings.length} booking${bookings.length === 1 ? '' : 's'}.`,
+      bookings,
+    },
+  };
+}
+
+async function runGenerateTripPlan(ai: GoogleGenAI, reqObj: Record<string, unknown>): Promise<AiHandlerResult> {
+  const title = clampText(reqObj.title, 100);
+  const rawBookings = Array.isArray(reqObj.bookings) ? reqObj.bookings.slice(0, 40) : [];
+  const bookings = rawBookings.map(sanitizeBookingItem).filter((b): b is BookingItem => Boolean(b));
+  const manualLocations = Array.isArray(reqObj.manualLocations)
+    ? reqObj.manualLocations.map((l) => clampText(l, 60)).filter(Boolean).slice(0, 12)
+    : [];
+
+  const budgetCap = safeInt(reqObj.budgetCap, 1000, 50_000_000, 50000);
+  const travelerCount = safeInt(Array.isArray(reqObj.travelers) ? reqObj.travelers.length : 1, 1, 20, 1);
+  const cashHeavyHint = Boolean(reqObj.hasCashHeavyLeg);
+  const rawPrefs = (reqObj.preferences && typeof reqObj.preferences === 'object' ? reqObj.preferences : {}) as Record<string, unknown>;
+  const paceVal: 'relaxed' | 'balanced' | 'packed' =
+    rawPrefs.pace === 'relaxed' ? 'relaxed' : rawPrefs.pace === 'packed' ? 'packed' : 'balanced';
+  const preferences = {
+    vibes: Array.isArray(rawPrefs.vibes) ? rawPrefs.vibes.map((v) => clampText(v, 28)).filter(Boolean).slice(0, 10) : [],
+    pace: paceVal,
+    mustDos: clampText(rawPrefs.mustDos, 1200),
+    constraints: clampText(rawPrefs.constraints, 800),
+    perLegNotes: {},
+  };
+
+  const inferred = inferDateRangeAndLegs(
+    bookings,
+    manualLocations,
+    clampText(reqObj.startDate, 10),
+    clampText(reqObj.endDate, 10),
+    cashHeavyHint
+  );
+
+  // Build guaranteed offline baseline first so bookings/dates/travelers are ALWAYS preserved faithfully
+  const baseline = buildOfflineTripDefinition({
+    step: 4,
+    title: title || inferred.legs.map((l) => l.name).join(' & '),
+    startDate: inferred.startDate,
+    endDate: inferred.endDate,
+    manualLocations,
+    bookings,
+    budgetCap,
+    cashBuffer: clampText(reqObj.cashBuffer, 10) || (cashHeavyHint ? '4000' : '2000'),
+    hasCashHeavyLeg: cashHeavyHint,
+    travelers: Array.isArray(reqObj.travelers) ? (reqObj.travelers as TripDefinition['travelers']) : [],
+    preferences,
+    uploadedDocIds: [],
+    updatedAt: Date.now(),
+  });
+
+  const remainingBudget = Math.max(0, budgetCap - inferred.bookedTotal);
+  const promptText =
+    `Design a calm, practical, well-paced day-by-day travel itinerary & checklist in JSON for:\n` +
+    `- Trip title: ${baseline.title}\n` +
+    `- Dates: ${baseline.startDate} to ${baseline.endDate} (${baseline.totalDays} days)\n` +
+    `- Travelers: ${travelerCount} person(s)\n` +
+    `- Ordered destination legs: ${JSON.stringify(baseline.legs.map((l) => ({ id: l.id, name: l.name, startDay: l.startDay, endDay: l.endDay })))}\n` +
+    `- Confirmed bookings (already accounted for, cost in INR): ${JSON.stringify(bookings.map((b) => ({ type: b.type, label: b.label, from: b.from, to: b.to, date: b.date, startTime: b.startTime, endTime: b.endTime, cost: b.cost })))}\n` +
+    `- Total budget cap: ₹${budgetCap} (already booked: ₹${inferred.bookedTotal}, remaining for food/activities/local transit: ₹${remainingBudget})\n` +
+    `- Vibes: ${preferences.vibes.join(', ') || 'balanced local highlights'}\n` +
+    `- Pace: ${preferences.pace}\n` +
+    `- Specific must-dos: ${preferences.mustDos || '(None specified — suggest iconic highlights + great cafes)'}\n` +
+    `- Constraints: ${preferences.constraints || '(None specified)'}\n\n` +
+    'Requirements:\n' +
+    '1. Return real approximate latitude/longitude and marine/cashHeavy booleans for each leg.\n' +
+    '2. Create 2 to 4 realistic stops per day (Morning/Afternoon/Evening/Night) with real place names, realistic Google Maps search queries, brief descriptions, 2-3 short highlights, and realistic INR cost estimates (total for the whole group) that fit comfortably within remainingBudget.\n' +
+    '3. Respect arrival/departure times on transit days and day-of-week closures (e.g. museums/cafes closed Mondays).\n' +
+    '4. Include leg-specific Pre-Trip packing items, Mid-Trip timing reminders, and End-of-Trip wrap-up checklist items.\n' +
+    '5. Include 3-5 important destination rules (dress codes, closures, baggage, cash, permits) and a concise weatherBackupNote.';
+
+  const response = await generateWithRetry(() =>
+    ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: promptText,
+      config: {
+        systemInstruction:
+          'You are an expert India & global travel planner who builds calm, hyper-practical pocket guides similar to a curated travel notebook. Be concise, accurate with real places and timings, and keep cost estimates realistic in INR.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            legs: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  name: { type: Type.STRING },
+                  lat: { type: Type.NUMBER },
+                  lon: { type: Type.NUMBER },
+                  marine: { type: Type.BOOLEAN },
+                  cashHeavy: { type: Type.BOOLEAN },
+                },
+                required: ['id', 'name', 'lat', 'lon', 'marine', 'cashHeavy'],
+              },
+            },
+            days: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  day: { type: Type.INTEGER },
+                  title: { type: Type.STRING },
+                  stops: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        slot: { type: Type.STRING },
+                        time: { type: Type.STRING },
+                        title: { type: Type.STRING },
+                        desc: { type: Type.STRING },
+                        highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        mapQuery: { type: Type.STRING },
+                        est: { type: Type.INTEGER },
+                        tags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        transitAfter: { type: Type.STRING },
+                      },
+                      required: ['slot', 'time', 'title', 'desc', 'highlights', 'mapQuery', 'est', 'tags'],
+                    },
+                  },
+                  checklist: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: ['day', 'title', 'stops', 'checklist'],
+              },
+            },
+            prePacking: { type: Type.ARRAY, items: { type: Type.STRING } },
+            rules: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  desc: { type: Type.STRING },
+                },
+                required: ['title', 'desc'],
+              },
+            },
+            weatherBackupNote: { type: Type.STRING },
+          },
+          required: ['legs', 'days', 'prePacking', 'rules', 'weatherBackupNote'],
+        },
+      },
+    })
+  );
+
+  const parsed = safeParseJson(response.text);
+
+  // Merge AI enrichments onto the guaranteed baseline so user bookings are NEVER lost
+  if (Array.isArray(parsed.legs)) {
+    for (const aiLeg of parsed.legs as Array<Record<string, unknown>>) {
+      const match = baseline.legs.find((l) => l.id === aiLeg.id || l.name.toLowerCase() === clampText(aiLeg.name, 60).toLowerCase());
+      if (match) {
+        if (typeof aiLeg.lat === 'number' && Number.isFinite(aiLeg.lat)) match.lat = Math.round(aiLeg.lat * 1000) / 1000;
+        if (typeof aiLeg.lon === 'number' && Number.isFinite(aiLeg.lon)) match.lon = Math.round(aiLeg.lon * 1000) / 1000;
+        if (typeof aiLeg.marine === 'boolean') match.marine = aiLeg.marine;
+        if (typeof aiLeg.cashHeavy === 'boolean') match.cashHeavy = match.cashHeavy || aiLeg.cashHeavy;
+      }
+    }
+  }
+
+  if (Array.isArray(parsed.days)) {
+    for (const aiDay of parsed.days as Array<Record<string, unknown>>) {
+      const dayNum = safeInt(aiDay.day, 1, baseline.totalDays, 0);
+      const target = baseline.days.find((d) => d.day === dayNum);
+      if (!target) continue;
+      if (typeof aiDay.title === 'string' && aiDay.title.trim()) {
+        target.title = clampText(aiDay.title, 140);
+      }
+      // Keep confirmed booking & check-in cards, enrich the rest with AI stops
+      const fixedStops = target.stops.filter((s) => Boolean(s.bookingId) || s.id.includes('_st_'));
+      const aiStops = (Array.isArray(aiDay.stops) ? (aiDay.stops as Array<Record<string, unknown>>) : [])
+        .slice(0, 6)
+        .map((s, idx) => {
+          const slotRaw = clampText(s.slot, 16);
+          const slot = (ALLOWED_SLOTS.has(slotRaw) ? slotRaw : 'Afternoon') as 'Morning' | 'Afternoon' | 'Evening' | 'Night';
+          const titleText = clampText(s.title, 140) || 'Stop';
+          const q = clampText(s.mapQuery, 140) || `${titleText} ${target.region}`;
+          return {
+            id: `d${dayNum}_s${idx + 1}`,
+            slot,
+            time: clampText(s.time, 36) || 'Flexible',
+            title: titleText,
+            desc: clampText(s.desc, 340),
+            highlights: (Array.isArray(s.highlights) ? s.highlights : []).map((h) => clampText(h, 120)).filter(Boolean).slice(0, 4),
+            maps: [{ label: 'Open in Maps', query: q }],
+            est: safeInt(s.est, 0, 5_000_000, 0),
+            tags: (Array.isArray(s.tags) ? s.tags : ['cafes']).map((t) => clampText(t, 24).toLowerCase()).filter(Boolean).slice(0, 3),
+            ...(s.transitAfter ? { transitAfter: clampText(s.transitAfter, 140) } : {}),
+            legId: target.legId,
+          };
+        });
+      const order = { Morning: 0, Afternoon: 1, Evening: 2, Night: 3 };
+      target.stops = [...fixedStops, ...aiStops].sort((a, b) => order[a.slot] - order[b.slot]);
+
+      if (Array.isArray(aiDay.checklist)) {
+        const extraChecks = aiDay.checklist
+          .map((c, idx) => ({ id: `d${dayNum}_ac${idx + 1}`, text: clampText(c, 160) }))
+          .filter((c) => Boolean(c.text))
+          .slice(0, 4);
+        if (extraChecks.length) target.checklist = extraChecks;
+      }
+    }
+  }
+
+  if (Array.isArray(parsed.prePacking) && parsed.prePacking.length) {
+    const prePhase = baseline.phaseChecklists.find((p) => p.id === 'pre');
+    const packGroup = prePhase?.groups.find((g) => g.id === 'pre_packing');
+    if (packGroup) {
+      const existingLower = new Set(packGroup.items.map((i) => i.text.toLowerCase()));
+      const additions = parsed.prePacking
+        .map((t) => clampText(t, 160))
+        .filter((t) => t && !existingLower.has(t.toLowerCase()))
+        .slice(0, 8)
+        .map((t, i) => ({ id: `pk_ai_${i + 1}`, checkType: 'packing' as const, text: t }));
+      packGroup.items = [...packGroup.items, ...additions];
+    }
+  }
+
+  if (Array.isArray(parsed.rules) && parsed.rules.length) {
+    baseline.rules = (parsed.rules as Array<Record<string, unknown>>)
+      .slice(0, 6)
+      .map((r, i) => ({ id: `rule_ai_${i + 1}`, title: clampText(r.title, 80), desc: clampText(r.desc, 240) }))
+      .filter((r) => Boolean(r.title && r.desc));
+  }
+
+  if (typeof parsed.weatherBackupNote === 'string' && parsed.weatherBackupNote.trim()) {
+    baseline.weatherBackupNote = clampText(parsed.weatherBackupNote, 360);
+  }
+
+  const finalTrip = sanitizeTripDefinition(baseline);
+  return {
+    status: 200,
+    body: { trip: finalTrip },
   };
 }
 
@@ -524,7 +841,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
   } catch (err) {
     console.error('Unhandled /api/ai error:', err);
     res.status(502).json({
-      error: 'Temporary server error while extracting details. Please try again shortly.',
+      error: 'Temporary server error while processing request. Please try again shortly.',
     });
   }
 }

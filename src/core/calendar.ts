@@ -64,7 +64,14 @@ export function buildGoogleCalendarUrl(ev: CalendarEventSpec): string {
   );
 }
 
-export function buildIcsCalendarText(events: CalendarEventSpec[]): string {
+export interface CalendarMeta {
+  calendarName?: string;
+  prodId?: string;
+  uidPrefix?: string;
+  timeZone?: string;
+}
+
+export function buildIcsCalendarText(events: CalendarEventSpec[], meta?: CalendarMeta): string {
   const now = new Date();
   const dtStamp =
     now.getUTCFullYear() +
@@ -76,14 +83,19 @@ export function buildIcsCalendarText(events: CalendarEventSpec[]): string {
     pad2(now.getUTCSeconds()) +
     'Z';
 
+  const prodId = meta?.prodId || '-//Trip Pocket Guide//Planner//EN';
+  const calName = meta?.calendarName || 'Trip Pocket Guide';
+  const uidPrefix = meta?.uidPrefix || 'trip-';
+  const tz = meta?.timeZone || 'Asia/Kolkata';
+
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Honeymoon Pocket Guide//Goa Lakshadweep 2027//EN',
+    `PRODID:${prodId}`,
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    foldIcsLine('X-WR-CALNAME:Goa & Lakshadweep Honeymoon (Mar 2027)'),
-    'X-WR-TIMEZONE:Asia/Kolkata',
+    foldIcsLine('X-WR-CALNAME:' + escapeIcsText(calName)),
+    `X-WR-TIMEZONE:${tz}`,
   ];
 
   for (let i = 0; i < events.length; i++) {
@@ -91,7 +103,7 @@ export function buildIcsCalendarText(events: CalendarEventSpec[]): string {
     const dtStart = istToUtcIcs(ev.start[0], ev.start[1], ev.start[2], ev.start[3], ev.start[4]);
     const dtEnd = istToUtcIcs(ev.end[0], ev.end[1], ev.end[2], ev.end[3], ev.end[4]);
     lines.push('BEGIN:VEVENT');
-    lines.push('UID:honeymoon-2027-' + ev.id + '@pocketguide.local');
+    lines.push('UID:' + uidPrefix + ev.id + '@pocketguide.local');
     lines.push('DTSTAMP:' + dtStamp);
     lines.push('DTSTART:' + dtStart);
     lines.push('DTEND:' + dtEnd);

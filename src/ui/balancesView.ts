@@ -1,0 +1,601 @@
+import {
+  computeSimplifiedSettlements,
+  computeTravelerBalances,
+  describeExpenseSplit,
+  formatBalancesShareText,
+  resolveExpensePayers,
+  validateExpenseSplit,
+} from '../shared/splits.ts';
+import {
+  makeSafeId,
+  type ExpenseEntry,
+  type SettlementEntry,
+  type SplitMode,
+  type TripDefinition,
+} from '../shared/tripModel.ts';
+import { closeManagedModal, openManagedModal } from '../shared/modalFocus.ts';
+import { copyToClipboard, escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
+
+export interface BalancesViewOptions {
+  getTrip: () => TripDefinition | null;
+  getExpenses: () => ExpenseEntry[];
+  getSettlements: () => SettlementEntry[];
+  getDefaultPayerId: () => string;
+  saveExpense: (exp: ExpenseEntry) => void;
+  deleteExpense: (id: string) => void;
+  saveSettlement: (st: SettlementEntry) => void;
+  deleteSettlement: (id: string) => void;
+  showToast: (msg: string) => void;
+}
+
+export class BalancesViewController {
+  private opts: BalancesViewOptions;
+  private modal: HTMLElement | null;
+  private editingDraft: ExpenseEntry | null = null;
+  private multiPayerOpen = false;
+  private settledDrawerOpen = false;
+
+  constructor(opts: BalancesViewOptions) {
+    this.opts = opts;
+    this.modal = document.getElementById('expense-editor-modal');
+    this.wireEvents();
+  }
+
+  public renderBalancesCard(): void {
+    const root = document.getElementById('balances-card-root');
+    const trip = this.opts.getTrip();
+    if (!root || !trip) return;
+
+    const expenses = this.opts.getExpenses();
+    const settlements = this.opts.getSettlements();
+    const balances = computeTravelerBalances(expenses, settlements, trip.travelers);
+    const suggested = computeSimplifiedSettlements(balances);
+    const totalSpend = expenses.reduce((s, e) => s + (e.amount || 0), 0);
+
+    if (trip.travelers.length <= 1 && !expenses.length) {
+      root.innerHTML =
+        '<div class="balances-empty">' +
+          '<p class="m-0">Add friends or family to this trip in <strong>Sync / Group</strong> to split expenses and track who paid what.</p>' +
+        '</div>';
+      return;
+    }
+
+    const peopleHtml = balances
+      .map((b) => {
+        const netClass = b.netBalance > 0 ? 'is-positive' : b.netBalance < 0 ? 'is-negative' : 'is-even';
+        const netText =
+          b.netBalance > 0
+            ? `Gets back ${formatINR(b.netBalance)}`
+            : b.netBalance < 0
+              ? `Owes ${formatINR(-b.netBalance)}`
+              : 'Settled up';
+        return (
+          '<div class="balance-person-row">' +
+            '<div class="balance-person-left">' +
+              renderAvatar(b.name, b.color, 'md') +
+              '<div class="balance-person-info">' +
+                `<strong>${escapeHtml(b.name)}${b.isGuest ? ' <span class="guest-pill">Guest</span>' : ''}</strong>` +
+                `<span class="tabular">Paid ${escapeHtml(formatINR(b.totalPaid))} · Share ${escapeHtml(formatINR(b.totalShare))}</span>` +
+              '</div>' +
+            '</div>' +
+            `<span class="balance-net tabular ${netClass}">${escapeHtml(netText)}</span>` +
+          '</div>'
+        );
+      })
+      .join('');
+
+    const settleHtml = suggested.length
+      ? '<div class="settle-list">' +
+        suggested
+          .map(
+            (st) =>
+              '<div class="settle-row">' +
+                `<span class="settle-text"><strong>${escapeHtml(st.fromName)}</strong> pays <strong>${escapeHtml(st.toName)}</strong> <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
+                '<button type="button" class="btn btn-sm btn-teal" data-bal-action="mark-settled" ' +
+                  `data-from="${escapeHtml(st.fromTravelerId)}" data-to="${escapeHtml(st.toTravelerId)}" data-amount="${st.amount}">` +
+                  'Mark Settled' +
+                '</button>' +
+              '</div>'
+          )
+          .join('') +
+        '</div>'
+      : '<p class="settle-all-good">Everyone is completely settled up!</p>';
+
+    const historyHtml = settlements.length
+      ? '<div class="settled-history-wrap">' +
+          `<button type="button" class="inline-disclosure-btn" data-bal-action="toggle-settled-history" aria-expanded="${this.settledDrawerOpen ? 'true' : 'false'}">` +
+            `Recorded Settlements (${settlements.length})` +
+          '</button>' +
+          (this.settledDrawerOpen
+            ? '<div class="settled-history-list">' +
+              settlements
+                .slice()
+                .sort((a, b) => b.settledAt - a.settledAt)
+                .map((st) => {
+                  const fromName = trip.travelers.find((t) => t.id === st.fromTravelerId)?.name || 'Traveler';
+                  const toName = trip.travelers.find((t) => t.id === st.toTravelerId)?.name || 'Traveler';
+                  return (
+                    '<div class="settled-history-row">' +
+                      `<span>${escapeHtml(fromName)} → ${escapeHtml(toName)} · <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
+                      `<button type="button" class="btn btn-sm" data-bal-action="delete-settlement" data-id="${escapeHtml(st.id)}">Undo</button>` +
+                    '</div>'
+                  );
+                })
+                .join('') +
+              '</div>'
+            : '') +
+        '</div>'
+      : '';
+
+    root.innerHTML =
+      '<div class="balances-head-row">' +
+        '<div>' +
+          '<h2 class="section-title">Who Paid What</h2>' +
+          `<p class="section-subtitle">${trip.travelers.length} travelers · ${expenses.length} expense${expenses.length === 1 ? '' : 's'} · Total ${escapeHtml(formatINR(totalSpend))}</p>` +
+        '</div>' +
+        '<button type="button" class="btn btn-sm" data-bal-action="share-balances">Share Summary</button>' +
+      '</div>' +
+      `<div class="balance-person-list">${peopleHtml}</div>` +
+      '<div class="settle-section">' +
+        '<h3 class="settle-heading">Settle Up</h3>' +
+        settleHtml +
+        historyHtml +
+      '</div>';
+  }
+
+  public renderExpensesFeed(): void {
+    const root = document.getElementById('expenses-list-root');
+    const trip = this.opts.getTrip();
+    if (!root || !trip) return;
+
+    const expenses = this.opts
+      .getExpenses()
+      .slice()
+      .sort((a, b) => b.day - a.day || b.updatedAt - a.updatedAt);
+
+    if (!expenses.length) {
+      root.innerHTML =
+        '<p class="wallet-summary-empty m-0">No expenses logged yet. Add one above — defaults to paid by you, split equally.</p>';
+      return;
+    }
+
+    const modeLabels = new Map(trip.paymentBuckets.map((b) => [b.id, b.label]));
+
+    root.innerHTML =
+      '<div class="expense-feed">' +
+      expenses
+        .map((exp) => {
+          const splitDesc = describeExpenseSplit(exp, trip.travelers);
+          const modeLabel = modeLabels.get(exp.paymentMode) || exp.paymentMode;
+          const dayLabel = exp.day === 0 ? 'Pre-Trip' : `Day ${exp.day}`;
+          return (
+            '<div class="expense-feed-row">' +
+              '<div class="expense-feed-main">' +
+                `<div class="expense-feed-title">${escapeHtml(exp.title)}</div>` +
+                `<div class="expense-feed-meta">${escapeHtml(dayLabel)} · ${escapeHtml(modeLabel)} · ${escapeHtml(splitDesc)}</div>` +
+                (exp.note ? `<div class="expense-feed-note">${escapeHtml(exp.note)}</div>` : '') +
+              '</div>' +
+              '<div class="expense-feed-right">' +
+                `<span class="expense-feed-amt tabular">${escapeHtml(formatINR(exp.amount))}</span>` +
+                '<div class="expense-feed-actions">' +
+                  `<button type="button" class="btn btn-sm" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}">Edit</button>` +
+                  `<button type="button" class="btn btn-sm" data-bal-action="delete-expense" data-id="${escapeHtml(exp.id)}" aria-label="Delete ${escapeHtml(exp.title)}">×</button>` +
+                '</div>' +
+              '</div>' +
+            '</div>'
+          );
+        })
+        .join('') +
+      '</div>';
+  }
+
+  public openExpenseEditor(prefill?: Partial<ExpenseEntry>): void {
+    const trip = this.opts.getTrip();
+    if (!trip) return;
+    const defaultPayerId = this.opts.getDefaultPayerId() || trip.travelers[0]?.id || 'tr_me';
+    const existing = prefill?.id ? this.opts.getExpenses().find((e) => e.id === prefill.id) : null;
+
+    if (existing) {
+      this.editingDraft = {
+        ...existing,
+        payers: existing.payers.map((p) => ({ ...p })),
+        participants: existing.participants.map((p) => ({ ...p })),
+      };
+      this.multiPayerOpen = existing.payers.length > 1;
+    } else {
+      const amount = Math.max(0, Math.round(Number(prefill?.amount) || 0));
+      const payers =
+        prefill?.payers && prefill.payers.length
+          ? prefill.payers.map((p) => ({ ...p }))
+          : [{ travelerId: defaultPayerId, amount }];
+      this.editingDraft = {
+        id: makeSafeId('ex'),
+        ...(prefill?.linkedItemId ? { linkedItemId: prefill.linkedItemId } : {}),
+        title: prefill?.title || '',
+        day: prefill?.day ?? 1,
+        category: prefill?.category || 'dining',
+        paymentMode: prefill?.paymentMode || trip.paymentBuckets[1]?.id || trip.paymentBuckets[0]?.id || 'upi_card',
+        amount,
+        payers,
+        splitMode: prefill?.splitMode || 'equal',
+        participants:
+          prefill?.participants && prefill.participants.length
+            ? prefill.participants.map((p) => ({ ...p }))
+            : trip.travelers.map((t) => ({ travelerId: t.id, shares: 1 })),
+        note: prefill?.note || '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      this.multiPayerOpen = payers.length > 1;
+    }
+
+    this.renderEditorModal();
+    openManagedModal(this.modal);
+  }
+
+  public closeEditor(): void {
+    this.editingDraft = null;
+    closeManagedModal(this.modal);
+  }
+
+  private renderEditorModal(): void {
+    const body = document.getElementById('expense-editor-body');
+    const trip = this.opts.getTrip();
+    const draft = this.editingDraft;
+    if (!body || !trip || !draft) return;
+
+    const primaryPayerId = draft.payers[0]?.travelerId || trip.travelers[0]?.id || '';
+    const payerMap = new Map(draft.payers.map((p) => [p.travelerId, p.amount]));
+    const participantMap = new Map(draft.participants.map((p) => [p.travelerId, p]));
+    const selectedSet = new Set(draft.participants.map((p) => p.travelerId));
+    const validation = validateExpenseSplit(draft, trip.travelers);
+
+    const payerSection = this.multiPayerOpen
+      ? '<div class="split-rows">' +
+        trip.travelers
+          .map(
+            (t) =>
+              '<label class="split-input-row">' +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)}</span>` +
+                `<input type="number" min="0" step="1" class="text-input tabular split-num-input" data-exp-payer-amt="${escapeHtml(t.id)}" value="${payerMap.get(t.id) || ''}" placeholder="0" />` +
+              '</label>'
+          )
+          .join('') +
+        '</div>'
+      : '<div class="wizard-chip-row">' +
+        trip.travelers
+          .map(
+            (t) =>
+              `<button type="button" class="filter-pill${primaryPayerId === t.id ? ' is-active' : ''}" data-exp-action="set-single-payer" data-id="${escapeHtml(t.id)}">` +
+                `${escapeHtml(t.name)}` +
+              '</button>'
+          )
+          .join('') +
+        '</div>';
+
+    let splitSection = '';
+    if (draft.splitMode === 'equal') {
+      splitSection = `<p class="wizard-muted-note m-0">Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, trip.travelers.length)))) : '₹0'} each approx.).</p>`;
+    } else if (draft.splitMode === 'selected') {
+      splitSection =
+        '<p class="wizard-muted-note m-0" style="margin-bottom:8px;">Uncheck yourself if you paid for someone else without involving yourself.</p>' +
+        '<div class="wizard-chip-row">' +
+          trip.travelers
+            .map(
+              (t) =>
+                `<button type="button" class="filter-pill${selectedSet.has(t.id) ? ' is-active' : ''}" data-exp-action="toggle-participant" data-id="${escapeHtml(t.id)}">` +
+                  `${selectedSet.has(t.id) ? '✓ ' : ''}${escapeHtml(t.name)}` +
+                '</button>'
+            )
+            .join('') +
+        '</div>';
+    } else if (draft.splitMode === 'exact') {
+      splitSection =
+        '<div class="split-rows">' +
+        trip.travelers
+          .map(
+            (t) =>
+              '<label class="split-input-row">' +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)}</span>` +
+                `<input type="number" min="0" step="1" class="text-input tabular split-num-input" data-exp-exact-amt="${escapeHtml(t.id)}" value="${participantMap.get(t.id)?.amount ?? ''}" placeholder="0" />` +
+              '</label>'
+          )
+          .join('') +
+        '</div>';
+    } else {
+      splitSection =
+        '<div class="split-rows">' +
+        trip.travelers
+          .map(
+            (t) =>
+              '<label class="split-input-row">' +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)}</span>` +
+                `<input type="number" min="0" step="0.5" class="text-input tabular split-num-input" data-exp-share-wt="${escapeHtml(t.id)}" value="${participantMap.get(t.id)?.shares ?? 1}" placeholder="1" />` +
+              '</label>'
+          )
+          .join('') +
+        '</div>';
+    }
+
+    const dayOpts = [
+      `<option value="0"${draft.day === 0 ? ' selected' : ''}>Pre-Trip / Fixed Stay</option>`,
+      ...trip.days.map(
+        (d) => `<option value="${d.day}"${draft.day === d.day ? ' selected' : ''}>Day ${d.day} · ${escapeHtml(d.shortDate)} (${escapeHtml(d.region)})</option>`
+      ),
+    ].join('');
+
+    body.innerHTML =
+      '<div class="wizard-grid-2">' +
+        '<div class="form-field span-2">' +
+          '<label for="exp-ed-title">What was it for?</label>' +
+          `<input id="exp-ed-title" type="text" class="text-input" maxlength="120" placeholder="e.g., Dinner, Cab, Tickets" value="${escapeHtml(draft.title)}" />` +
+        '</div>' +
+        '<div class="form-field">' +
+          '<label for="exp-ed-amount">Amount (₹)</label>' +
+          `<input id="exp-ed-amount" type="number" min="0" step="1" class="text-input tabular" value="${draft.amount || ''}" placeholder="0" />` +
+        '</div>' +
+        '<div class="form-field">' +
+          '<label for="exp-ed-mode">Payment Method</label>' +
+          '<select id="exp-ed-mode" class="form-select">' +
+            trip.paymentBuckets
+              .map((b) => `<option value="${escapeHtml(b.id)}"${draft.paymentMode === b.id ? ' selected' : ''}>${escapeHtml(b.label)}</option>`)
+              .join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="form-field">' +
+          '<label for="exp-ed-day">Day</label>' +
+          `<select id="exp-ed-day" class="form-select">${dayOpts}</select>` +
+        '</div>' +
+        '<div class="form-field">' +
+          '<label for="exp-ed-cat">Category</label>' +
+          '<select id="exp-ed-cat" class="form-select">' +
+            trip.spendCategories
+              .map((c) => `<option value="${escapeHtml(c.id)}"${draft.category === c.id ? ' selected' : ''}>${escapeHtml(c.label)}</option>`)
+              .join('') +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="exp-section-box mt-md">' +
+        '<div class="wizard-subhead">' +
+          '<span>Paid by</span>' +
+          `<button type="button" class="inline-disclosure-btn" data-exp-action="toggle-multi-payer">${this.multiPayerOpen ? 'Single payer' : 'Multiple payers'}</button>` +
+        '</div>' +
+        payerSection +
+      '</div>' +
+
+      '<div class="exp-section-box mt-md">' +
+        '<div class="wizard-subhead"><span>Split between</span></div>' +
+        '<div class="phase-tabs mb-sm" role="tablist">' +
+          (
+            [
+              ['equal', 'Equal'],
+              ['selected', 'Select / Exclude'],
+              ['exact', 'Exact ₹'],
+              ['shares', 'Shares'],
+            ] as Array<[SplitMode, string]>
+          )
+            .map(
+              ([mode, label]) =>
+                `<button type="button" class="phase-tab-btn${draft.splitMode === mode ? ' is-active' : ''}" data-exp-action="set-split-mode" data-mode="${mode}">${label}</button>`
+            )
+            .join('') +
+        '</div>' +
+        splitSection +
+      '</div>' +
+
+      '<div class="form-field mt-md">' +
+        '<label for="exp-ed-note">Note (optional)</label>' +
+        `<input id="exp-ed-note" type="text" class="text-input" maxlength="240" placeholder="Add bill detail or reminder" value="${escapeHtml(draft.note || '')}" />` +
+      '</div>' +
+
+      (!validation.valid && validation.error
+        ? `<div class="wizard-error-bar mt-sm" role="alert">${escapeHtml(validation.error)}</div>`
+        : '') +
+
+      '<div class="wizard-footer mt-md">' +
+        '<button type="button" class="btn btn-sm" data-exp-action="close">Cancel</button>' +
+        '<button type="button" class="btn btn-sm btn-teal" data-exp-action="save-expense">Save Expense</button>' +
+      '</div>';
+  }
+
+  private syncEditorFields(): void {
+    const draft = this.editingDraft;
+    const trip = this.opts.getTrip();
+    if (!draft || !trip) return;
+
+    const titleEl = document.getElementById('exp-ed-title') as HTMLInputElement | null;
+    const amtEl = document.getElementById('exp-ed-amount') as HTMLInputElement | null;
+    const modeEl = document.getElementById('exp-ed-mode') as HTMLSelectElement | null;
+    const dayEl = document.getElementById('exp-ed-day') as HTMLSelectElement | null;
+    const catEl = document.getElementById('exp-ed-cat') as HTMLSelectElement | null;
+    const noteEl = document.getElementById('exp-ed-note') as HTMLInputElement | null;
+
+    if (titleEl) draft.title = titleEl.value.trim();
+    if (amtEl) draft.amount = Math.max(0, Math.round(Number(amtEl.value) || 0));
+    if (modeEl) draft.paymentMode = modeEl.value;
+    if (dayEl) draft.day = Number(dayEl.value) || 0;
+    if (catEl) draft.category = catEl.value;
+    if (noteEl) draft.note = noteEl.value.trim();
+
+    if (this.multiPayerOpen) {
+      const inputs = Array.from(document.querySelectorAll('[data-exp-payer-amt]')) as HTMLInputElement[];
+      draft.payers = inputs
+        .map((inp) => ({
+          travelerId: inp.getAttribute('data-exp-payer-amt') || '',
+          amount: Math.max(0, Math.round(Number(inp.value) || 0)),
+        }))
+        .filter((p) => p.travelerId && p.amount > 0);
+    } else if (draft.payers.length) {
+      draft.payers = [{ travelerId: draft.payers[0].travelerId, amount: draft.amount }];
+    }
+
+    if (draft.splitMode === 'exact') {
+      const inputs = Array.from(document.querySelectorAll('[data-exp-exact-amt]')) as HTMLInputElement[];
+      draft.participants = inputs
+        .map((inp) => ({
+          travelerId: inp.getAttribute('data-exp-exact-amt') || '',
+          amount: Math.max(0, Math.round(Number(inp.value) || 0)),
+        }))
+        .filter((p) => p.travelerId);
+    } else if (draft.splitMode === 'shares') {
+      const inputs = Array.from(document.querySelectorAll('[data-exp-share-wt]')) as HTMLInputElement[];
+      draft.participants = inputs
+        .map((inp) => ({
+          travelerId: inp.getAttribute('data-exp-share-wt') || '',
+          shares: Math.max(0, Number(inp.value) || 0),
+        }))
+        .filter((p) => p.travelerId);
+    }
+  }
+
+  private wireEvents(): void {
+    document.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+
+      // Balances / Feed buttons
+      const balBtn = target?.closest('[data-bal-action]') as HTMLElement | null;
+      if (balBtn) {
+        const action = balBtn.getAttribute('data-bal-action');
+        if (action === 'mark-settled') {
+          const from = balBtn.getAttribute('data-from') || '';
+          const to = balBtn.getAttribute('data-to') || '';
+          const amount = Number(balBtn.getAttribute('data-amount') || 0);
+          if (from && to && amount > 0) {
+            this.opts.saveSettlement({
+              id: makeSafeId('st'),
+              fromTravelerId: from,
+              toTravelerId: to,
+              amount: Math.round(amount),
+              method: 'UPI / Cash',
+              settledAt: Date.now(),
+            });
+            this.opts.showToast(`Recorded settlement of ${formatINR(amount)}.`);
+          }
+          return;
+        }
+        if (action === 'delete-settlement') {
+          const id = balBtn.getAttribute('data-id') || '';
+          if (id) this.opts.deleteSettlement(id);
+          return;
+        }
+        if (action === 'toggle-settled-history') {
+          this.settledDrawerOpen = !this.settledDrawerOpen;
+          this.renderBalancesCard();
+          return;
+        }
+        if (action === 'share-balances') {
+          const trip = this.opts.getTrip();
+          if (!trip) return;
+          const expenses = this.opts.getExpenses();
+          const balances = computeTravelerBalances(expenses, this.opts.getSettlements(), trip.travelers);
+          const suggested = computeSimplifiedSettlements(balances);
+          const total = expenses.reduce((s, ex) => s + (ex.amount || 0), 0);
+          const text = formatBalancesShareText(trip.title, balances, suggested, total);
+          void copyToClipboard(text).then((ok) => {
+            this.opts.showToast(ok ? 'Copied Who Paid What summary!' : 'Could not copy summary.');
+          });
+          return;
+        }
+        if (action === 'edit-expense') {
+          const id = balBtn.getAttribute('data-id') || '';
+          if (id) this.openExpenseEditor({ id });
+          return;
+        }
+        if (action === 'delete-expense') {
+          const id = balBtn.getAttribute('data-id') || '';
+          if (id) {
+            this.opts.deleteExpense(id);
+            this.opts.showToast('Expense removed.');
+          }
+          return;
+        }
+      }
+
+      // Expense Editor Modal buttons
+      const expBtn = target?.closest('[data-exp-action]') as HTMLElement | null;
+      if (expBtn && this.modal?.contains(expBtn) && this.editingDraft) {
+        const trip = this.opts.getTrip();
+        if (!trip) return;
+        const action = expBtn.getAttribute('data-exp-action');
+
+        if (action === 'close') {
+          this.closeEditor();
+          return;
+        }
+        this.syncEditorFields();
+
+        if (action === 'set-single-payer') {
+          const tid = expBtn.getAttribute('data-id') || '';
+          if (tid) this.editingDraft.payers = [{ travelerId: tid, amount: this.editingDraft.amount }];
+          this.renderEditorModal();
+          return;
+        }
+        if (action === 'toggle-multi-payer') {
+          this.multiPayerOpen = !this.multiPayerOpen;
+          if (!this.multiPayerOpen) {
+            const first = this.editingDraft.payers[0]?.travelerId || trip.travelers[0]?.id || 'tr_me';
+            this.editingDraft.payers = [{ travelerId: first, amount: this.editingDraft.amount }];
+          } else if (this.editingDraft.payers.length === 0) {
+            this.editingDraft.payers = [{ travelerId: trip.travelers[0]?.id || 'tr_me', amount: this.editingDraft.amount }];
+          }
+          this.renderEditorModal();
+          return;
+        }
+        if (action === 'set-split-mode') {
+          const mode = expBtn.getAttribute('data-mode') as SplitMode;
+          this.editingDraft.splitMode = mode;
+          if (mode === 'equal') {
+            this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id }));
+          } else if (mode === 'selected' && !this.editingDraft.participants.length) {
+            this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id }));
+          } else if (mode === 'exact') {
+            const totalAmt = this.editingDraft.amount;
+            const each = Math.floor(totalAmt / Math.max(1, trip.travelers.length));
+            this.editingDraft.participants = trip.travelers.map((t, idx) => ({
+              travelerId: t.id,
+              amount: idx === 0 ? totalAmt - each * (trip.travelers.length - 1) : each,
+            }));
+          } else if (mode === 'shares') {
+            this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id, shares: 1 }));
+          }
+          this.renderEditorModal();
+          return;
+        }
+        if (action === 'toggle-participant') {
+          const tid = expBtn.getAttribute('data-id') || '';
+          const exists = this.editingDraft.participants.some((p) => p.travelerId === tid);
+          if (exists) {
+            this.editingDraft.participants = this.editingDraft.participants.filter((p) => p.travelerId !== tid);
+          } else {
+            this.editingDraft.participants.push({ travelerId: tid });
+          }
+          this.renderEditorModal();
+          return;
+        }
+        if (action === 'save-expense') {
+          if (!this.editingDraft.title) this.editingDraft.title = 'Trip Expense';
+          if (this.editingDraft.amount <= 0) {
+            this.opts.showToast('Enter an amount greater than ₹0.');
+            return;
+          }
+          if (!this.multiPayerOpen) {
+            const payerId = this.editingDraft.payers[0]?.travelerId || trip.travelers[0]?.id || 'tr_me';
+            this.editingDraft.payers = [{ travelerId: payerId, amount: this.editingDraft.amount }];
+          } else {
+            this.editingDraft.payers = resolveExpensePayers(this.editingDraft, trip.travelers);
+          }
+          const validation = validateExpenseSplit(this.editingDraft, trip.travelers);
+          if (!validation.valid) {
+            this.renderEditorModal();
+            return;
+          }
+          this.editingDraft.updatedAt = Date.now();
+          this.opts.saveExpense(this.editingDraft);
+          this.closeEditor();
+          this.opts.showToast('Expense saved.');
+        }
+      }
+    });
+  }
+}

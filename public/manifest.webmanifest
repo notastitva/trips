@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Goa & Lakshadweep — Pocket Guide",
-  "short_name": "Goa & Atolls",
-  "description": "Simple offline-ready 8-day itinerary, flights, tickets, and budget guide for North Goa and Lakshadweep.",
+  "name": "Trip Pocket Guide",
+  "short_name": "Trip Guide",
+  "description": "Collaborative, offline-first trip planner with bookings-first setup, smart checklists, live group sync, and Who Paid What expense splitting.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -17,19 +17,13 @@
       "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Route Map",
-      "short_name": "Map",
-      "url": "./?view=map",
-      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
-    },
-    {
       "name": "Bookings & Tickets",
       "short_name": "Bookings",
       "url": "./?tab=logistics",
       "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Budget",
+      "name": "Budget & Splits",
       "short_name": "Budget",
       "url": "./?tab=budget",
       "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]

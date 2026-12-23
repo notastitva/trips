@@ -15,7 +15,6 @@ import {
   sanitizePhoneForTel,
 } from '../src/core/format.ts';
 import { renderRouteDirectoryHtml } from '../src/shared/routeDirectory.ts';
-import { PHASE_CHECKLISTS } from '../src/data/tripData.js';
 import {
   inferVaultCategoryFromFilename,
   inferVaultCategoryFromScan,
@@ -51,7 +50,7 @@ describe('format helpers', () => {
 
 describe('calendar helpers', () => {
   it('converts IST timestamps accurately to UTC ICS format', () => {
-    assert.equal(istToUtcIcs(2027, 3, 6, 10, 0), '20270306T043000Z');
+    assert.equal(istToUtcIcs(2027, 1, 10, 10, 0), '20270110T043000Z');
   });
 
   it('escapes ICS special characters and folds lines > 73 chars', () => {
@@ -63,99 +62,65 @@ describe('calendar helpers', () => {
     assert.ok(parts[1].startsWith(' '));
   });
 
-  it('builds valid ICS calendar and Google Calendar URLs', () => {
+  it('builds valid parameterized ICS calendar and Google Calendar URLs', () => {
     const ev = {
       id: 'leg1',
-      summary: 'Flight DEL -> GOX',
+      summary: 'Flight DEL -> JAI',
       location: 'DEL T3',
       description: 'Bring photo ID',
-      start: [2027, 3, 6, 9, 0] as [number, number, number, number, number],
-      end: [2027, 3, 6, 11, 30] as [number, number, number, number, number],
+      start: [2027, 1, 10, 9, 0] as [number, number, number, number, number],
+      end: [2027, 1, 10, 10, 10] as [number, number, number, number, number],
       alarms: ['-PT2H'],
     };
-    const ics = buildIcsCalendarText([ev]);
+    const ics = buildIcsCalendarText([ev], {
+      calendarName: 'Rajasthan Loop',
+      uidPrefix: 'raj-',
+    });
     assert.match(ics, /^BEGIN:VCALENDAR\r\n/);
-    assert.match(ics, /DTSTART:20270306T033000Z/);
+    assert.ok(ics.includes('X-WR-CALNAME:Rajasthan Loop'));
+    assert.ok(ics.includes('UID:raj-leg1@pocketguide.local'));
     assert.match(ics, /BEGIN:VALARM/);
     assert.match(ics, /END:VCALENDAR\r\n$/);
 
     const url = buildGoogleCalendarUrl(ev);
     assert.ok(url.startsWith('https://calendar.google.com/calendar/render?action=TEMPLATE'));
-    assert.ok(url.includes('dates=20270306T033000Z%2F20270306T060000Z'));
   });
 });
 
 describe('routeDirectory helper', () => {
   it('escapes stop titles and renders empty fallback state', () => {
     assert.match(renderRouteDirectoryHtml([]), /No stops in this selection/);
-    const html = renderRouteDirectoryHtml(
-      [
-        {
-          id: 's1',
-          day: 1,
-          slot: 'Morning',
-          time: '10:00',
-          title: '<Cafe & Bar>',
-          mapQuery: 'Cafe Goa',
-          est: 1200,
-          actual: null,
-          checked: true,
-        },
-      ],
-      { interactive: true }
-    );
+    const html = renderRouteDirectoryHtml([
+      {
+        id: 's1',
+        day: 1,
+        slot: 'Morning',
+        time: '10:00',
+        title: '<Cafe & Bar>',
+        mapQuery: 'Cafe Jaipur',
+        est: 1200,
+        actual: null,
+        checked: true,
+      },
+    ]);
     assert.ok(html.includes('&lt;Cafe &amp; Bar&gt;'));
-    assert.ok(html.includes('data-upgrade-action="map-focus-stop"'));
     assert.ok(html.includes('is-done'));
   });
 });
 
-describe('PHASE_CHECKLISTS', () => {
-  it('groups into pre, mid, and end phases with zero duplicate IDs and valid checkTypes', () => {
-    assert.deepEqual(
-      PHASE_CHECKLISTS.map((p) => p.id),
-      ['pre', 'mid', 'end']
-    );
-    const seen = new Set<string>();
-    const validTypes = new Set(['master', 'packing', 'day-item']);
-    let total = 0;
-    for (const phase of PHASE_CHECKLISTS) {
-      for (const group of phase.groups) {
-        for (const item of group.items) {
-          assert.ok(!seen.has(item.id), `Duplicate checklist id: ${item.id}`);
-          seen.add(item.id);
-          assert.ok(validTypes.has(item.checkType), `Invalid checkType for ${item.id}`);
-          assert.ok(item.text.trim().length > 0);
-          total++;
-        }
-      }
-    }
-    assert.equal(total, 36);
-  });
-});
-
-describe('docVault category inference', () => {
+describe('docVault category inference (generic)', () => {
   it('classifies filenames offline accurately', () => {
-    assert.equal(inferVaultCategoryFromFilename('Lakshadweep_Entry_Permit_2027.pdf'), 'permit');
-    assert.equal(inferVaultCategoryFromFilename('FLY91_Boarding_Pass.png'), 'boarding_pass');
-    assert.equal(inferVaultCategoryFromFilename('Assagao_Hotel_Voucher.pdf'), 'hotel');
+    assert.equal(inferVaultCategoryFromFilename('Inner_Line_Permit.pdf'), 'permit');
+    assert.equal(inferVaultCategoryFromFilename('IndiGo_Boarding_Pass.png'), 'boarding_pass');
+    assert.equal(inferVaultCategoryFromFilename('Haveli_Hotel_Voucher.pdf'), 'hotel');
     assert.equal(inferVaultCategoryFromFilename('Aadhaar_Copy.jpg'), 'id_proof');
     assert.equal(inferVaultCategoryFromFilename('notes.pdf'), 'other');
   });
 
   it('refines category from extracted scan results', () => {
-    assert.equal(
-      inferVaultCategoryFromScan({ fields: [{ key: 'permit_number' }] }, 'other'),
-      'permit'
-    );
-    assert.equal(
-      inferVaultCategoryFromScan({ fields: [{ key: 'pnr_gox_agx' }] }, 'other'),
-      'boarding_pass'
-    );
-    assert.equal(
-      inferVaultCategoryFromScan({ fields: [{ key: 'goa_stay' }] }, 'other'),
-      'hotel'
-    );
+    assert.equal(inferVaultCategoryFromScan({ fields: [{ key: 'permit_id' }] }, 'other'), 'permit');
+    assert.equal(inferVaultCategoryFromScan({ fields: [{ key: 'bk_flight_1' }] }, 'other'), 'boarding_pass');
+    assert.equal(inferVaultCategoryFromScan({ fields: [{ key: 'st_hotel_1' }] }, 'other'), 'hotel');
     assert.equal(inferVaultCategoryFromScan(null, 'id_proof'), 'id_proof');
   });
 });

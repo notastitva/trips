@@ -3,18 +3,18 @@ import { escapeHtml, formatINR } from '../core/format.ts';
 export interface DailySpendBar {
   day: number;
   label: string;
-  region: 'goa' | 'lakshadweep';
+  region?: string;
   estimated: number;
   actual: number;
 }
 
 /**
  * Generates an accessible, zero-dependency inline SVG bar chart comparing Estimated vs. Actual
- * spend across Days 1–8.
+ * spend across all days of a trip.
  */
 export function renderDailySpendChartSvg(bars: DailySpendBar[]): string {
   if (!bars.length) return '';
-  const width = 640;
+  const width = Math.max(640, bars.length * 46);
   const height = 186;
   const padLeft = 48;
   const padRight = 14;
@@ -27,13 +27,12 @@ export function renderDailySpendChartSvg(bars: DailySpendBar[]): string {
     5000,
     ...bars.map((b) => Math.max(b.estimated, b.actual))
   );
-  // Round max up to clean 5k or 10k tick
   const step = maxVal > 30000 ? 10000 : 5000;
   const yMax = Math.ceil(maxVal / step) * step;
 
   const colW = plotW / bars.length;
-  const barW = Math.min(18, Math.max(8, colW * 0.28));
-  const gap = 4;
+  const barW = Math.min(18, Math.max(6, colW * 0.28));
+  const gap = Math.min(4, Math.max(2, colW * 0.06));
 
   const gridLines: string[] = [];
   for (let i = 0; i <= 2; i++) {
@@ -65,7 +64,7 @@ export function renderDailySpendChartSvg(bars: DailySpendBar[]): string {
   });
 
   return (
-    `<svg viewBox="0 0 ${width} ${height}" class="spend-chart-svg" role="img" aria-label="Estimated versus actual spend for Days 1 through 8">` +
+    `<svg viewBox="0 0 ${width} ${height}" class="spend-chart-svg" role="img" aria-label="Estimated versus actual spend for Days 1 through ${bars.length}">` +
       gridLines.join('') +
       barEls.join('') +
     `</svg>`

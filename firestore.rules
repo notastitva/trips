@@ -25,16 +25,40 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidTripCode(code) {
-      return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[A-Z0-9\\-]+$');
+      return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[A-Z0-9-]+$');
+    }
+
+    function isValidMemberUids(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 12
+        && isValidId(list[0])
+        && (list.size() < 2 || isValidId(list[1]))
+        && (list.size() < 3 || isValidId(list[2]))
+        && (list.size() < 4 || isValidId(list[3]))
+        && (list.size() < 5 || isValidId(list[4]))
+        && (list.size() < 6 || isValidId(list[5]))
+        && (list.size() < 7 || isValidId(list[6]))
+        && (list.size() < 8 || isValidId(list[7]))
+        && (list.size() < 9 || isValidId(list[8]))
+        && (list.size() < 10 || isValidId(list[9]))
+        && (list.size() < 11 || isValidId(list[10]))
+        && (list.size() < 12 || isValidId(list[11]));
+    }
+
+    function isTripMember(tripId) {
+      return isSignedIn()
+        && isValidTripCode(tripId)
+        && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids;
     }
 
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'activeTripCode', 'displayName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'activeTripCode', 'displayName', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'activeTripCode', 'displayName', 'tripIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'activeTripCode', 'displayName', 'tripIds', 'createdAt', 'updatedAt'])
         && data.uid is string
         && data.uid == userId
         && data.uid == request.auth.uid
@@ -42,23 +66,80 @@ service cloud.firestore {
         && (data.activeTripCode == '' || isValidTripCode(data.activeTripCode))
         && data.displayName is string
         && data.displayName.size() <= 80
+        && data.tripIds is list
+        && data.tripIds.size() <= 20
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidTripStatePayload(payload) {
+    function isValidTripMeta(data, tripId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'memberUids',
+          'memberProfiles',
+          'inviteCode',
+          'title',
+          'dateLabel',
+          'legsSummary',
+          'totalDays',
+          'travelers',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'memberUids',
+          'memberProfiles',
+          'inviteCode',
+          'title',
+          'dateLabel',
+          'legsSummary',
+          'totalDays',
+          'travelers',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidMemberUids(data.memberUids)
+        && data.ownerUid in data.memberUids
+        && data.memberProfiles is map
+        && data.memberProfiles.size() <= 12
+        && isValidTripCode(data.inviteCode)
+        && data.inviteCode == tripId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.dateLabel is string
+        && data.dateLabel.size() <= 80
+        && data.legsSummary is string
+        && data.legsSummary.size() <= 160
+        && data.totalDays is int
+        && data.totalDays >= 1
+        && data.totalDays <= 60
+        && data.travelers is list
+        && data.travelers.size() >= 1
+        && data.travelers.size() <= 20
+        && data.travelers[0] is map
+        && data.travelers[data.travelers.size() - 1] is map
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgressDoc(payload) {
       return payload is map
         && payload.keys().hasOnly([
           'version',
           'activeDay',
-          'atollTier',
           'budgetCap',
-          'islandCashBuffer',
+          'cashBuffer',
+          'selectedStayTiers',
           'checkedStops',
           'checkedDayItems',
           'checkedMaster',
           'checkedPacking',
-          'actuals',
           'wallet',
           'paymentModes',
           'stopNotes',
@@ -66,26 +147,26 @@ service cloud.firestore {
           'stopOrder',
           'customStops',
           'customPacking',
-          'savedRecap'
+          'updatedBy',
+          'updatedAt'
         ])
         && (!('version' in payload) || (payload.version is int && payload.version >= 1 && payload.version <= 10))
-        && (!('activeDay' in payload) || (payload.activeDay is int && payload.activeDay >= 1 && payload.activeDay <= 8))
-        && (!('atollTier' in payload) || (payload.atollTier is string && payload.atollTier in ['bangaram', 'thinnakara']))
-        && (!('budgetCap' in payload) || (payload.budgetCap is int && payload.budgetCap >= 10000 && payload.budgetCap <= 5000000))
-        && (!('islandCashBuffer' in payload) || (payload.islandCashBuffer is string && payload.islandCashBuffer.size() <= 16))
-        && (!('checkedStops' in payload) || (payload.checkedStops is map && payload.checkedStops.size() <= 120))
-        && (!('checkedDayItems' in payload) || (payload.checkedDayItems is map && payload.checkedDayItems.size() <= 80))
-        && (!('checkedMaster' in payload) || (payload.checkedMaster is map && payload.checkedMaster.size() <= 40))
-        && (!('checkedPacking' in payload) || (payload.checkedPacking is map && payload.checkedPacking.size() <= 80))
-        && (!('actuals' in payload) || (payload.actuals is map && payload.actuals.size() <= 120))
-        && (!('wallet' in payload) || (payload.wallet is map && payload.wallet.size() <= 30))
-        && (!('paymentModes' in payload) || (payload.paymentModes is map && payload.paymentModes.size() <= 120))
-        && (!('stopNotes' in payload) || (payload.stopNotes is map && payload.stopNotes.size() <= 120))
-        && (!('skippedStops' in payload) || (payload.skippedStops is map && payload.skippedStops.size() <= 120))
-        && (!('stopOrder' in payload) || (payload.stopOrder is map && payload.stopOrder.size() <= 12))
+        && (!('activeDay' in payload) || (payload.activeDay is int && payload.activeDay >= 1 && payload.activeDay <= 60))
+        && (!('budgetCap' in payload) || (payload.budgetCap is int && payload.budgetCap >= 0 && payload.budgetCap <= 50000000))
+        && (!('cashBuffer' in payload) || (payload.cashBuffer is string && payload.cashBuffer.size() <= 16))
+        && (!('selectedStayTiers' in payload) || (payload.selectedStayTiers is map && payload.selectedStayTiers.size() <= 30))
+        && (!('checkedStops' in payload) || (payload.checkedStops is map && payload.checkedStops.size() <= 400))
+        && (!('checkedDayItems' in payload) || (payload.checkedDayItems is map && payload.checkedDayItems.size() <= 250))
+        && (!('checkedMaster' in payload) || (payload.checkedMaster is map && payload.checkedMaster.size() <= 100))
+        && (!('checkedPacking' in payload) || (payload.checkedPacking is map && payload.checkedPacking.size() <= 250))
+        && (!('wallet' in payload) || (payload.wallet is map && payload.wallet.size() <= 60))
+        && (!('paymentModes' in payload) || (payload.paymentModes is map && payload.paymentModes.size() <= 400))
+        && (!('stopNotes' in payload) || (payload.stopNotes is map && payload.stopNotes.size() <= 400))
+        && (!('skippedStops' in payload) || (payload.skippedStops is map && payload.skippedStops.size() <= 400))
+        && (!('stopOrder' in payload) || (payload.stopOrder is map && payload.stopOrder.size() <= 60))
         && (!('customStops' in payload) || (
           payload.customStops is list
-          && payload.customStops.size() <= 40
+          && payload.customStops.size() <= 120
           && (payload.customStops.size() == 0 || (
             payload.customStops[0] is map
             && payload.customStops[payload.customStops.size() - 1] is map
@@ -93,46 +174,111 @@ service cloud.firestore {
         ))
         && (!('customPacking' in payload) || (
           payload.customPacking is list
-          && payload.customPacking.size() <= 40
+          && payload.customPacking.size() <= 120
           && (payload.customPacking.size() == 0 || (
             payload.customPacking[0] is map
             && payload.customPacking[payload.customPacking.size() - 1] is map
           ))
         ))
-        && (!('savedRecap' in payload) || (
-          payload.savedRecap is map
-          && payload.savedRecap.keys().hasOnly(['headline', 'body', 'style'])
-          && (!('headline' in payload.savedRecap) || (payload.savedRecap.headline is string && payload.savedRecap.headline.size() <= 120))
-          && (!('body' in payload.savedRecap) || (payload.savedRecap.body is string && payload.savedRecap.body.size() <= 3500))
-          && (!('style' in payload.savedRecap) || (payload.savedRecap.style is string && payload.savedRecap.style in ['journal', 'whatsapp']))
-        ));
+        && payload.updatedBy == request.auth.uid
+        && payload.updatedAt == request.time;
     }
 
-    function isValidMemberUids(list) {
-      return list is list
-        && list.size() >= 1
-        && list.size() <= 4
-        && isValidId(list[0])
-        && (list.size() < 2 || isValidId(list[1]))
-        && (list.size() < 3 || isValidId(list[2]))
-        && (list.size() < 4 || isValidId(list[3]));
+    function isValidExpenseDoc(data, expenseId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'day',
+          'category',
+          'paymentMode',
+          'amount',
+          'payers',
+          'splitMode',
+          'participants',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'linkedItemId',
+          'title',
+          'day',
+          'legId',
+          'category',
+          'paymentMode',
+          'amount',
+          'payers',
+          'splitMode',
+          'participants',
+          'note',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == expenseId
+        && isValidId(data.id)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.day is int
+        && data.day >= 0
+        && data.day <= 60
+        && data.category is string
+        && data.category.size() <= 32
+        && data.paymentMode is string
+        && data.paymentMode.size() <= 32
+        && data.amount is int
+        && data.amount >= 0
+        && data.amount <= 50000000
+        && data.payers is list
+        && data.payers.size() <= 20
+        && data.splitMode is string
+        && data.splitMode in ['equal', 'selected', 'exact', 'shares']
+        && data.participants is list
+        && data.participants.size() <= 20
+        && (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 64))
+        && (!('legId' in data) || (data.legId is string && data.legId.size() <= 40))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 260))
+        && isValidId(data.createdByUid)
+        && data.createdAt is int
+        && data.updatedAt is int;
     }
 
-    function isValidSharedTrip(data, tripId) {
-      return data.keys().hasAll(['ownerUid', 'memberUids', 'inviteCode', 'statePayload', 'updatedBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerUid', 'memberUids', 'inviteCode', 'statePayload', 'updatedBy', 'createdAt', 'updatedAt'])
-        && isValidId(data.ownerUid)
-        && isValidMemberUids(data.memberUids)
-        && data.ownerUid in data.memberUids
-        && isValidTripCode(data.inviteCode)
-        && data.inviteCode == tripId
-        && isValidTripStatePayload(data.statePayload)
-        && isValidId(data.updatedBy)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+    function isValidSettlementDoc(data, settlementId) {
+      return data.keys().hasAll([
+          'id',
+          'fromTravelerId',
+          'toTravelerId',
+          'amount',
+          'settledAt',
+          'createdByUid'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fromTravelerId',
+          'toTravelerId',
+          'amount',
+          'method',
+          'note',
+          'settledAt',
+          'createdByUid'
+        ])
+        && data.id == settlementId
+        && isValidId(data.id)
+        && isValidId(data.fromTravelerId)
+        && isValidId(data.toTravelerId)
+        && data.fromTravelerId != data.toTravelerId
+        && data.amount is int
+        && data.amount >= 1
+        && data.amount <= 50000000
+        && (!('method' in data) || (data.method is string && data.method.size() <= 32))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 180))
+        && data.settledAt is int
+        && isValidId(data.createdByUid);
     }
 
-    // Private per-user profile pointer
+    // Private per-user profile pointer storing joined trips
     match /users/{userId} {
       allow list: if false;
 
@@ -154,14 +300,14 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTripCode', 'displayName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTripCode', 'displayName', 'tripIds', 'updatedAt']);
 
       allow delete: if isVerifiedUser()
         && isValidId(userId)
         && request.auth.uid == userId;
     }
 
-    // Shared Couple Trip Space (strictly bounded to 1..4 authenticated partners)
+    // Shared Group Trip Space (strictly bounded to 1..12 verified collaborators)
     match /trips/{tripId} {
       allow list: if false;
 
@@ -171,7 +317,7 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser()
         && isValidTripCode(tripId)
-        && isValidSharedTrip(incoming(), tripId)
+        && isValidTripMeta(incoming(), tripId)
         && incoming().ownerUid == request.auth.uid
         && incoming().updatedBy == request.auth.uid
         && incoming().memberUids.size() == 1
@@ -181,43 +327,112 @@ service cloud.firestore {
 
       allow update: if isVerifiedUser()
         && isValidTripCode(tripId)
-        && isValidSharedTrip(incoming(), tripId)
+        && isValidTripMeta(incoming(), tripId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().inviteCode == existing().inviteCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          // Action 1: Existing member updates synced trip state
+          // Action 1: Existing member updates trip metadata, travelers, or own profile
           (
             request.auth.uid in existing().memberUids
-            && incoming().diff(existing()).affectedKeys().hasOnly(['statePayload', 'updatedBy', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateLabel', 'legsSummary', 'totalDays', 'travelers', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
           ||
-          // Action 2: Partner joins using exact tripId invite code (strict cap <= 4)
+          // Action 2: New verified user joins via exact tripId invite code (strict cap <= 12)
           (
             !(request.auth.uid in existing().memberUids)
-            && existing().memberUids.size() < 4
+            && existing().memberUids.size() < 12
             && incoming().memberUids.size() == existing().memberUids.size() + 1
             && incoming().memberUids.hasAll(existing().memberUids)
             && request.auth.uid in incoming().memberUids
-            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedBy', 'updatedAt'])
+            && incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
           ||
-          // Action 3: Non-owner partner leaves the trip space
+          // Action 3: Non-owner member leaves the trip space
           (
             existing().ownerUid != request.auth.uid
             && request.auth.uid in existing().memberUids
             && !(request.auth.uid in incoming().memberUids)
             && incoming().memberUids.size() == existing().memberUids.size() - 1
             && existing().memberUids.hasAll(incoming().memberUids)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedBy', 'updatedAt'])
+            && incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
+          )
+          ||
+          // Action 4: Owner removes a non-owner member
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && existing().memberUids.hasAll(incoming().memberUids)
+            && existing().ownerUid in incoming().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
         );
 
       allow delete: if isVerifiedUser()
         && isValidTripCode(tripId)
         && existing().ownerUid == request.auth.uid;
+
+      // Subcollection: Trip blueprint plan & real-time progress
+      match /meta/{docId} {
+        allow get: if isTripMember(tripId) && docId in ['plan', 'progress'];
+        allow list: if false;
+
+        allow create, update: if isVerifiedUser()
+          && isTripMember(tripId)
+          && (
+            (
+              docId == 'plan'
+              && incoming().keys().hasAll(['planPayload', 'schemaVersion', 'updatedBy', 'updatedAt'])
+              && incoming().keys().hasOnly(['planPayload', 'schemaVersion', 'updatedBy', 'updatedAt'])
+              && incoming().planPayload is map
+              && incoming().schemaVersion == 3
+              && incoming().updatedBy == request.auth.uid
+              && incoming().updatedAt == request.time
+            )
+            ||
+            (
+              docId == 'progress'
+              && isValidProgressDoc(incoming())
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isTripMember(tripId)
+          && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+      }
+
+      // Subcollection: Individual expenses (zero concurrent overwrite conflicts)
+      match /expenses/{expenseId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isVerifiedUser()
+          && isTripMember(tripId)
+          && isValidExpenseDoc(incoming(), expenseId)
+          && incoming().createdByUid == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isTripMember(tripId)
+          && isValidExpenseDoc(incoming(), expenseId)
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isVerifiedUser() && isTripMember(tripId);
+      }
+
+      // Subcollection: Individual settlements (paybacks)
+      match /settlements/{settlementId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isVerifiedUser()
+          && isTripMember(tripId)
+          && isValidSettlementDoc(incoming(), settlementId)
+          && incoming().createdByUid == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isTripMember(tripId)
+          && isValidSettlementDoc(incoming(), settlementId)
+          && incoming().createdByUid == existing().createdByUid;
+        allow delete: if isVerifiedUser() && isTripMember(tripId);
+      }
     }
   }
 }

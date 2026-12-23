@@ -1,5 +1,6 @@
 export interface VaultDocument {
   id: string;
+  tripId?: string;
   name: string;
   category: 'boarding_pass' | 'permit' | 'hotel' | 'id_proof' | 'other';
   mimeType: string;
@@ -10,6 +11,7 @@ export interface VaultDocument {
 
 export interface VaultSummary {
   id: string;
+  tripId?: string;
   name: string;
   category: VaultDocument['category'];
   mimeType: string;
@@ -17,7 +19,7 @@ export interface VaultSummary {
   addedAt: number;
 }
 
-const DB_NAME = 'honeymoon_doc_vault_v1';
+const DB_NAME = 'trip_pocket_guide_vault_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'documents';
 export const MAX_VAULT_FILE_BYTES = 5 * 1024 * 1024;
@@ -75,10 +77,10 @@ export function formatFileSize(bytes: number): string {
 
 export function inferVaultCategoryFromFilename(name: string): VaultDocument['category'] {
   const s = String(name || '').toLowerCase();
-  if (/permit|lkp|lakshadweep|sports/.test(s)) return 'permit';
-  if (/hotel|voucher|stay|resort|cottage|tent|airbnb|booking/.test(s)) return 'hotel';
+  if (/boarding|flight|e-?ticket|ticket|pnr|train|irctc|ferry|bus|indigo|air/.test(s)) return 'boarding_pass';
+  if (/permit|visa|entry[_ -]?pass|ilp|rap/.test(s)) return 'permit';
+  if (/hotel|voucher|stay|resort|cottage|tent|airbnb|booking|hostel|villa/.test(s)) return 'hotel';
   if (/aadhaar|aadhar|passport|license|licence|identity|id[_ -]?proof|\bdl\b/.test(s)) return 'id_proof';
-  if (/boarding|flight|e-?ticket|ticket|pnr|indigo|fly91|6e|ic[-_ ]?17/.test(s)) return 'boarding_pass';
   return 'other';
 }
 
@@ -92,9 +94,9 @@ export function inferVaultCategoryFromScan(
   const keys = fields
     .map((f) => (f && typeof f === 'object' ? String((f as { key?: unknown }).key || '') : ''))
     .filter(Boolean);
-  if (keys.includes('permit_number') || /permit/.test(docType)) return 'permit';
-  if (keys.some((k) => k.startsWith('pnr_')) || /boarding|flight|ticket|pnr/.test(docType)) return 'boarding_pass';
-  if (keys.includes('goa_stay') || /hotel|stay|voucher|resort|cottage/.test(docType)) return 'hotel';
+  if (keys.some((k) => /permit|visa/.test(k)) || /permit|visa/.test(docType)) return 'permit';
+  if (keys.some((k) => k.startsWith('pnr_') || k.startsWith('bk_')) || /boarding|flight|train|ticket|pnr|bus|ferry/.test(docType)) return 'boarding_pass';
+  if (keys.some((k) => /stay|hotel/.test(k)) || /hotel|stay|voucher|resort|cottage|villa|hostel/.test(docType)) return 'hotel';
   if (/passport|aadhaar|aadhar|id\b|license/.test(docType)) return 'id_proof';
   return fallback;
 }
@@ -135,20 +137,50 @@ export async function saveVaultDocument(doc: VaultDocument): Promise<void> {
   });
 }
 
-export async function listVaultDocuments(): Promise<VaultDocument[]> {
+export async function listVaultDocuments(tripId?: string): Promise<VaultDocument[]> {
   const db = await openVaultDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
     const req = tx.objectStore(STORE_NAME).getAll();
     req.onsuccess = () => {
       db.close();
-      const rows = Array.isArray(req.result) ? (req.result as VaultDocument[]) : [];
+      let rows = Array.isArray(req.result) ? (req.result as VaultDocument[]) : [];
+      if (tripId) {
+        rows = rows.filter((r) => r.tripId === tripId);
+      }
       rows.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
       resolve(rows);
     };
     req.onerror = () => {
       db.close();
       reject(req.error || new Error('Failed to read offline documents.'));
+    };
+  });
+}
+
+export async function retagVaultDocuments(docIds: string[], tripId: string): Promise<void> {
+  if (!docIds.length || !tripId) return;
+  const db = await openVaultDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    for (const id of docIds) {
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const rec = getReq.result as VaultDocument | undefined;
+        if (rec) {
+          rec.tripId = tripId;
+          store.put(rec);
+        }
+      };
+    }
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to link uploaded documents to trip.'));
     };
   });
 }

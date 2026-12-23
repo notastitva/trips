@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Goa &amp; Lakshadweep — Pocket Guide</title>
-  <meta name="description" content="Simple offline-ready 8-day itinerary, flights, tickets, and budget guide for North Goa and Lakshadweep." />
-  <meta property="og:title" content="Goa &amp; Lakshadweep — Pocket Guide" />
-  <meta property="og:description" content="Simple offline-ready 8-day itinerary, flights, tickets, and budget guide for North Goa and Lakshadweep." />
+  <title>Trip Pocket Guide</title>
+  <meta name="description" content="Collaborative, offline-first trip planner with bookings-first setup, smart checklists, live group sync, and Who Paid What expense splitting." />
+  <meta property="og:title" content="Trip Pocket Guide" />
+  <meta property="og:description" content="Plan multi-location trips from your bookings, collaborate in real time, and split expenses effortlessly." />
   <meta property="og:type" content="website" />
   <meta name="theme-color" content="#0d9488" id="meta-theme-color" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Goa &amp; Atolls" />
+  <meta name="apple-mobile-web-app-title" content="Trip Guide" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <script>
     (function () {
       try {
-        var t = window.localStorage.getItem('honeymoon_2027_theme_v1');
+        var t = window.localStorage.getItem('tpg_theme_v1');
         if (t === 'dark') {
           document.documentElement.setAttribute('data-theme', 'dark');
           var m = document.getElementById('meta-theme-color');
@@ -33,7 +33,7 @@
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
   <div class="mobile-sticky-daybar no-print" id="mobile-sticky-daybar" aria-live="polite">
-    <span id="mobile-sticky-day-label">Day 1 · North Goa</span>
+    <span id="mobile-sticky-day-label">Day 1</span>
     <span class="mobile-sticky-daybar-meta" id="mobile-sticky-day-progress">0/0</span>
   </div>
 
@@ -42,24 +42,35 @@
     <header class="site-header">
       <div class="header-top">
         <div class="header-brand-block">
-          <h1 class="site-title" id="site-title">Astitva &amp; Irya — Goa &amp; Lakshadweep</h1>
-          <div class="header-meta-row">
-            <p class="site-subtitle"><span id="site-date-label">Mar 6–13, 2027 · 7N / 8D</span><span id="trip-countdown-text" class="trip-countdown-text tabular"></span></p>
-            <span class="header-meta-sep no-print" aria-hidden="true">·</span>
+          <div class="header-title-row">
+            <h1 class="site-title" id="site-title">Trip Pocket Guide</h1>
             <button
               type="button"
-              class="header-climate-meta no-print"
+              class="trip-switcher-pill no-print"
+              data-app-action="open-trip-switcher"
+              aria-label="Switch or create trip"
+            >
+              <span id="trip-switcher-label">Trips</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
+          <div class="header-meta-row">
+            <p class="site-subtitle"><span id="site-date-label">Collaborative, offline-first planner</span><span id="trip-countdown-text" class="trip-countdown-text tabular"></span></p>
+            <button
+              type="button"
+              class="header-climate-meta is-hidden no-print"
               id="climate-pill"
-              data-action="toggle-climate"
-              data-region="goa"
-              title="Tap to switch between North Goa and Agatti weather"
+              data-app-action="toggle-climate"
+              title="Tap to switch weather between trip locations"
             >
               <svg class="climate-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="4"></circle>
                 <path d="M12 2v2"></path><path d="M12 20v2"></path>
                 <path d="M2 12h2"></path><path d="M20 12h2"></path>
               </svg>
-              <span id="climate-pill-text">North Goa 31°C</span>
+              <span id="climate-pill-text">—</span>
             </button>
           </div>
         </div>
@@ -68,20 +79,23 @@
             type="button"
             class="btn btn-teal btn-sm"
             id="btn-cloud-sync"
-            data-upgrade-action="open-sync-sheet"
-            title="Sync between phones or back up data"
+            data-app-action="open-sync-sheet"
+            title="Collaborate live with your group or back up"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
             </svg>
-            <span id="cloud-sync-btn-label">Sync</span>
+            <span id="cloud-sync-btn-label">Group</span>
           </button>
           <div class="tools-menu-wrap" id="tools-menu-wrap">
             <button
               type="button"
               class="btn btn-sm"
               id="btn-tools-menu"
-              data-action="toggle-tools-menu"
+              data-app-action="toggle-tools-menu"
               aria-haspopup="true"
               aria-expanded="false"
               aria-controls="header-tools-popover"
@@ -97,53 +111,31 @@
               <div class="sheet-grab-handle" aria-hidden="true"></div>
               <div class="sheet-mobile-header">
                 <span>Options</span>
-                <button type="button" class="btn btn-sm" data-action="close-tools-menu">Done</button>
+                <button type="button" class="btn btn-sm" data-app-action="close-tools-menu">Done</button>
               </div>
-              <button type="button" class="tools-menu-item" role="menuitem" id="btn-theme-toggle" data-action="toggle-theme" aria-pressed="false">
-                <span class="tools-menu-left">
-                  <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-                  </svg>
-                  <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
-                    <circle cx="12" cy="12" r="4"></circle>
-                    <path d="M12 2v2"></path><path d="M12 20v2"></path>
-                    <path d="M2 12h2"></path><path d="M20 12h2"></path>
-                  </svg>
-                  <span>Appearance</span>
-                </span>
+              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-wizard">
+                <span class="tools-menu-left"><span>+ Plan New Trip</span></span>
+                <span class="tools-menu-right">Wizard</span>
+              </button>
+              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="adapt-trip">
+                <span class="tools-menu-left"><span>Adapt Bookings</span></span>
+                <span class="tools-menu-right">Dates</span>
+              </button>
+              <button type="button" class="tools-menu-item" role="menuitem" id="btn-theme-toggle" data-app-action="toggle-theme">
+                <span class="tools-menu-left"><span>Appearance</span></span>
                 <span class="tools-menu-right" id="theme-toggle-label">Night</span>
               </button>
-              <button type="button" class="tools-menu-item" role="menuitem" id="btn-install-app" data-action="install-pwa">
-                <span class="tools-menu-left">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                  </svg>
-                  <span id="install-app-label">Install App</span>
-                </span>
+              <button type="button" class="tools-menu-item" role="menuitem" id="btn-install-app" data-app-action="install-pwa">
+                <span class="tools-menu-left"><span>Install App</span></span>
                 <span class="tools-menu-right">Offline</span>
               </button>
-              <button type="button" class="tools-menu-item" role="menuitem" data-upgrade-action="open-print-modal">
-                <span class="tools-menu-left">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="6 9 6 2 18 2 18 9"></polyline>
-                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                    <rect x="6" y="14" width="12" height="8"></rect>
-                  </svg>
-                  <span>Print / Save PDF</span>
-                </span>
+              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-print-modal">
+                <span class="tools-menu-left"><span>Print / Save PDF</span></span>
                 <span class="tools-menu-right">PDF</span>
               </button>
               <div class="tools-menu-sep" role="separator"></div>
-              <button type="button" class="tools-menu-item" role="menuitem" data-action="open-reset-modal">
-                <span class="tools-menu-left">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="1 4 1 10 7 10"></polyline>
-                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-                  </svg>
-                  <span>Reset Data…</span>
-                </span>
+              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-reset-modal">
+                <span class="tools-menu-left"><span>Reset Current Trip…</span></span>
               </button>
             </div>
           </div>
@@ -151,35 +143,54 @@
       </div>
     </header>
 
-    <!-- Quiet Status Notices (Hidden unless active) -->
+    <!-- Status Notices -->
     <div class="status-notice-bar is-offline no-print" id="offline-status-bar" role="status" aria-live="polite">
-      <div><span class="status-notice-lead">Offline</span>Your itinerary, saved tickets, and budget are available without signal.</div>
+      <div><span class="status-notice-lead">Offline</span>Your trips, saved tickets, and budgets work without signal.</div>
     </div>
 
-    <div class="status-notice-bar is-warning no-print" id="storage-warning-bar" role="alert">
-      <div id="storage-warning-text"><span class="status-notice-lead">Temporary Session</span>Private browsing detected — download a backup file before closing so edits stay safe.</div>
-      <button type="button" class="status-notice-dismiss" data-action="dismiss-storage-warning">Dismiss</button>
-    </div>
+    <!-- Empty-State Welcome Hero (shown when no trip exists yet) -->
+    <section id="empty-trip-welcome" class="welcome-hero is-hidden" aria-label="Welcome to Trip Pocket Guide">
+      <div class="welcome-hero-badge">Offline-first · Real-time group sync · ₹ INR splits</div>
+      <h2 class="welcome-hero-title">Start with your bookings.<br />We build the whole tracker.</h2>
+      <p class="welcome-hero-desc">
+        Upload flight, train, or stay tickets (or enter them manually). Trip Pocket Guide maps out your dates, adapts to multiple destinations, asks for your budget and must-dos, builds phased checklists, and tracks who paid what with your group.
+      </p>
+      <div class="welcome-hero-actions">
+        <button type="button" class="btn btn-teal welcome-cta" data-app-action="open-wizard">+ Plan a New Trip</button>
+        <button type="button" class="btn welcome-cta-secondary" data-app-action="open-sync-sheet">Join with Invite Code</button>
+      </div>
+      <div class="welcome-feature-grid">
+        <div class="welcome-feature-card">
+          <strong>1. Bookings First</strong>
+          <span>Drop PDFs, paste emails, or add flights, trains &amp; stays manually.</span>
+        </div>
+        <div class="welcome-feature-card">
+          <strong>2. Multi-Location Ready</strong>
+          <span>Adapts seamlessly from one city to multi-leg journeys with transit buffers.</span>
+        </div>
+        <div class="welcome-feature-card">
+          <strong>3. Who Paid What</strong>
+          <span>Equal, unequal, or paying for others without yourself — simplified settle-up.</span>
+        </div>
+      </div>
+    </section>
 
     <!-- Clean 3-Tab Navigation -->
-    <nav class="main-tabs no-print" role="tablist" aria-label="Guide sections">
-      <button type="button" role="tab" id="tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="main-tab-btn is-active" data-action="switch-tab" data-tab="itinerary">Trip</button>
-      <button type="button" role="tab" id="tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="main-tab-btn" data-action="switch-tab" data-tab="logistics">Bookings</button>
-      <button type="button" role="tab" id="tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="main-tab-btn" data-action="switch-tab" data-tab="budget">Budget</button>
+    <nav class="main-tabs no-print is-hidden" id="main-tabs-nav" role="tablist" aria-label="Trip sections">
+      <button type="button" role="tab" id="tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="main-tab-btn is-active" data-app-action="switch-tab" data-tab="itinerary">Trip</button>
+      <button type="button" role="tab" id="tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="main-tab-btn" data-app-action="switch-tab" data-tab="logistics">Bookings</button>
+      <button type="button" role="tab" id="tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="main-tab-btn" data-app-action="switch-tab" data-tab="budget">Budget</button>
     </nav>
 
-    <main id="main-content" tabindex="-1" class="print-order-root">
+    <main id="main-content" tabindex="-1" class="print-order-root is-hidden">
       <!-- ==================== TAB 1: TRIP ==================== -->
       <section id="panel-itinerary" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-itinerary">
-        <h2 class="print-section-heading">8-Day Itinerary</h2>
-
         <div class="controls-block simple-controls no-print">
           <div class="simple-controls-top">
             <div class="day-strip" id="day-strip" role="navigation" aria-label="Select day"></div>
             <div class="simple-controls-actions">
-              <button type="button" class="btn btn-sm jump-today-btn is-hidden" id="btn-jump-today" data-action="jump-today">Today</button>
-              <button type="button" class="btn btn-sm is-hidden" id="btn-view-schedule" data-upgrade-action="set-itinerary-view" data-view="schedule" aria-pressed="true">List</button>
-              <button type="button" class="btn btn-sm trip-menu-toggle-btn" id="btn-toggle-filters" data-action="toggle-filter-drawer" aria-expanded="false" aria-controls="itinerary-filter-drawer" aria-label="Search, filter &amp; view options" title="Search, filter &amp; view options">
+              <button type="button" class="btn btn-sm is-hidden" id="btn-view-schedule" data-app-action="set-itinerary-view" data-view="schedule">List</button>
+              <button type="button" class="btn btn-sm trip-menu-toggle-btn" id="btn-toggle-filters" data-app-action="toggle-filter-drawer" aria-expanded="false" aria-controls="itinerary-filter-drawer" aria-label="Search, filter &amp; map options">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="11" cy="11" r="8"></circle>
                   <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
@@ -187,60 +198,32 @@
               </button>
             </div>
           </div>
-
           <div class="itinerary-filter-drawer collapsible-grid" id="itinerary-filter-drawer" aria-hidden="true">
             <div class="collapsible-inner">
               <div class="itinerary-filter-drawer-inner">
-                <div class="search-row" id="itinerary-search-bar">
+                <div class="search-row">
                   <div class="search-input-wrap">
                     <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="11" cy="11" r="8"></circle>
                       <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                     </svg>
-                    <input type="search" id="itinerary-search-input" class="search-input" data-input="itinerary-search" placeholder="Search places, food…" aria-label="Search stops" autocomplete="off" />
-                    <button type="button" class="search-clear-btn" id="btn-clear-search" data-action="clear-search">Clear</button>
-                  </div>
-                  <div class="search-status-bar" id="search-status-bar" role="status" aria-live="polite">
-                    <span id="search-status-text"></span>
+                    <input type="search" id="itinerary-search-input" class="search-input" placeholder="Search places, food, cities…" aria-label="Search stops" autocomplete="off" />
                   </div>
                 </div>
                 <div class="filter-row" id="filter-row" role="group" aria-label="Filter stops"></div>
                 <div class="filter-drawer-utils">
-                  <button type="button" class="btn btn-sm" id="btn-view-map" data-upgrade-action="set-itinerary-view" data-view="map" aria-pressed="false">Map Directory</button>
-                  <button type="button" class="btn btn-sm" id="btn-show-all-days" data-action="toggle-all-days" aria-pressed="false">Show All 8 Days</button>
+                  <button type="button" class="btn btn-sm" data-app-action="set-itinerary-view" data-view="map">Map Directory</button>
+                  <button type="button" class="btn btn-sm" id="btn-show-all-days" data-app-action="toggle-all-days" aria-pressed="false">Show All Days</button>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Route Directory Panel (Free, Offline-First — no Maps API key needed) -->
         <div id="itinerary-route-map-panel" class="route-map-panel no-print" aria-label="Route stop directory">
-          <div class="route-map-scope-row" role="group" aria-label="Route region">
-            <button type="button" class="route-scope-btn is-active" data-upgrade-action="map-scope" data-scope="goa" aria-pressed="true">Goa</button>
-            <button type="button" class="route-scope-btn" data-upgrade-action="map-scope" data-scope="lakshadweep" aria-pressed="false">Islands</button>
-            <button type="button" class="route-scope-btn" data-upgrade-action="map-scope" data-scope="all" aria-pressed="false">All</button>
-            <label for="route-map-day-select" class="sr-only">Single day</label>
-            <select id="route-map-day-select" class="route-map-day-select">
-              <option value="">All in region</option>
-              <option value="1">Day 1</option>
-              <option value="2">Day 2</option>
-              <option value="3">Day 3</option>
-              <option value="4">Day 4</option>
-              <option value="5">Day 5</option>
-              <option value="6">Day 6</option>
-              <option value="7">Day 7</option>
-              <option value="8">Day 8</option>
-            </select>
-          </div>
-          <p class="route-map-status" id="route-map-status" role="status" aria-live="polite">Tap any stop for details, or tap Maps for free turn-by-turn directions.</p>
-          <div id="route-stop-drawer" class="map-stop-drawer" aria-live="polite"></div>
+          <div class="route-map-scope-row" id="route-map-scope-row" role="group" aria-label="Route location"></div>
+          <p class="route-map-status">Tap Maps on any stop for free turn-by-turn directions.</p>
           <div id="route-map-stop-list" class="map-stop-list" aria-label="Stops list"></div>
-        </div>
-
-        <div class="filter-empty-note" id="search-empty-state">
-          <p id="search-empty-text">No stops match your search.</p>
-          <button type="button" class="btn btn-sm btn-teal" data-action="clear-search">Clear Search</button>
         </div>
 
         <div id="itinerary-days-root"></div>
@@ -248,21 +231,16 @@
 
       <!-- ==================== TAB 2: BOOKINGS ==================== -->
       <section id="panel-logistics" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-logistics">
-        <h2 class="print-section-heading">Flights &amp; Booking Summary</h2>
-
-        <!-- Flights Card -->
         <article class="section-card">
           <div class="wallet-head-row">
             <div class="section-head">
-              <h2 class="section-title">Flights</h2>
-              <p class="section-subtitle">Keep 15 kg check-in &amp; 7 kg cabin for the island flight</p>
+              <h2 class="section-title">Bookings &amp; Transit</h2>
+              <p class="section-subtitle">Flights, trains, stays, boats &amp; permits across every leg</p>
             </div>
             <div class="wallet-top-actions no-print">
-              <button type="button" class="btn btn-sm" id="btn-share-trip-summary" data-action="share-trip-summary">Share Summary</button>
-              <button type="button" class="btn btn-sm" id="btn-flights-export-cal" data-action="open-calendar-modal">
-                <span>Add to Calendar</span>
-                <span class="cal-added-badge is-hidden" id="cal-added-badge">Added</span>
-              </button>
+              <button type="button" class="btn btn-sm btn-teal" data-app-action="adapt-trip">Adapt Bookings</button>
+              <button type="button" class="btn btn-sm" data-app-action="share-trip-summary">Share</button>
+              <button type="button" class="btn btn-sm" data-app-action="open-calendar-modal">Calendar</button>
             </div>
           </div>
           <div class="table-scroll">
@@ -270,94 +248,57 @@
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>Route</th>
-                  <th>Flight &amp; Time</th>
-                  <th>Note</th>
+                  <th>Route / Place</th>
+                  <th>Booking &amp; Time</th>
+                  <th>Details</th>
                 </tr>
               </thead>
-              <tbody>
-                <tr>
-                  <td data-cell="date"><span class="flight-leg-label">Outbound</span><br /><strong>Sat, Mar 6</strong></td>
-                  <td data-cell="route"><span class="route-code">DEL → GOX</span></td>
-                  <td class="tabular" data-cell="timing"><strong>IndiGo 6E / AIX</strong><br />09:00 – 11:30</td>
-                  <td data-cell="notes">Arrive Goa Mopa, pick up scooter or taxi.</td>
-                </tr>
-                <tr>
-                  <td data-cell="date"><span class="flight-leg-label">To Islands</span><br /><strong>Tue, Mar 9</strong></td>
-                  <td data-cell="route"><span class="route-code">GOX → AGX</span></td>
-                  <td class="tabular" data-cell="timing"><strong>FLY91 IC 1702</strong><br />09:15 – 11:10</td>
-                  <td data-cell="notes">Strict 15 kg + 7 kg baggage limit. No alcohol in bags (Agatti is dry).</td>
-                </tr>
-                <tr>
-                  <td data-cell="date"><span class="flight-leg-label">Return 1</span><br /><strong>Sat, Mar 13</strong></td>
-                  <td data-cell="route"><span class="route-code">AGX → GOX</span></td>
-                  <td class="tabular" data-cell="timing"><strong>FLY91 IC 1703</strong><br />15:25 – 17:05</td>
-                  <td data-cell="notes">Confirm speedboat timing the evening before.</td>
-                </tr>
-                <tr>
-                  <td data-cell="date"><span class="flight-leg-label">Return 2</span><br /><strong>Sat, Mar 13</strong></td>
-                  <td data-cell="route"><span class="route-code">GOX → DEL</span></td>
-                  <td class="tabular" data-cell="timing"><strong>IndiGo 6E 2413</strong><br />22:00 – 00:25+1</td>
-                  <td data-cell="notes">4h 55m self-transfer buffer at Mopa (re-check bags).</td>
-                </tr>
-              </tbody>
+              <tbody id="bookings-table-body"></tbody>
             </table>
           </div>
         </article>
 
-        <!-- Unified Tickets, Docs & Auto-Extracted Booking Details -->
+        <!-- Tickets & Docs Vault (Local-only IndexedDB + Auto-Extraction) -->
         <article class="section-card print-wallet-card" id="wallet-section-card">
           <div class="wallet-head-row">
             <div class="section-head">
-              <h2 class="section-title">Tickets &amp; Booking Details</h2>
-              <p class="section-subtitle">Upload a ticket, permit, or hotel PDF once — saved privately offline &amp; details filled automatically</p>
+              <h2 class="section-title">Tickets &amp; Documents</h2>
+              <p class="section-subtitle">Saved privately on this phone only — extracted PNRs &amp; contacts sync to your group</p>
             </div>
             <div class="wallet-top-actions no-print">
-              <label class="btn btn-sm btn-teal" for="vault-file-input">+ Upload Ticket / Doc</label>
+              <label class="btn btn-sm btn-teal" for="vault-file-input">+ Upload Ticket</label>
               <input type="file" id="vault-file-input" accept="image/jpeg,image/png,image/webp,application/pdf" class="sr-only" />
             </div>
           </div>
 
           <p class="ai-status-msg" id="ai-wallet-scan-status" role="status" aria-live="polite"></p>
-
-          <!-- Compact Auto-Extraction Review Banner (Shown only when details are extracted from an upload) -->
           <div class="ai-result-card" id="ai-wallet-scan-review" aria-live="polite">
             <div class="ai-result-head">
               <h3 class="ai-result-title" id="ai-wallet-review-title">Detected Booking Details</h3>
-              <button type="button" class="btn btn-sm" data-action="dismiss-ai-wallet-scan">Dismiss</button>
+              <button type="button" class="btn btn-sm" data-app-action="dismiss-ai-wallet-scan">Dismiss</button>
             </div>
             <p class="ai-confidence-note" id="ai-wallet-review-summary"></p>
-            <div class="ai-wallet-check-banner" id="ai-wallet-review-check"></div>
             <div class="ai-wallet-review-list" id="ai-wallet-review-list"></div>
-            <label class="ai-wallet-checklist-opt" id="ai-wallet-checklist-wrap" for="ai-wallet-checklist-cb">
-              <input type="checkbox" id="ai-wallet-checklist-cb" checked />
-              <span id="ai-wallet-checklist-label"></span>
-            </label>
             <div class="add-stop-actions mt-md">
-              <button type="button" class="btn btn-sm btn-teal" id="btn-apply-wallet-scan" data-action="apply-ai-wallet-scan">Save Details</button>
-              <button type="button" class="btn btn-sm" data-action="dismiss-ai-wallet-scan">Skip</button>
+              <button type="button" class="btn btn-sm btn-teal" data-app-action="apply-ai-wallet-scan">Save &amp; Sync</button>
+              <button type="button" class="btn btn-sm" data-app-action="dismiss-ai-wallet-scan">Skip</button>
             </div>
           </div>
 
-          <!-- Single Unified Empty State (hidden automatically once a detail or file exists) -->
-          <p class="wallet-summary-empty" id="wallet-empty-state">No tickets or booking details saved yet. Upload a boarding pass, permit, or hotel PDF above — we'll store it offline and pull out PNRs and contacts automatically.</p>
-
-          <!-- Clean Read-Friendly Saved Details (populated from uploads or manual edits) -->
+          <p class="wallet-summary-empty" id="wallet-empty-state">No tickets or booking details saved yet. Upload a PDF/photo or tap below to enter PNRs manually.</p>
           <div id="wallet-summary-list" class="wallet-summary-list"></div>
 
-          <!-- Saved Offline Files (1-tap view at airport; hidden when 0 files) -->
           <div class="vault-section no-print is-empty" id="doc-vault-card">
             <div class="vault-section-head">
-              <span class="vault-section-label">Saved on This Phone</span>
+              <span class="vault-section-label">Saved on This Device</span>
               <span class="vault-section-count" id="doc-vault-count">0 files</span>
             </div>
             <div class="vault-list" id="doc-vault-list"></div>
           </div>
 
-          <!-- Quiet Collapsible Manual Edit Drawer (fallback if editing a field by hand) -->
           <div class="wallet-manual-wrap no-print">
-            <button type="button" class="inline-disclosure-btn" id="btn-toggle-wallet-edit" data-action="toggle-wallet-edit" aria-expanded="false" aria-controls="wallet-manual-drawer">
-              <span id="wallet-edit-label">Edit details manually</span>
+            <button type="button" class="inline-disclosure-btn" data-app-action="toggle-wallet-edit" aria-expanded="false" aria-controls="wallet-manual-drawer">
+              <span>Edit booking references manually</span>
             </button>
             <div class="collapsible-grid" id="wallet-manual-drawer" aria-hidden="true">
               <div class="collapsible-inner">
@@ -368,36 +309,31 @@
           </div>
         </article>
 
-        <!-- Unified Streamlined Trip Checklist (Pre-Trip → Mid-Trip → End of Trip) -->
+        <!-- Dynamic Phased Trip Checklist -->
         <article class="section-card checklist-hub-card no-print" id="unified-checklist-card">
           <div class="wallet-head-row checklist-hub-head">
             <div class="section-head">
               <h2 class="section-title">Trip Checklist</h2>
-              <p class="section-subtitle" id="phase-checklist-subtitle">Bookings, permits &amp; packing before takeoff</p>
+              <p class="section-subtitle" id="phase-checklist-subtitle">Bookings, permits &amp; packing</p>
             </div>
-            <span class="packing-count-pill tabular" id="total-checklist-badge">0/36</span>
+            <span class="packing-count-pill tabular" id="total-checklist-badge">0/0</span>
           </div>
-
           <div class="packing-progress-track checklist-hub-progress" aria-hidden="true">
             <div class="packing-progress-fill" id="checklist-bar-fill"></div>
           </div>
-
           <div class="phase-tabs" role="tablist" aria-label="Checklist phase" id="phase-checklist-tabs"></div>
-
-          <p class="phase-milestone-note" id="pre-trip-milestone-line"></p>
-
+          <p class="phase-milestone-note is-hidden" id="pre-trip-milestone-line"></p>
           <div id="phase-checklist-body" class="phase-checklist-body"></div>
-
           <form class="packing-add-form" data-add-packing-form novalidate>
             <label for="packing-add-input" class="sr-only">Add custom checklist item</label>
-            <input type="text" id="packing-add-input" class="text-input" placeholder="Add an item to Pre-Trip…" maxlength="120" />
+            <input type="text" id="packing-add-input" class="text-input" placeholder="Add an item…" maxlength="120" />
             <button type="submit" class="btn btn-sm btn-teal">Add</button>
           </form>
         </article>
 
-        <!-- Collapsible Key Rules & Sea Backup Plan -->
+        <!-- Dynamic Rules & Weather Backup -->
         <article class="section-card protocol-card no-print">
-          <button type="button" class="protocol-toggle-btn" id="protocol-toggle" data-action="toggle-protocol" aria-expanded="false" aria-controls="protocol-body">
+          <button type="button" class="protocol-toggle-btn" data-app-action="toggle-accordion" data-target="protocol-body" aria-expanded="false" aria-controls="protocol-body">
             <span>Important Rules &amp; Weather Backup</span>
             <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
@@ -406,54 +342,34 @@
           <div class="protocol-body collapsible-grid" id="protocol-body" aria-hidden="true">
             <div class="collapsible-inner">
               <div class="protocol-body-pad">
-                <div class="rules-grid">
-                  <div class="rule-item">
-                    <h3 class="rule-title">Baggage Limit (15 kg + 7 kg)</h3>
-                    <p class="rule-desc">Small island flight into Agatti. Keep check-in under <strong>15 kg</strong> and cabin under <strong>7 kg</strong> per person.</p>
-                  </div>
-                  <div class="rule-item">
-                    <h3 class="rule-title">Alcohol Rule</h3>
-                    <p class="rule-desc">Agatti is a <strong>dry island</strong> — do not pack alcohol. Bangaram Island has the only licensed bar.</p>
-                  </div>
-                  <div class="rule-item">
-                    <h3 class="rule-title">Padaria Prazeres Closed Mondays</h3>
-                    <p class="rule-desc">Visit on <strong>Sunday before 18:00</strong>.</p>
-                  </div>
-                  <div class="rule-item">
-                    <h3 class="rule-title">Goa Casinos Dress &amp; ID</h3>
-                    <p class="rule-desc">Carry <strong>original photo ID</strong> and wear closed shoes after 19:00.</p>
-                  </div>
-                </div>
-                <p class="mt-md m-0" style="font-size:13px;color:var(--muted);"><strong>Rough-sea return tip:</strong> If winds pick up on Friday evening (Mar 12), confirm an earlier Saturday morning boat from Bangaram to Agatti so you comfortably make the 15:25 return flight.</p>
+                <div class="rules-grid" id="rules-grid-root"></div>
+                <p class="mt-md m-0" id="weather-backup-note" style="font-size:13px;color:var(--muted);"></p>
               </div>
             </div>
           </div>
         </article>
       </section>
 
-      <!-- ==================== TAB 3: BUDGET ==================== -->
+      <!-- ==================== TAB 3: BUDGET & WHO PAID WHAT ==================== -->
       <section id="panel-budget" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-budget">
-        <h2 class="print-section-heading">Budget Summary</h2>
-
-        <!-- Single Calm Hero Summary Card -->
         <article class="section-card budget-hero-card">
           <div class="budget-hero-top">
             <div>
               <span class="kpi-label">Logged Spend</span>
               <div class="budget-hero-num tabular">
                 <span id="kpi-actual">₹0</span>
-                <span class="budget-hero-of">of <span id="hero-cap-display">₹1,60,000</span></span>
+                <span class="budget-hero-of">of <span id="hero-cap-display">₹50,000</span></span>
               </div>
             </div>
-            <button type="button" class="btn btn-sm no-print" id="btn-edit-cap" data-action="toggle-edit-cap" aria-expanded="false" aria-controls="cap-edit-drawer">Edit Cap</button>
+            <button type="button" class="btn btn-sm no-print" data-app-action="toggle-edit-cap">Edit Cap</button>
           </div>
           <div class="budget-bar-track" aria-hidden="true">
             <div class="budget-bar-fill" id="kpi-bar-fill" style="width: 0%"></div>
           </div>
           <div class="budget-hero-meta tabular">
-            <span>Est. total: <strong id="kpi-estimated">₹0</strong></span>
-            <span>Buffer: <strong id="kpi-buffer">₹0</strong></span>
-            <span>Island cash: <strong id="cash-atm-recommend">₹0</strong></span>
+            <span>Planned est.: <strong id="kpi-estimated">₹0</strong></span>
+            <span>Remaining: <strong id="kpi-buffer">₹0</strong></span>
+            <span>Cash target: <strong id="cash-atm-recommend">₹0</strong></span>
           </div>
           <div class="cap-edit-drawer collapsible-grid no-print" id="cap-edit-drawer" aria-hidden="true">
             <div class="collapsible-inner">
@@ -462,85 +378,47 @@
                 <div class="cap-edit-row">
                   <div class="actual-input-wrap rollup-input-wrap" style="flex:1 1 110px;">
                     <span class="actual-prefix" aria-hidden="true">₹</span>
-                    <input type="text" inputmode="numeric" id="budget-cap-input" class="actual-input tabular" style="width:100%;text-align:left;" placeholder="160000" value="160000" />
+                    <input type="text" inputmode="numeric" id="budget-cap-input" class="actual-input tabular" style="width:100%;text-align:left;" />
                   </div>
-                  <button type="button" class="btn btn-sm btn-teal" data-action="save-budget-cap">Save</button>
-                  <button type="button" class="btn btn-sm" data-action="toggle-edit-cap">Cancel</button>
+                  <button type="button" class="btn btn-sm btn-teal" data-app-action="save-budget-cap">Save</button>
+                  <button type="button" class="btn btn-sm" data-app-action="toggle-edit-cap">Cancel</button>
                 </div>
               </div>
             </div>
           </div>
         </article>
 
-        <!-- Single Quick Expense Input (Note OR Receipt Photo) -->
+        <!-- Quick Log Expense -->
         <article class="section-card no-print">
-          <div class="section-head">
-            <h2 class="section-title">Log Expense</h2>
-            <p class="section-subtitle">Type a quick note or snap a receipt photo</p>
+          <div class="wallet-head-row" style="margin-bottom:8px;">
+            <div class="section-head">
+              <h2 class="section-title">Log Expense</h2>
+              <p class="section-subtitle" id="quick-payer-hint">Defaults to paid by you, split equally</p>
+            </div>
+            <button type="button" class="btn btn-sm" data-app-action="open-expense-modal">Split Options…</button>
           </div>
           <form id="ai-expense-form" data-ai-expense-form novalidate>
             <div class="quick-expense-row">
               <label for="ai-expense-note" class="sr-only">Expense note</label>
-              <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="e.g., Dinner 3400 UPI" />
+              <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="e.g., Dinner 3400 UPI paid by Rohan for Priya" />
               <label class="btn btn-sm" for="ai-receipt-input" title="Attach receipt photo">Receipt</label>
               <input type="file" id="ai-receipt-input" accept="image/jpeg,image/png,image/webp" class="sr-only" />
-              <button type="submit" class="btn btn-sm btn-teal" id="btn-ai-expense" data-ai-submit>Add</button>
+              <button type="submit" class="btn btn-sm btn-teal">Add</button>
             </div>
             <div class="ai-file-meta" id="ai-receipt-meta">
-              <img id="ai-receipt-thumb" class="ai-receipt-thumb" alt="Receipt preview" />
               <span id="ai-receipt-name"></span>
-              <button type="button" class="btn btn-sm" data-action="clear-ai-receipt">Remove</button>
             </div>
           </form>
           <p class="ai-status-msg" id="ai-expense-status" role="status" aria-live="polite"></p>
-
-          <div class="ai-result-card" id="ai-expense-review" aria-live="polite">
-            <div class="ai-result-head">
-              <h3 class="ai-result-title">Confirm Expense</h3>
-              <button type="button" class="btn btn-sm" data-action="dismiss-ai-expense">Dismiss</button>
-            </div>
-            <p class="ai-confidence-note" id="ai-expense-confidence"></p>
-            <div class="ai-review-grid">
-              <div class="form-field">
-                <label for="ai-rev-amount">Amount (₹)</label>
-                <input type="text" inputmode="numeric" id="ai-rev-amount" class="text-input tabular" />
-              </div>
-              <div class="form-field">
-                <label for="ai-rev-paymode">Paid Via</label>
-                <select id="ai-rev-paymode" class="form-select">
-                  <option value="prepaid">Online / Prepaid</option>
-                  <option value="goa_upi">UPI / Card</option>
-                  <option value="island_cash">Island Cash</option>
-                </select>
-              </div>
-              <div class="form-field span-2">
-                <label for="ai-rev-target">Match to Stop</label>
-                <select id="ai-rev-target" class="form-select"></select>
-              </div>
-              <div class="form-field" id="ai-rev-day-wrap">
-                <label for="ai-rev-day">Day</label>
-                <select id="ai-rev-day" class="form-select"></select>
-              </div>
-              <div class="form-field" id="ai-rev-title-wrap">
-                <label for="ai-rev-title">Name</label>
-                <input type="text" id="ai-rev-title" class="text-input" maxlength="100" />
-              </div>
-              <div class="form-field span-2">
-                <label for="ai-rev-note">Note (optional)</label>
-                <input type="text" id="ai-rev-note" class="text-input" maxlength="200" />
-              </div>
-            </div>
-            <div class="add-stop-actions mt-md">
-              <button type="button" class="btn btn-sm btn-teal" data-action="apply-ai-expense">Save Expense</button>
-              <button type="button" class="btn btn-sm" data-action="dismiss-ai-expense">Cancel</button>
-            </div>
-          </div>
         </article>
 
-        <!-- Collapsed: Breakdown & Chart -->
+        <!-- Who Paid What & Settle Up -->
+        <article class="section-card" id="balances-card-root"></article>
+
+        <!-- Breakdown & Pacing Chart -->
         <article class="section-card no-print">
-          <button type="button" class="protocol-toggle-btn" data-action="toggle-accordion" data-target="budget-breakdown-body" aria-expanded="false" aria-controls="budget-breakdown-body">
-            <span>Breakdown &amp; Cash Split</span>
+          <button type="button" class="protocol-toggle-btn" data-app-action="toggle-accordion" data-target="budget-breakdown-body" aria-expanded="false" aria-controls="budget-breakdown-body">
+            <span>Daily Chart, Categories &amp; Cash Split</span>
             <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
@@ -557,25 +435,12 @@
                   </div>
                 </div>
                 <div class="category-breakdown-list mt-md" id="category-breakdown-list"></div>
-                <div class="cash-split-grid mt-md">
-                  <div class="cash-bucket">
-                    <span class="cash-bucket-label">Prepaid Online</span>
-                    <span class="cash-bucket-val tabular" id="cash-prepaid-total">₹0</span>
-                  </div>
-                  <div class="cash-bucket">
-                    <span class="cash-bucket-label">Goa UPI / Card</span>
-                    <span class="cash-bucket-val tabular" id="cash-goa-total">₹0</span>
-                  </div>
-                  <div class="cash-bucket cash-bucket--island">
-                    <span class="cash-bucket-label">Island Cash</span>
-                    <span class="cash-bucket-val tabular" id="cash-island-total">₹0</span>
-                  </div>
-                </div>
+                <div class="cash-split-grid mt-md" id="payment-buckets-root"></div>
                 <div class="cash-buffer-control mt-sm">
                   <label for="island-cash-buffer" style="font-size:12.5px;font-weight:600;color:var(--muted);">Extra cash buffer (₹)</label>
                   <div class="actual-input-wrap rollup-input-wrap">
                     <span class="actual-prefix" aria-hidden="true">₹</span>
-                    <input type="text" inputmode="numeric" id="island-cash-buffer" class="actual-input tabular" data-input="cash-buffer" value="3500" />
+                    <input type="text" inputmode="numeric" id="island-cash-buffer" class="actual-input tabular" value="2000" />
                   </div>
                 </div>
               </div>
@@ -583,70 +448,22 @@
           </div>
         </article>
 
-        <!-- Collapsed: Stay Option -->
-        <article class="section-card no-print">
-          <button type="button" class="protocol-toggle-btn" data-action="toggle-accordion" data-target="stay-tier-body" aria-expanded="false" aria-controls="stay-tier-body">
-            <span>Island Stay Option (Bangaram vs. Thinnakara)</span>
-            <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="collapsible-grid" id="stay-tier-body" aria-hidden="true">
-            <div class="collapsible-inner">
-              <div class="accordion-pad">
-                <div class="tier-grid" role="radiogroup" aria-label="Atoll stay option">
-                  <button type="button" class="tier-btn is-active" id="tier-btn-bangaram" data-action="set-atoll-tier" data-tier="bangaram" aria-checked="true" role="radio">
-                    <span class="tier-btn-top"><span class="tier-name">Bangaram AC Cottage</span><span class="tier-price tabular">₹36,000</span></span>
-                    <span class="tier-note">2N Full Board · Beachfront cottage &amp; licensed bar</span>
-                  </button>
-                  <button type="button" class="tier-btn" id="tier-btn-thinnakara" data-action="set-atoll-tier" data-tier="thinnakara" aria-checked="false" role="radio">
-                    <span class="tier-btn-top"><span class="tier-name">Thinnakara Beach Tent</span><span class="tier-price tabular">₹24,000</span></span>
-                    <span class="tier-note">2N Full Board · Saves ₹12,000 on sandbank lagoon</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <!-- Collapsed: Full Expense Table -->
+        <!-- All Expenses & Export -->
         <article class="section-card">
-          <button type="button" class="protocol-toggle-btn no-print" data-action="toggle-accordion" data-target="all-expenses-body" aria-expanded="false" aria-controls="all-expenses-body">
+          <button type="button" class="protocol-toggle-btn no-print" data-app-action="toggle-accordion" data-target="all-expenses-body" aria-expanded="true" aria-controls="all-expenses-body">
             <span>All Expenses &amp; Export</span>
             <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
           </button>
-          <div class="collapsible-grid" id="all-expenses-body" aria-hidden="true">
+          <div class="collapsible-grid is-open" id="all-expenses-body" aria-hidden="false">
             <div class="collapsible-inner">
               <div class="accordion-pad">
                 <div class="rollup-head-actions no-print" style="margin-bottom:12px;">
-                  <button type="button" class="btn btn-sm" data-action="export-csv">Export CSV</button>
-                  <button type="button" class="btn btn-sm" data-action="copy-summary">Copy Summary</button>
+                  <button type="button" class="btn btn-sm" data-app-action="export-csv">Export CSV</button>
+                  <button type="button" class="btn btn-sm" data-app-action="copy-summary">Copy Summary</button>
                 </div>
-                <div class="table-scroll is-mobile-cards">
-                  <table class="data-table budget-rollup-table">
-                    <thead>
-                      <tr>
-                        <th>Item</th>
-                        <th>Day</th>
-                        <th>Mode</th>
-                        <th class="rollup-num">Est. ₹</th>
-                        <th class="rollup-num">Actual ₹</th>
-                        <th class="rollup-num">Active</th>
-                      </tr>
-                    </thead>
-                    <tbody id="budget-rollup-tbody"></tbody>
-                    <tfoot>
-                      <tr class="tfoot-row">
-                        <td colspan="3">Grand Total</td>
-                        <td class="rollup-num tabular" id="tfoot-est">₹0</td>
-                        <td class="rollup-num tabular" id="tfoot-actual">₹0</td>
-                        <td class="rollup-num tabular" id="tfoot-active">₹0</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                <div id="expenses-list-root"></div>
               </div>
             </div>
           </div>
@@ -655,31 +472,28 @@
     </main>
 
     <footer class="site-footer no-print">
-      <span>Goa &amp; Lakshadweep Pocket Guide</span>
-      <span>Works offline</span>
+      <span>Trip Pocket Guide</span>
+      <span>Offline-first · Real-time group sync</span>
     </footer>
   </div>
 
-  <!-- Mobile Bottom Navigation (3 Clean Tabs) -->
-  <div class="tools-sheet-backdrop no-print" id="tools-sheet-backdrop" data-action="close-tools-menu" aria-hidden="true"></div>
-
-  <nav class="mobile-bottom-nav no-print" role="tablist" aria-label="Trip sections">
-    <button type="button" role="tab" id="mobile-tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="mobile-tab-btn is-active" data-action="switch-tab" data-tab="itinerary">
+  <!-- Mobile Bottom Navigation -->
+  <div class="tools-sheet-backdrop no-print" id="tools-sheet-backdrop" data-app-action="close-tools-menu" aria-hidden="true"></div>
+  <nav class="mobile-bottom-nav no-print is-hidden" id="mobile-bottom-nav" role="tablist" aria-label="Trip sections">
+    <button type="button" role="tab" id="mobile-tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="mobile-tab-btn is-active" data-app-action="switch-tab" data-tab="itinerary">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="18" rx="2"></rect>
-        <line x1="16" y1="2" x2="16" y2="6"></line>
-        <line x1="8" y1="2" x2="8" y2="6"></line>
-        <line x1="3" y1="10" x2="21" y2="10"></line>
+        <line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line>
       </svg>
       <span class="mobile-tab-label">Trip</span>
     </button>
-    <button type="button" role="tab" id="mobile-tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="mobile-tab-btn" data-action="switch-tab" data-tab="logistics">
+    <button type="button" role="tab" id="mobile-tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="mobile-tab-btn" data-app-action="switch-tab" data-tab="logistics">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"></path>
       </svg>
       <span class="mobile-tab-label">Bookings</span>
     </button>
-    <button type="button" role="tab" id="mobile-tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="mobile-tab-btn" data-action="switch-tab" data-tab="budget">
+    <button type="button" role="tab" id="mobile-tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="mobile-tab-btn" data-app-action="switch-tab" data-tab="budget">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="2" y="5" width="20" height="14" rx="2"></rect>
         <line x1="2" y1="10" x2="22" y2="10"></line>
@@ -688,67 +502,142 @@
     </button>
   </nav>
 
-  <!-- Sync & Backup Modal (Live Cloud Sync + .json Backup Only) -->
+  <!-- Trip Switcher Modal -->
+  <div class="ios-install-backdrop no-print" id="trip-switcher-modal" role="dialog" aria-modal="true" aria-labelledby="trip-switcher-title" aria-hidden="true">
+    <div class="ios-install-sheet upgrade-modal-sheet">
+      <div class="sheet-grab-handle" aria-hidden="true"></div>
+      <div class="upgrade-modal-head">
+        <div>
+          <h2 class="ios-install-title m-0" id="trip-switcher-title">Your Trips</h2>
+          <p class="ios-install-desc m-0">Switch trips, adapt bookings, or start planning a new journey.</p>
+        </div>
+        <button type="button" class="btn btn-sm" data-app-action="close-trip-switcher">Close</button>
+      </div>
+      <div id="trip-switcher-list" class="trip-switcher-list"></div>
+      <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-teal w-full" data-app-action="open-wizard">+ Plan a New Trip</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bookings-First Trip Creation & Adaptation Wizard -->
+  <div class="ios-install-backdrop no-print" id="trip-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="trip-wizard-title" aria-hidden="true">
+    <div class="ios-install-sheet upgrade-modal-sheet wizard-sheet">
+      <div class="sheet-grab-handle" aria-hidden="true"></div>
+      <div class="upgrade-modal-head">
+        <div>
+          <h2 class="ios-install-title m-0" id="trip-wizard-title">Plan a New Trip</h2>
+          <p class="ios-install-desc m-0">Add bookings first — dates, locations, checklists &amp; budgets adapt automatically.</p>
+        </div>
+      </div>
+      <div id="trip-wizard-body"></div>
+    </div>
+  </div>
+
+  <!-- Full Expense Split Editor Modal -->
+  <div class="ios-install-backdrop no-print" id="expense-editor-modal" role="dialog" aria-modal="true" aria-labelledby="expense-editor-title" aria-hidden="true">
+    <div class="ios-install-sheet upgrade-modal-sheet">
+      <div class="sheet-grab-handle" aria-hidden="true"></div>
+      <div class="upgrade-modal-head">
+        <div>
+          <h2 class="ios-install-title m-0" id="expense-editor-title">Expense &amp; Split</h2>
+          <p class="ios-install-desc m-0">Choose single/multiple payers, unequal shares, or exclude yourself.</p>
+        </div>
+      </div>
+      <div id="expense-editor-body"></div>
+    </div>
+  </div>
+
+  <!-- Group Collaboration, Sync & Backup Modal -->
   <div class="ios-install-backdrop no-print" id="sync-sheet-modal" role="dialog" aria-modal="true" aria-labelledby="sync-sheet-title" aria-hidden="true">
     <div class="ios-install-sheet upgrade-modal-sheet">
       <div class="sheet-grab-handle" aria-hidden="true"></div>
       <div class="upgrade-modal-head">
         <div>
-          <h2 class="ios-install-title m-0" id="sync-sheet-title">Sync &amp; Backup</h2>
-          <p class="ios-install-desc m-0">Sync live between two phones or download a backup file.</p>
+          <h2 class="ios-install-title m-0" id="sync-sheet-title">Group Collaboration &amp; Sync</h2>
+          <p class="ios-install-desc m-0">Sync live with up to 12 people, manage travelers, or download a backup.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-upgrade-action="close-sync-sheet">Close</button>
+        <button type="button" class="btn btn-sm" data-app-action="close-sync-sheet">Close</button>
       </div>
 
       <div class="upgrade-modal-section">
-        <p class="cloud-status-msg is-hidden" id="cloud-pending-join-banner"></p>
-
         <div id="cloud-signed-out-pane">
-          <button type="button" class="btn btn-teal w-full" data-upgrade-action="cloud-sign-in">Sign in with Google</button>
-          <p class="cloud-helper-note">Works offline — edits sync automatically when back online.</p>
+          <button type="button" class="btn btn-teal w-full" data-app-action="cloud-sign-in">Sign in with Google</button>
+          <p class="cloud-helper-note">Works offline anytime — edits merge live when everyone reconnects.</p>
         </div>
 
         <div id="cloud-signed-in-pane" class="is-hidden">
           <div class="cloud-account-row">
             <span class="cloud-user-label" id="cloud-user-label">Signed in</span>
-            <button type="button" class="btn btn-sm" data-upgrade-action="cloud-sign-out">Sign Out</button>
+            <button type="button" class="btn btn-sm" data-app-action="cloud-sign-out">Sign Out</button>
           </div>
-          <p class="cloud-status-msg" id="cloud-status-text" role="status" aria-live="polite">Connected</p>
-          <div class="cloud-code-box">
+          <p class="cloud-status-msg" id="cloud-status-text" role="status" aria-live="polite"></p>
+          <button type="button" class="btn btn-teal w-full mt-sm" id="btn-cloud-publish" data-app-action="cloud-publish-trip">Share Active Trip Live</button>
+
+          <div class="cloud-code-box is-hidden" id="cloud-code-box">
             <div class="cloud-code-row">
               <div>
-                <div class="cloud-code-label">Join Code</div>
+                <div class="cloud-code-label">Invite Code</div>
                 <div class="cloud-code-val tabular" id="cloud-trip-code-display">—</div>
               </div>
               <div class="cloud-code-actions">
-                <button type="button" class="btn btn-sm" data-upgrade-action="cloud-copy-code">Copy Code</button>
-                <button type="button" class="btn btn-sm btn-teal" data-upgrade-action="cloud-copy-invite">Copy Link</button>
+                <button type="button" class="btn btn-sm" data-app-action="cloud-copy-code">Copy Code</button>
+                <button type="button" class="btn btn-sm btn-teal" data-app-action="cloud-copy-invite">Copy Link</button>
               </div>
             </div>
             <div id="sync-qr-svg-box" class="sync-qr-svg-box"></div>
-            <p class="sync-qr-caption" id="sync-qr-caption">Scan on your partner's phone to join.</p>
+            <p class="sync-qr-caption" id="sync-qr-caption"></p>
           </div>
+
+          <div id="cloud-members-list" class="member-list mt-sm"></div>
 
           <form class="cloud-join-form" data-cloud-join-form novalidate>
             <label for="cloud-join-input" class="sr-only">Join code</label>
-            <input type="text" id="cloud-join-input" class="text-input" placeholder="Enter partner's code…" maxlength="32" autocomplete="off" />
+            <input type="text" id="cloud-join-input" class="text-input" placeholder="Enter friend's invite code…" maxlength="32" autocomplete="off" />
             <button type="submit" class="btn btn-sm">Join</button>
           </form>
 
           <div class="cloud-space-actions">
-            <button type="button" class="btn btn-sm" data-upgrade-action="cloud-create-space">New Space</button>
-            <button type="button" class="btn btn-sm" id="btn-cloud-leave-space" data-upgrade-action="cloud-leave-space">Disconnect</button>
+            <button type="button" class="btn btn-sm is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave</button>
           </div>
         </div>
       </div>
 
       <div class="upgrade-modal-section">
+        <p class="cloud-code-label">Trip Travelers (for Who Paid What)</p>
+        <div id="cloud-travelers-root" class="member-list mt-sm"></div>
+        <form class="wizard-add-traveler-row mt-sm" data-add-traveler-form novalidate>
+          <input id="group-new-traveler-name" type="text" class="text-input" maxlength="40" placeholder="Add traveler or guest name…" />
+          <button type="submit" class="btn btn-sm btn-teal">+ Add</button>
+        </form>
+      </div>
+
+      <div class="upgrade-modal-section">
         <p class="cloud-code-label">Backup File</p>
         <div class="backup-json-row">
-          <button type="button" class="btn btn-sm" data-action="export-json-backup">Download Backup (.json)</button>
-          <label class="btn btn-sm" for="json-backup-input">Restore Backup (.json)</label>
+          <button type="button" class="btn btn-sm" data-app-action="export-json-backup">Download Backup (.json)</button>
+          <label class="btn btn-sm" for="json-backup-input">Restore (.json)</label>
           <input type="file" id="json-backup-input" accept="application/json,.json" class="sr-only" />
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Calendar Export Modal -->
+  <div class="ios-install-backdrop no-print" id="calendar-export-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-export-title" aria-hidden="true">
+    <div class="ios-install-sheet upgrade-modal-sheet">
+      <div class="sheet-grab-handle" aria-hidden="true"></div>
+      <div class="upgrade-modal-head">
+        <div>
+          <h2 class="ios-install-title m-0" id="calendar-export-title">Add to Calendar</h2>
+          <p class="ios-install-desc m-0">Export bookings &amp; deadlines to Apple, Google, or Outlook Calendar.</p>
+        </div>
+        <button type="button" class="btn btn-sm" data-app-action="close-calendar-modal">Close</button>
+      </div>
+      <div class="cal-preview-list" id="cal-preview-list"></div>
+      <div class="cal-modal-actions mt-md">
+        <button type="button" class="btn btn-sm" data-app-action="close-calendar-modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-teal" data-app-action="download-ics">Download .ics</button>
       </div>
     </div>
   </div>
@@ -760,114 +649,48 @@
       <div class="upgrade-modal-head">
         <div>
           <h2 class="ios-install-title m-0" id="print-keepsake-title">Print / Save PDF</h2>
-          <p class="ios-install-desc m-0">Print your full plan or a 1-page sheet for your passport pouch.</p>
+          <p class="ios-install-desc m-0">Print your full plan or a compact 1-page passport cheat sheet.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-upgrade-action="close-print-modal">Close</button>
+        <button type="button" class="btn btn-sm" data-app-action="close-print-modal">Close</button>
       </div>
-      <div class="print-opt-list">
-        <label class="print-opt-row">
-          <input type="checkbox" id="print-opt-notes" checked />
-          <span>
-            <span class="print-opt-title">Include Personal Notes</span>
-            <span class="print-opt-sub">Prints saved notes alongside stops.</span>
-          </span>
-        </label>
-        <label class="print-opt-row">
-          <input type="checkbox" id="print-opt-wallet" />
-          <span>
-            <span class="print-opt-title">Include Booking Details &amp; PNRs</span>
-            <span class="print-opt-sub">Leave off when sharing with family.</span>
-          </span>
-        </label>
-        <label class="print-opt-row">
-          <input type="checkbox" id="print-opt-cheatsheet" />
-          <span>
-            <span class="print-opt-title">1-Page Passport Cheat Sheet Only</span>
-            <span class="print-opt-sub">Just flights, PNRs, permit ID, and emergency contacts.</span>
-          </span>
-        </label>
-      </div>
-      <div class="add-stop-actions" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-sm" data-upgrade-action="close-print-modal">Cancel</button>
-        <button type="button" class="btn btn-sm btn-primary" data-upgrade-action="run-keepsake-print">Print / Save PDF</button>
+      <label class="print-opt-row">
+        <input type="checkbox" id="print-opt-cheatsheet" />
+        <span>
+          <span class="print-opt-title">1-Page Passport Cheat Sheet</span>
+          <span class="print-opt-sub">Bookings, PNRs, and emergency contacts only.</span>
+        </span>
+      </label>
+      <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-sm" data-app-action="close-print-modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" data-app-action="run-keepsake-print">Print / Save PDF</button>
       </div>
     </div>
   </div>
 
-  <!-- Calendar Export (.ics) Modal -->
-  <div class="ios-install-backdrop no-print" id="calendar-export-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-export-title" aria-hidden="true">
-    <div class="ios-install-sheet upgrade-modal-sheet">
-      <div class="sheet-grab-handle" aria-hidden="true"></div>
-      <div class="upgrade-modal-head">
-        <div>
-          <h2 class="ios-install-title m-0" id="calendar-export-title">Add to Calendar (.ics)</h2>
-          <p class="ios-install-desc m-0">Works with Apple, Google, and Outlook Calendar.</p>
-        </div>
-        <button type="button" class="btn btn-sm" data-action="close-calendar-modal">Close</button>
-      </div>
-      <div class="print-opt-list">
-        <label class="print-opt-row">
-          <input type="checkbox" id="cal-opt-flights" data-cal-opt="flights" checked />
-          <span><span class="print-opt-title">Flights (4 events)</span><span class="print-opt-sub" id="cal-flights-sub">Includes saved PNRs &amp; reminders.</span></span>
-        </label>
-        <label class="print-opt-row">
-          <input type="checkbox" id="cal-opt-deadlines" data-cal-opt="deadlines" checked />
-          <span><span class="print-opt-title">Key Deadlines (5 events)</span><span class="print-opt-sub" id="cal-deadlines-sub">Permit cutoff, packing, cash, and boat check.</span></span>
-        </label>
-        <label class="print-opt-row">
-          <input type="checkbox" id="cal-opt-stays" data-cal-opt="stays" checked />
-          <span><span class="print-opt-title">Check-Ins &amp; Boats (4 events)</span><span class="print-opt-sub">Stays and speedboat transfers.</span></span>
-        </label>
-      </div>
-      <button type="button" class="cal-preview-toggle" id="btn-toggle-cal-preview" data-action="toggle-cal-preview" aria-expanded="false" aria-controls="cal-preview-drawer">
-        <span id="cal-preview-toggle-label">Preview events</span>
-        <svg class="cal-preview-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="6 9 12 15 18 9"></polyline>
-        </svg>
-      </button>
-      <div class="collapsible-grid" id="cal-preview-drawer" aria-hidden="true">
-        <div class="collapsible-inner"><div class="cal-preview-list" id="cal-preview-list"></div></div>
-      </div>
-      <div class="cal-modal-actions">
-        <button type="button" class="btn btn-sm" data-action="close-calendar-modal">Cancel</button>
-        <button type="button" class="btn btn-sm btn-teal" id="btn-download-ics" data-action="download-ics">Download .ics</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Consolidated Reset Data Modal -->
+  <!-- Consolidated Reset Modal -->
   <div class="ios-install-backdrop no-print" id="reset-data-modal" role="dialog" aria-modal="true" aria-labelledby="reset-data-title" aria-hidden="true">
     <div class="ios-install-sheet upgrade-modal-sheet">
       <div class="sheet-grab-handle" aria-hidden="true"></div>
       <div class="upgrade-modal-head">
         <div>
-          <h2 class="ios-install-title m-0" id="reset-data-title">Reset Data</h2>
+          <h2 class="ios-install-title m-0" id="reset-data-title">Reset Current Trip</h2>
           <p class="ios-install-desc m-0">Choose what to clear (you can Undo right after).</p>
         </div>
-        <button type="button" class="btn btn-sm" data-action="close-reset-modal">Close</button>
+        <button type="button" class="btn btn-sm" data-app-action="close-reset-modal">Close</button>
       </div>
       <div class="print-opt-list">
-        <label class="print-opt-row">
-          <input type="checkbox" id="reset-opt-checks" />
-          <span><span class="print-opt-title">Visited Stops &amp; Checklists</span><span class="print-opt-sub">Unchecks stops, packing, and pre-trip items.</span></span>
-        </label>
-        <label class="print-opt-row">
-          <input type="checkbox" id="reset-opt-amounts" />
-          <span><span class="print-opt-title">Logged Expense Amounts</span><span class="print-opt-sub">Clears actual amounts spent (keeps estimates).</span></span>
-        </label>
-        <label class="print-opt-row">
-          <input type="checkbox" id="reset-opt-notes" />
-          <span><span class="print-opt-title">Notes, Skips &amp; Custom Order</span><span class="print-opt-sub">Clears stop notes and restores default order.</span></span>
-        </label>
+        <label class="print-opt-row"><input type="checkbox" id="reset-opt-checks" /><span><span class="print-opt-title">Visited Stops &amp; Checklists</span></span></label>
+        <label class="print-opt-row"><input type="checkbox" id="reset-opt-amounts" /><span><span class="print-opt-title">Logged Expenses &amp; Settlements</span></span></label>
+        <label class="print-opt-row"><input type="checkbox" id="reset-opt-notes" /><span><span class="print-opt-title">Notes, Skips &amp; Stop Order</span></span></label>
       </div>
-      <div class="add-stop-actions" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-sm" data-action="close-reset-modal">Cancel</button>
-        <button type="button" class="btn btn-sm btn-danger" data-action="apply-reset-selection">Reset Selected</button>
+      <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-sm" data-app-action="close-reset-modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-danger" data-app-action="apply-reset-selection">Reset Selected</button>
       </div>
     </div>
   </div>
 
-  <!-- Offline Document Full-Screen Viewer -->
+  <!-- Offline Document Viewer -->
   <div class="ios-install-backdrop no-print" id="vault-viewer-modal" role="dialog" aria-modal="true" aria-labelledby="vault-viewer-title" aria-hidden="true">
     <div class="ios-install-sheet vault-viewer-sheet">
       <div class="sheet-grab-handle" aria-hidden="true"></div>
@@ -875,7 +698,7 @@
         <h2 class="ios-install-title m-0" id="vault-viewer-title">Document</h2>
         <div style="display:flex;gap:8px;align-items:center;">
           <a id="vault-viewer-download" class="btn btn-sm" href="#" download>Download</a>
-          <button type="button" class="btn btn-sm" data-upgrade-action="close-vault-viewer">Close</button>
+          <button type="button" class="btn btn-sm" data-app-action="close-vault-viewer">Close</button>
         </div>
       </div>
       <div class="vault-viewer-body" id="vault-viewer-body"></div>
@@ -887,17 +710,16 @@
     <div class="ios-install-sheet">
       <div class="sheet-grab-handle" aria-hidden="true"></div>
       <h2 class="ios-install-title" id="ios-install-title">Add to Home Screen</h2>
-      <p class="ios-install-desc">Tap <strong>Share</strong> in Safari, then choose <strong>Add to Home Screen</strong> so this guide opens full-screen offline.</p>
-      <button type="button" class="btn btn-primary w-full" data-action="close-ios-install">Got It</button>
+      <p class="ios-install-desc">Tap <strong>Share</strong> in Safari, then choose <strong>Add to Home Screen</strong> so Trip Pocket Guide opens full-screen offline.</p>
+      <button type="button" class="btn btn-primary w-full" data-app-action="close-ios-install">Got It</button>
     </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite">
     <span class="toast-text" id="toast-text"></span>
-    <button type="button" class="toast-undo-btn" id="btn-toast-undo" data-action="undo-last">Undo</button>
+    <button type="button" class="toast-undo-btn" id="btn-toast-undo" data-app-action="undo-last">Undo</button>
   </div>
 
-  <script type="module" src="/src/core/appController.js"></script>
-  <script type="module" src="/src/upgrades.ts"></script>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

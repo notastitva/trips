@@ -1,5 +1,5 @@
-/* Honeymoon Pocket Guide — Lightweight Relative-Path Offline Service Worker */
-const CACHE_NAME = 'honeymoon-guide-shell-v3';
+/* Trip Pocket Guide — Lightweight Relative-Path Offline Service Worker */
+const CACHE_NAME = 'trip-pocket-guide-shell-v1';
 /* __PRECACHE_MANIFEST_START__ */
 const BUILD_ASSETS = [];
 /* __PRECACHE_MANIFEST_END__ */
@@ -32,7 +32,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key.startsWith('honeymoon-guide-shell-') && key !== CACHE_NAME)
+          .filter((key) => (key.startsWith('trip-pocket-guide-shell-') || key.startsWith('honeymoon-guide-shell-')) && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     ).then(() => self.clients.claim())

@@ -69,3 +69,36 @@ export function buildForecastSummaryText(label: string, snap: EnrichedWeatherSna
   if (snap.sunset) parts.push(`Sunset ${snap.sunset}`);
   return parts.join(' · ');
 }
+
+export interface GeocodedCoords {
+  lat: number;
+  lon: number;
+  resolvedName: string;
+}
+
+export async function geocodeLocation(placeName: string): Promise<GeocodedCoords | null> {
+  const q = String(placeName || '').trim();
+  if (!q || typeof fetch !== 'function') return null;
+  try {
+    const url =
+      'https://geocoding-api.open-meteo.com/v1/search?name=' +
+      encodeURIComponent(q) +
+      '&count=1&language=en&format=json';
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      results?: Array<{ latitude?: number; longitude?: number; name?: string }>;
+    };
+    const hit = json.results?.[0];
+    if (!hit || typeof hit.latitude !== 'number' || typeof hit.longitude !== 'number') {
+      return null;
+    }
+    return {
+      lat: Math.round(hit.latitude * 1000) / 1000,
+      lon: Math.round(hit.longitude * 1000) / 1000,
+      resolvedName: hit.name || q,
+    };
+  } catch {
+    return null;
+  }
+}

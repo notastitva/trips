@@ -1,17 +1,25 @@
-export const DEFAULT_BUDGET_CAP = 160000;
-export const TRIP_CODE_RE = /^[A-Z0-9\-]{6,32}$/;
+import {
+  DEFAULT_BUDGET_CAP,
+  MAX_TRIP_DAYS,
+  TRIP_CODE_RE,
+  sanitizeExpenseEntry,
+  sanitizeSettlementEntry,
+  type ExpenseEntry,
+  type SettlementEntry,
+} from './tripModel.ts';
 
-export const ALLOWED_STATE_KEYS = [
+export { DEFAULT_BUDGET_CAP, TRIP_CODE_RE };
+
+export const ALLOWED_PROGRESS_KEYS = [
   'version',
   'activeDay',
-  'atollTier',
   'budgetCap',
-  'islandCashBuffer',
+  'cashBuffer',
+  'selectedStayTiers',
   'checkedStops',
   'checkedDayItems',
   'checkedMaster',
   'checkedPacking',
-  'actuals',
   'wallet',
   'paymentModes',
   'stopNotes',
@@ -19,7 +27,6 @@ export const ALLOWED_STATE_KEYS = [
   'stopOrder',
   'customStops',
   'customPacking',
-  'savedRecap',
 ] as const;
 
 export function clampMap(raw: unknown, maxEntries: number): Record<string, unknown> {
@@ -32,59 +39,55 @@ export function clampMap(raw: unknown, maxEntries: number): Record<string, unkno
   return out;
 }
 
-export function sanitizeStateForFirestore(raw: Record<string, unknown>): Record<string, unknown> {
-  const version = Math.max(1, Math.min(10, Math.round(Number(raw.version) || 2)));
-  const activeDay = Math.max(1, Math.min(8, Math.round(Number(raw.activeDay) || 1)));
-  const atollTier = raw.atollTier === 'thinnakara' ? 'thinnakara' : 'bangaram';
-  const budgetCap = Math.max(10000, Math.min(5000000, Math.round(Number(raw.budgetCap) || DEFAULT_BUDGET_CAP)));
-  const islandCashBuffer = String(raw.islandCashBuffer ?? '').replace(/[^0-9]/g, '').slice(0, 16);
+export function sanitizeProgressForFirestore(raw: Record<string, unknown>): Record<string, unknown> {
+  const version = Math.max(1, Math.min(10, Math.round(Number(raw.version) || 3)));
+  const activeDay = Math.max(1, Math.min(MAX_TRIP_DAYS, Math.round(Number(raw.activeDay) || 1)));
+  const budgetCap = Math.max(0, Math.min(50_000_000, Math.round(Number(raw.budgetCap) || DEFAULT_BUDGET_CAP)));
+  const cashBuffer = String(raw.cashBuffer ?? '').replace(/[^0-9]/g, '').slice(0, 16);
 
-  const customStops = Array.isArray(raw.customStops) ? raw.customStops.slice(0, 40) : [];
-  const customPacking = Array.isArray(raw.customPacking) ? raw.customPacking.slice(0, 40) : [];
+  const customStops = Array.isArray(raw.customStops) ? raw.customStops.slice(0, 120) : [];
+  const customPacking = Array.isArray(raw.customPacking) ? raw.customPacking.slice(0, 120) : [];
 
   const payload: Record<string, unknown> = {
     version,
     activeDay,
-    atollTier,
     budgetCap,
-    islandCashBuffer,
-    checkedStops: clampMap(raw.checkedStops, 120),
-    checkedDayItems: clampMap(raw.checkedDayItems, 80),
-    checkedMaster: clampMap(raw.checkedMaster, 40),
-    checkedPacking: clampMap(raw.checkedPacking, 80),
-    actuals: clampMap(raw.actuals, 120),
-    wallet: clampMap(raw.wallet, 30),
-    paymentModes: clampMap(raw.paymentModes, 120),
-    stopNotes: clampMap(raw.stopNotes, 120),
-    skippedStops: clampMap(raw.skippedStops, 120),
-    stopOrder: clampMap(raw.stopOrder, 12),
+    cashBuffer,
+    selectedStayTiers: clampMap(raw.selectedStayTiers, 30),
+    checkedStops: clampMap(raw.checkedStops, 400),
+    checkedDayItems: clampMap(raw.checkedDayItems, 250),
+    checkedMaster: clampMap(raw.checkedMaster, 100),
+    checkedPacking: clampMap(raw.checkedPacking, 250),
+    wallet: clampMap(raw.wallet, 60),
+    paymentModes: clampMap(raw.paymentModes, 400),
+    stopNotes: clampMap(raw.stopNotes, 400),
+    skippedStops: clampMap(raw.skippedStops, 400),
+    stopOrder: clampMap(raw.stopOrder, 60),
     customStops,
     customPacking,
   };
 
-  const recap = raw.savedRecap as { headline?: unknown; body?: unknown; style?: unknown } | null | undefined;
-  if (recap && typeof recap === 'object' && typeof recap.body === 'string' && recap.body.trim()) {
-    payload.savedRecap = {
-      headline: String(recap.headline || '').trim().slice(0, 120),
-      body: recap.body.trim().slice(0, 3500),
-      style: recap.style === 'whatsapp' ? 'whatsapp' : 'journal',
-    };
-  }
-
-  // Strictly enforce allowlist synchronicity with firestore.rules
   const strict: Record<string, unknown> = {};
-  for (const key of ALLOWED_STATE_KEYS) {
+  for (const key of ALLOWED_PROGRESS_KEYS) {
     if (payload[key] !== undefined) strict[key] = payload[key];
   }
   return strict;
 }
 
+export function sanitizeExpenseForFirestore(raw: unknown, maxDays = MAX_TRIP_DAYS): ExpenseEntry | null {
+  return sanitizeExpenseEntry(raw, maxDays);
+}
+
+export function sanitizeSettlementForFirestore(raw: unknown): SettlementEntry | null {
+  return sanitizeSettlementEntry(raw);
+}
+
 /**
- * Generates an invite code using CSPRNG (`crypto.getRandomValues`) with rejection sampling
- * to eliminate modulo bias. Output is 16 chars (`TRIP-XXXXXXXXXXXX`) with ~60 bits of entropy.
+ * Generates an invite code using CSPRNG (`crypto.getRandomValues`) with rejection-free
+ * 32-char alphabet masking (~60 bits of entropy).
  */
-export function generateTripCode(prefix = 'GOA'): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars (exact divisor of 256)
+export function generateTripCode(prefix = 'TRP'): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const length = 12;
   const bytes = new Uint8Array(length);
   const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
@@ -97,7 +100,7 @@ export function generateTripCode(prefix = 'GOA'): string {
   for (let i = 0; i < length; i++) {
     suffix += alphabet[bytes[i] & 31];
   }
-  const cleanPrefix = normalizeTripCode(prefix).slice(0, 10) || 'GOA';
+  const cleanPrefix = normalizeTripCode(prefix).slice(0, 10) || 'TRP';
   return `${cleanPrefix}-${suffix}`;
 }
 
@@ -110,11 +113,11 @@ export function normalizeTripCode(raw: string): string {
 
 const SAFE_FIELD_KEY_RE = /^[A-Za-z0-9_\-]+$/;
 const MAP_SECTIONS = new Set([
+  'selectedStayTiers',
   'checkedStops',
   'checkedDayItems',
   'checkedMaster',
   'checkedPacking',
-  'actuals',
   'wallet',
   'paymentModes',
   'stopNotes',
@@ -129,22 +132,24 @@ export interface StateDiffEntry {
 }
 
 /**
- * Computes minimal Firestore field-path updates between two sanitized state payloads so
- * concurrent offline edits from different devices to distinct stops/notes don't clobber each other.
+ * Computes minimal Firestore dot-path updates between two sanitized progress payloads so
+ * concurrent offline edits from different devices to distinct stops/notes never clobber each other.
  */
 export function computeStateDiff(
   prev: Record<string, unknown>,
-  next: Record<string, unknown>
+  next: Record<string, unknown>,
+  prefix = ''
 ): StateDiffEntry[] {
   const updates: StateDiffEntry[] = [];
+  const base = prefix ? `${prefix}.` : '';
 
-  for (const key of ALLOWED_STATE_KEYS) {
+  for (const key of ALLOWED_PROGRESS_KEYS) {
     const prevVal = prev[key];
     const nextVal = next[key];
     if (JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue;
 
     if (nextVal === undefined) {
-      updates.push({ path: `statePayload.${key}`, value: undefined, isDelete: true });
+      updates.push({ path: `${base}${key}`, value: undefined, isDelete: true });
       continue;
     }
 
@@ -168,16 +173,16 @@ export function computeStateDiff(
           const nv = nextMap[subKey];
           if (JSON.stringify(pv) === JSON.stringify(nv)) continue;
           if (nv === undefined) {
-            updates.push({ path: `statePayload.${key}.${subKey}`, value: undefined, isDelete: true });
+            updates.push({ path: `${base}${key}.${subKey}`, value: undefined, isDelete: true });
           } else {
-            updates.push({ path: `statePayload.${key}.${subKey}`, value: nv, isDelete: false });
+            updates.push({ path: `${base}${key}.${subKey}`, value: nv, isDelete: false });
           }
         }
         continue;
       }
     }
 
-    updates.push({ path: `statePayload.${key}`, value: nextVal, isDelete: false });
+    updates.push({ path: `${base}${key}`, value: nextVal, isDelete: false });
   }
 
   return updates;

@@ -1,6 +1,6 @@
 {
-  "name": "Astitva & Irya — Goa & Lakshadweep Honeymoon",
-  "description": "Offline-ready 7-Night / 8-Day March 6–13, 2027 honeymoon itinerary, flight logistics, booking wallet, and budget tracker for North Goa and Lakshadweep.",
+  "name": "Trip Pocket Guide",
+  "description": "Collaborative, offline-first trip planner with bookings-first setup, smart checklists, live group sync, and Who Paid What expense splitting.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

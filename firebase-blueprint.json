@@ -2,92 +2,72 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user pointer storing the signed-in partner's active Couple Trip Space code.",
+      "description": "Private user profile storing joined trip codes and active trip selection.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the owner."
-        },
-        "activeTripCode": {
-          "type": "string",
-          "maxLength": 32,
-          "pattern": "^[A-Z0-9\\-]+$",
-          "description": "Active shared Couple Trip Space document ID."
-        },
-        "displayName": {
-          "type": "string",
-          "maxLength": 80,
-          "description": "Partner display name from Google profile."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the latest profile update."
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activeTripCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]*$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "tripIds": { "type": "array", "description": "Up to 20 joined trip invite codes." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "activeTripCode", "displayName", "createdAt", "updatedAt"]
+      "required": ["uid", "activeTripCode", "displayName", "tripIds", "createdAt", "updatedAt"]
     },
-    "SharedTrip": {
-      "title": "SharedTrip",
-      "description": "Private shared Couple Trip Space synchronized live across both partners' phones.",
+    "SharedTripMeta": {
+      "title": "SharedTripMeta",
+      "description": "Group Trip Space metadata synchronized across up to 12 verified collaborators.",
       "type": "object",
       "properties": {
-        "ownerUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Immutable UID of the partner who created the Trip Space."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Allowlist of authenticated partner UIDs (strictly bounded 1..4)."
-        },
-        "inviteCode": {
-          "type": "string",
-          "maxLength": 32,
-          "pattern": "^[A-Z0-9\\-]+$",
-          "description": "Immutable Couple Join Code matching the document ID."
-        },
-        "statePayload": {
-          "type": "object",
-          "description": "Native Firestore Map of itinerary checks, budget actuals, notes, custom stops, packing, wallet, and optional recap."
-        },
-        "updatedBy": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the partner who wrote the latest revision."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Immutable server creation timestamp."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the latest revision."
-        }
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "memberUids": { "type": "array", "description": "Allowlist of verified collaborator UIDs (1..12)." },
+        "memberProfiles": { "type": "object", "description": "UID -> { displayName, color } map." },
+        "inviteCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "maxLength": 100 },
+        "dateLabel": { "type": "string", "maxLength": 80 },
+        "legsSummary": { "type": "string", "maxLength": 160 },
+        "totalDays": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "travelers": { "type": "array", "description": "1..20 travelers (linked or guest)." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "memberUids", "inviteCode", "statePayload", "updatedBy", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "memberUids", "memberProfiles", "inviteCode", "title", "dateLabel", "legsSummary", "totalDays", "travelers", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "TripExpense": {
+      "title": "TripExpense",
+      "description": "Individual expense document supporting multi-payer and flexible splits.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 120 },
+        "day": { "type": "integer", "minimum": 0, "maximum": 60 },
+        "amount": { "type": "integer", "minimum": 0, "maximum": 50000000 },
+        "payers": { "type": "array" },
+        "splitMode": { "type": "string", "enum": ["equal", "selected", "exact", "shares"] },
+        "participants": { "type": "array" }
+      },
+      "required": ["id", "title", "day", "category", "paymentMode", "amount", "payers", "splitMode", "participants", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "TripSettlement": {
+      "title": "TripSettlement",
+      "description": "Recorded payback between two travelers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fromTravelerId": { "type": "string" },
+        "toTravelerId": { "type": "string" },
+        "amount": { "type": "integer", "minimum": 1, "maximum": 50000000 }
+      },
+      "required": ["id", "fromTravelerId", "toTravelerId", "amount", "settledAt", "createdByUid"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private per-user profile storing activeTripCode. Readable and writable strictly by the owning user."
-    },
-    "/trips/{tripId}": {
-      "schema": { "$ref": "#/entities/SharedTrip" },
-      "description": "Private shared Couple Trip Space document. Readable and writable strictly by UIDs in memberUids (max 4)."
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/trips/{tripId}": { "schema": { "$ref": "#/entities/SharedTripMeta" } },
+    "/trips/{tripId}/meta/plan": { "description": "Full TripDefinition blueprint." },
+    "/trips/{tripId}/meta/progress": { "description": "Field-level diffed checks, notes, wallet, custom stops & packing." },
+    "/trips/{tripId}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/TripExpense" } },
+    "/trips/{tripId}/settlements/{settlementId}": { "schema": { "$ref": "#/entities/TripSettlement" } }
   }
 }
