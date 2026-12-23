@@ -109,6 +109,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let cloudSync: GroupCloudSync | null = null;
   let cloudLoadPromise: Promise<GroupCloudSync | null> | null = null;
   let latestCloudStatus: CloudSyncStatus | null = null;
+  let inviteMode: 'email' | 'phone' = 'email';
+  let lastPhoneInviteUrl = '';
+  let lastPhoneInviteHint = '';
 
   /* ---------- Toast & Undo ---------- */
   function showToast(msg: string, opts?: { undoable?: boolean; duration?: number }): void {
@@ -1311,6 +1314,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const membersRoot = document.getElementById('cloud-members-list');
     const travelersRoot = document.getElementById('cloud-travelers-root');
     const leaveBtn = document.getElementById('btn-cloud-leave-space');
+    const invitesSection = document.getElementById('cloud-invites-section');
+    const invitesList = document.getElementById('cloud-invites-list');
+    const emailForm = document.getElementById('cloud-invite-email-form');
+    const phoneForm = document.getElementById('cloud-invite-phone-form');
+    const emailTab = document.getElementById('tab-invite-email');
+    const phoneTab = document.getElementById('tab-invite-phone');
+    const inviteHint = document.getElementById('cloud-invite-hint');
+    const shareBox = document.getElementById('cloud-phone-share-box');
+    const shareTitle = document.getElementById('cloud-phone-share-title');
 
     if (headerLabel) {
       headerLabel.textContent =
@@ -1331,6 +1343,76 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (leaveBtn) {
       leaveBtn.classList.toggle('is-hidden', !status?.tripCode);
       leaveBtn.textContent = status?.isOwner && (status.memberCount || 0) <= 1 ? 'Delete Space' : 'Leave';
+    }
+
+    const canManageInvites = Boolean(status?.signedIn && status?.tripCode && status?.isOwner);
+    if (invitesSection) invitesSection.classList.toggle('is-hidden', !canManageInvites);
+    if (!canManageInvites) {
+      lastPhoneInviteUrl = '';
+      lastPhoneInviteHint = '';
+    }
+    if (emailTab) {
+      emailTab.classList.toggle('is-active', inviteMode === 'email');
+      emailTab.setAttribute('aria-selected', String(inviteMode === 'email'));
+    }
+    if (phoneTab) {
+      phoneTab.classList.toggle('is-active', inviteMode === 'phone');
+      phoneTab.setAttribute('aria-selected', String(inviteMode === 'phone'));
+    }
+    if (emailForm) emailForm.classList.toggle('is-hidden', inviteMode !== 'email');
+    if (phoneForm) phoneForm.classList.toggle('is-hidden', inviteMode !== 'phone');
+    if (inviteHint) {
+      inviteHint.textContent =
+        inviteMode === 'email'
+          ? 'Only this verified Google email can join with the trip code. Raw emails are hashed before saving.'
+          : 'Creates a single-use private link (WhatsApp/SMS). Raw numbers & tokens are never saved in Firestore.';
+    }
+    if (shareBox) shareBox.classList.toggle('is-hidden', !(canManageInvites && lastPhoneInviteUrl));
+    if (shareTitle && lastPhoneInviteHint) {
+      shareTitle.textContent = `One-time link ready for ${lastPhoneInviteHint}`;
+    }
+
+    if (invitesList) {
+      if (canManageInvites && status?.invites?.length) {
+        const now = Date.now();
+        invitesList.innerHTML = status.invites
+          .map((inv) => {
+            const isExpired = inv.status === 'pending' && inv.expiresAtMs > 0 && inv.expiresAtMs < now;
+            const statusTextLabel = isExpired
+              ? 'Expired'
+              : inv.status === 'accepted'
+                ? 'Joined'
+                : inv.status === 'revoked'
+                  ? 'Revoked'
+                  : 'Pending';
+            const statusCls =
+              inv.status === 'accepted' ? 'is-accepted' : inv.status === 'pending' && !isExpired ? 'is-pending' : '';
+            const kindLabel = inv.kind === 'email' ? 'Google email' : 'Contact link';
+            const titleText = inv.label ? `${inv.label} · ${inv.displayHint}` : inv.displayHint;
+            const expText =
+              inv.status === 'pending' && inv.expiresAtMs > 0
+                ? isExpired
+                  ? ' · expired'
+                  : ` · exp ${new Date(inv.expiresAtMs).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
+                : '';
+            return (
+              '<div class="member-row">' +
+                '<div class="invite-meta-col">' +
+                  `<span class="invite-hint-line">${escapeHtml(titleText)}</span>` +
+                  `<span class="invite-sub-line"><span class="invite-status-pill ${statusCls}">${statusTextLabel}</span><span>${kindLabel}${escapeHtml(expText)}</span></span>` +
+                '</div>' +
+                '<div class="member-row-actions">' +
+                  (inv.status === 'pending' && !isExpired
+                    ? `<button type="button" class="btn btn-sm" data-app-action="revoke-invite" data-id="${escapeHtml(inv.id)}">Revoke</button>`
+                    : `<button type="button" class="btn btn-sm" data-app-action="delete-invite" data-id="${escapeHtml(inv.id)}" aria-label="Delete invite">×</button>`) +
+                '</div>' +
+              '</div>'
+            );
+          })
+          .join('');
+      } else {
+        invitesList.innerHTML = '';
+      }
     }
 
     if (membersRoot && status?.members?.length) {
@@ -1384,7 +1466,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     const { generateQrSvg } = await import('./qrSync.ts');
     const inviteUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
-    const res = await generateQrSvg(inviteUrl, `Scan to join "${activeTrip?.title || 'this trip'}" (${code})`);
+    const res = await generateQrSvg(
+      inviteUrl,
+      `Invite-only QR for "${activeTrip?.title || 'this trip'}" (${code}) — only allowlisted Google emails can join.`
+    );
     qrBox.innerHTML = res.ok ? res.svg : `<div class="qr-placeholder-note">${escapeHtml(res.caption)}</div>`;
     qrCaption.textContent = res.caption;
   }
@@ -1850,6 +1935,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'close-sync-sheet') {
+      lastPhoneInviteUrl = '';
+      lastPhoneInviteHint = '';
+      const errEl = document.getElementById('cloud-invite-error');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('is-hidden');
+      }
       closeManagedModal(document.getElementById('sync-sheet-modal'));
       return;
     }
@@ -1858,6 +1950,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'cloud-sign-out') {
+      lastPhoneInviteUrl = '';
+      lastPhoneInviteHint = '';
       void cloudSync?.signOutUser();
       return;
     }
@@ -1866,6 +1960,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'cloud-leave-space') {
+      lastPhoneInviteUrl = '';
+      lastPhoneInviteHint = '';
       void cloudSync?.leaveTripSpace();
       return;
     }
@@ -1878,8 +1974,35 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const code = cloudSync?.getCurrentTripCode() || '';
       if (code) {
         const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
-        void copyToClipboard(url).then(() => showToast('Invite link copied!'));
+        void copyToClipboard(url).then(() => showToast('Invite-only join link copied!'));
       }
+      return;
+    }
+    if (action === 'invite-mode') {
+      const mode = btn.getAttribute('data-mode') === 'phone' ? 'phone' : 'email';
+      inviteMode = mode;
+      const errEl = document.getElementById('cloud-invite-error');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('is-hidden');
+      }
+      renderGroupUI();
+      return;
+    }
+    if (action === 'copy-phone-invite-link') {
+      if (lastPhoneInviteUrl) {
+        void copyToClipboard(lastPhoneInviteUrl).then(() => showToast('One-time private link copied!'));
+      }
+      return;
+    }
+    if (action === 'revoke-invite') {
+      const id = btn.getAttribute('data-id') || '';
+      if (id) void cloudSync?.revokeInvite(id).then(() => showToast('Invite revoked.'));
+      return;
+    }
+    if (action === 'delete-invite') {
+      const id = btn.getAttribute('data-id') || '';
+      if (id) void cloudSync?.deleteInvite(id).then(() => showToast('Invite removed.'));
       return;
     }
     if (action === 'remove-member') {
@@ -2168,6 +2291,81 @@ import { TripWizardController } from './ui/tripWizard.ts';
       showToast('Stop added.');
       return;
     }
+    if (form.hasAttribute('data-cloud-invite-email-form')) {
+      e.preventDefault();
+      const emailInp = document.getElementById('cloud-invite-email-input') as HTMLInputElement | null;
+      const labelInp = document.getElementById('cloud-invite-email-label') as HTMLInputElement | null;
+      const errEl = document.getElementById('cloud-invite-error');
+      const setErr = (msg: string) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.toggle('is-hidden', !msg);
+        }
+        emailInp?.setAttribute('aria-invalid', msg ? 'true' : 'false');
+      };
+      setErr('');
+      const email = emailInp?.value.trim() || '';
+      const label = labelInp?.value.trim() || '';
+      if (!email) {
+        setErr('Enter a Google email address.');
+        emailInp?.focus();
+        return;
+      }
+      void ensureCloudSync()
+        .then((s) => s?.createEmailInvite(email, label))
+        .then((res) => {
+          if (!res) return;
+          if (emailInp) emailInp.value = '';
+          if (labelInp) labelInp.value = '';
+          showToast(`Allowed ${res.displayHint} — share the trip link or QR.`);
+        })
+        .catch((err: unknown) => {
+          setErr(err instanceof Error ? err.message : 'Could not create invite.');
+          emailInp?.focus();
+        });
+      return;
+    }
+    if (form.hasAttribute('data-cloud-invite-phone-form')) {
+      e.preventDefault();
+      const phoneInp = document.getElementById('cloud-invite-phone-input') as HTMLInputElement | null;
+      const labelInp = document.getElementById('cloud-invite-phone-label') as HTMLInputElement | null;
+      const errEl = document.getElementById('cloud-invite-error');
+      const waLink = document.getElementById('cloud-phone-wa-link') as HTMLAnchorElement | null;
+      const smsLink = document.getElementById('cloud-phone-sms-link') as HTMLAnchorElement | null;
+      const setErr = (msg: string) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.toggle('is-hidden', !msg);
+        }
+        phoneInp?.setAttribute('aria-invalid', msg ? 'true' : 'false');
+      };
+      setErr('');
+      const phone = phoneInp?.value.trim() || '';
+      const label = labelInp?.value.trim() || '';
+      if (!phone) {
+        setErr('Enter a contact number (e.g., 98765 43210 or +1 415 555 2671).');
+        phoneInp?.focus();
+        return;
+      }
+      void ensureCloudSync()
+        .then((s) => s?.createPhoneInvite(phone, label))
+        .then((res) => {
+          if (!res) return;
+          lastPhoneInviteUrl = res.inviteUrl;
+          lastPhoneInviteHint = label ? `${label} (${res.displayHint})` : res.displayHint;
+          if (waLink) waLink.href = res.whatsappUrl;
+          if (smsLink) smsLink.href = res.smsUrl;
+          if (phoneInp) phoneInp.value = '';
+          if (labelInp) labelInp.value = '';
+          renderGroupUI();
+          showToast('One-time private link created — send via WhatsApp or SMS.');
+        })
+        .catch((err: unknown) => {
+          setErr(err instanceof Error ? err.message : 'Could not create private link.');
+          phoneInp?.focus();
+        });
+      return;
+    }
     if (form.hasAttribute('data-cloud-join-form')) {
       e.preventDefault();
       const inp = document.getElementById('cloud-join-input') as HTMLInputElement | null;
@@ -2217,6 +2415,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
       ['trip-switcher-modal', 'trip-wizard-modal', 'expense-editor-modal', 'sync-sheet-modal', 'print-keepsake-modal', 'calendar-export-modal', 'reset-data-modal', 'vault-viewer-modal', 'ios-install-modal'].forEach((id) => {
         const el = document.getElementById(id);
         if (el?.classList.contains('is-open')) {
+          if (id === 'sync-sheet-modal') {
+            lastPhoneInviteUrl = '';
+            lastPhoneInviteHint = '';
+          }
           if (id === 'vault-viewer-modal') closeVaultViewer();
           else closeManagedModal(el);
         }
@@ -2250,7 +2452,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
   void fetchAllLegWeather();
 
   const params = new URLSearchParams(window.location.search);
-  if (params.get('join')) {
+  const hasInviteHash = /(?:^#|&)invite=/.test(window.location.hash || '');
+  if (params.get('join') || hasInviteHash) {
     void ensureCloudSync();
     openManagedModal(document.getElementById('sync-sheet-modal'));
   } else if (storage.get(CLOUD_HINT_KEY) === '1') {

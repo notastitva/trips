@@ -7038,6 +7038,142 @@ html[data-theme="dark"] .welcome-hero {
   color: var(--teal-dark);
 }
 
+.cloud-invites-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.invite-mode-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  margin: 6px 0 8px;
+}
+
+.invite-mode-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.invite-mode-tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.cloud-invite-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.cloud-invite-form .text-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.cloud-invite-form .invite-label-input {
+  flex: 0 1 128px;
+}
+
+.cloud-invite-error {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: #b91c1c;
+}
+
+html[data-theme="dark"] .cloud-invite-error {
+  color: #fca5a5;
+}
+
+.cloud-invite-form .text-input:user-invalid,
+.cloud-invite-form .text-input[aria-invalid="true"] {
+  border-color: #dc2626;
+}
+
+.cloud-phone-share-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--teal-border);
+  background: var(--teal-soft);
+}
+
+.cloud-phone-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.invite-meta-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.invite-hint-line {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invite-sub-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.invite-status-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.invite-status-pill.is-pending {
+  border-color: #f59e0b;
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.invite-status-pill.is-accepted {
+  border-color: var(--teal-border);
+  color: var(--teal-dark);
+  background: var(--teal-soft);
+}
+
+html[data-theme="dark"] .invite-status-pill.is-pending {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.mt-xs {
+  margin-top: 6px;
+}
+
 /* Who Paid What & Balances */
 .balances-head-row {
   display: flex;

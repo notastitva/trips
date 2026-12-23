@@ -2,11 +2,11 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user profile storing joined trip codes and active trip selection.",
+      "description": "Private user profile storing joined trip codes and active trip selection (Google Sign-In only; zero raw email/phone PII).",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "activeTripCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]*$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "activeTripCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9-]*$" },
         "displayName": { "type": "string", "maxLength": 80 },
         "tripIds": { "type": "array", "description": "Up to 20 joined trip invite codes." },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -16,13 +16,14 @@
     },
     "SharedTripMeta": {
       "title": "SharedTripMeta",
-      "description": "Group Trip Space metadata synchronized across up to 12 verified collaborators.",
+      "description": "Private invite-only Group Trip Space metadata synchronized across up to 12 verified Google collaborators.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128 },
-        "memberUids": { "type": "array", "description": "Allowlist of verified collaborator UIDs (1..12)." },
-        "memberProfiles": { "type": "object", "description": "UID -> { displayName, color } map." },
-        "inviteCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "memberUids": { "type": "array", "description": "Unique allowlist of verified Google collaborator UIDs (1..12)." },
+        "memberProfiles": { "type": "object", "description": "UID -> { displayName, color } map (each member can edit only their own entry)." },
+        "inviteCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9-]+$" },
+        "lastInviteId": { "type": "string", "description": "Optional atomic handshake pointer to the invite doc consumed during JoinTrip." },
         "title": { "type": "string", "maxLength": 100 },
         "dateLabel": { "type": "string", "maxLength": 80 },
         "legsSummary": { "type": "string", "maxLength": 160 },
@@ -33,6 +34,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "memberUids", "memberProfiles", "inviteCode", "title", "dateLabel", "legsSummary", "totalDays", "travelers", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "TripInvite": {
+      "title": "TripInvite",
+      "description": "Zero-PII invite allowlist record (SHA-256 domain-separated hash + masked hint only) for Google email or single-use contact-number link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[ep]_[a-f0-9]{64}$" },
+        "kind": { "type": "string", "enum": ["email", "phone"] },
+        "targetHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "displayHint": { "type": "string", "maxLength": 80 },
+        "label": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "targetHash", "displayHint", "label", "status", "createdByUid", "acceptedByUid", "createdAt", "expiresAt", "updatedAt"]
     },
     "TripExpense": {
       "title": "TripExpense",
@@ -65,6 +85,7 @@
   "firestore": {
     "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
     "/trips/{tripId}": { "schema": { "$ref": "#/entities/SharedTripMeta" } },
+    "/trips/{tripId}/invites/{inviteId}": { "schema": { "$ref": "#/entities/TripInvite" } },
     "/trips/{tripId}/meta/plan": { "description": "Full TripDefinition blueprint." },
     "/trips/{tripId}/meta/progress": { "description": "Field-level diffed checks, notes, wallet, custom stops & packing." },
     "/trips/{tripId}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/TripExpense" } },

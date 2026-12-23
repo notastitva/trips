@@ -555,7 +555,7 @@
       <div class="upgrade-modal-head">
         <div>
           <h2 class="ios-install-title m-0" id="sync-sheet-title">Group Collaboration &amp; Sync</h2>
-          <p class="ios-install-desc m-0">Sync live with up to 12 people, manage travelers, or download a backup.</p>
+          <p class="ios-install-desc m-0">Private, invite-only live sync (up to 12 verified Google accounts).</p>
         </div>
         <button type="button" class="btn btn-sm" data-app-action="close-sync-sheet">Close</button>
       </div>
@@ -563,7 +563,7 @@
       <div class="upgrade-modal-section">
         <div id="cloud-signed-out-pane">
           <button type="button" class="btn btn-teal w-full" data-app-action="cloud-sign-in">Sign in with Google</button>
-          <p class="cloud-helper-note">Works offline anytime — edits merge live when everyone reconnects.</p>
+          <p class="cloud-helper-note">Google Sign-In only — only invited Google emails or single-use private contact links can join.</p>
         </div>
 
         <div id="cloud-signed-in-pane" class="is-hidden">
@@ -577,7 +577,7 @@
           <div class="cloud-code-box is-hidden" id="cloud-code-box">
             <div class="cloud-code-row">
               <div>
-                <div class="cloud-code-label">Invite Code</div>
+                <div class="cloud-code-label">Private Trip Code</div>
                 <div class="cloud-code-val tabular" id="cloud-trip-code-display">—</div>
               </div>
               <div class="cloud-code-actions">
@@ -589,11 +589,50 @@
             <p class="sync-qr-caption" id="sync-qr-caption"></p>
           </div>
 
+          <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
+            <p class="cloud-code-label">Invite Collaborators (Owner Only)</p>
+            <div class="invite-mode-tabs" role="tablist" aria-label="Invite method">
+              <button type="button" class="invite-mode-tab is-active" role="tab" aria-selected="true" id="tab-invite-email" data-app-action="invite-mode" data-mode="email">Google Email</button>
+              <button type="button" class="invite-mode-tab" role="tab" aria-selected="false" id="tab-invite-phone" data-app-action="invite-mode" data-mode="phone">Contact Number</button>
+            </div>
+
+            <form class="cloud-invite-form" id="cloud-invite-email-form" data-cloud-invite-email-form novalidate>
+              <label for="cloud-invite-email-input" class="sr-only">Google email address</label>
+              <input type="email" id="cloud-invite-email-input" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="off" aria-invalid="false" data-error="cloud-invite-error" required />
+              <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
+              <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
+              <button type="submit" class="btn btn-sm btn-teal">Allow</button>
+            </form>
+
+            <form class="cloud-invite-form is-hidden" id="cloud-invite-phone-form" data-cloud-invite-phone-form novalidate>
+              <label for="cloud-invite-phone-input" class="sr-only">Contact number</label>
+              <input type="tel" id="cloud-invite-phone-input" class="text-input" placeholder="98765 43210 or +1…" maxlength="24" inputmode="tel" autocomplete="off" aria-invalid="false" data-error="cloud-invite-error" required />
+              <label for="cloud-invite-phone-label" class="sr-only">Label (optional)</label>
+              <input type="text" id="cloud-invite-phone-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
+              <button type="submit" class="btn btn-sm btn-teal">Create Link</button>
+            </form>
+
+            <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Only this verified Google email can join with the trip code. Raw emails are hashed before saving.</p>
+            <p class="cloud-invite-error is-hidden" id="cloud-invite-error" role="alert"></p>
+
+            <div class="cloud-phone-share-box is-hidden" id="cloud-phone-share-box">
+              <div class="cloud-code-label" id="cloud-phone-share-title">One-time private link ready</div>
+              <p class="cloud-helper-note">Shown once only — expires in 7 days or on first use. Do not forward: the first verified Google account to open it joins.</p>
+              <div class="cloud-phone-share-actions">
+                <a class="btn btn-sm btn-teal" id="cloud-phone-wa-link" href="#" target="_blank" rel="noopener noreferrer">Send on WhatsApp</a>
+                <a class="btn btn-sm" id="cloud-phone-sms-link" href="#">Send SMS</a>
+                <button type="button" class="btn btn-sm" data-app-action="copy-phone-invite-link">Copy Link</button>
+              </div>
+            </div>
+
+            <div id="cloud-invites-list" class="member-list mt-sm"></div>
+          </div>
+
           <div id="cloud-members-list" class="member-list mt-sm"></div>
 
           <form class="cloud-join-form" data-cloud-join-form novalidate>
-            <label for="cloud-join-input" class="sr-only">Join code</label>
-            <input type="text" id="cloud-join-input" class="text-input" placeholder="Enter friend's invite code…" maxlength="32" autocomplete="off" />
+            <label for="cloud-join-input" class="sr-only">Invited trip code</label>
+            <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code (invited Google email)…" maxlength="32" autocomplete="off" />
             <button type="submit" class="btn btn-sm">Join</button>
           </form>
 

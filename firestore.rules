@@ -1,19 +1,138 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: /users/{userId}
+// Document ID: Firebase Auth UID (^[a-zA-Z0-9_-]{1,128}$)
+// Fields:
+//   - uid: string (required, immutable, == userId == request.auth.uid)
+//   - activeTripCode: string (required, '' or valid trip code)
+//   - displayName: string (required, <= 80 chars)
+//   - tripIds: list<string> (required, <= 20 entries; every entry 0..19 validated as trip code)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//
+// Collection: /deletedTrips/{tripId}
+// Document ID: Uppercase trip code (^[A-Z0-9-]{6,32}$)
+// Permanent non-readable tombstone written atomically when the solo owner deletes a trip,
+// preventing recreation or hijack of any orphaned subcollection paths.
+// Fields:
+//   - deletedByUid: string (required, immutable, == request.auth.uid == deleted trip ownerUid)
+//   - deletedAt: timestamp (required, immutable, == request.time on create)
+//
+// Collection: /trips/{tripId}
+// Document ID: Uppercase trip code (^[A-Z0-9-]{6,32}$)
+// Fields:
+//   - ownerUid: string (required, immutable, valid ID, in memberUids)
+//   - memberUids: list<string> (required, 1..12 unique valid IDs)
+//   - memberProfiles: map<uid, {displayName: string <= 80, color: string <= 16}> (required, <= 12 entries)
+//   - inviteCode: string (required, immutable, == tripId)
+//   - lastInviteId: string (optional, '' or valid inviteId; set only during atomic invite join)
+//   - title: string (required, 1..100 chars)
+//   - dateLabel: string (required, <= 80 chars)
+//   - legsSummary: string (required, <= 160 chars)
+//   - totalDays: int (required, 1..60)
+//   - travelers: list<map> (required, 1..20 items; first/middle/last items validated)
+//   - updatedBy: string (required, valid ID, == request.auth.uid on create/update)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//
+// Subcollection: /trips/{tripId}/invites/{inviteId}
+// Document ID: ^[ep]_[a-f0-9]{64}$ (prefix matches kind + targetHash)
+// Fields (no raw email or phone numbers stored — hashes & masked hints only):
+//   - id: string (required, immutable, == inviteId)
+//   - kind: string (required, immutable, 'email' | 'phone')
+//   - targetHash: string (required, immutable, ^[a-f0-9]{64}$)
+//   - displayHint: string (required, immutable, 1..80 chars)
+//   - label: string (required, <= 40 chars)
+//   - status: string (required, 'pending' | 'accepted' | 'revoked')
+//   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
+//   - acceptedByUid: string (required, '' or valid ID; '' on create)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - expiresAt: timestamp (required, immutable, > request.time and <= request.time + 30d on create)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//
+// Subcollection: /trips/{tripId}/meta/{docId}
+// Document ID: 'plan' | 'progress'
+//   - plan: { planPayload: map (<= 30 strict TripDefinition keys, bounded lists/strings), schemaVersion: 3, updatedBy: uid, updatedAt: timestamp }
+//   - progress: version, activeDay, budgetCap, cashBuffer, selectedStayTiers,
+//     checkedStops, checkedDayItems, checkedMaster, checkedPacking, wallet,
+//     paymentModes, stopNotes, skippedStops, stopOrder, customStops, customPacking,
+//     updatedBy: uid (required), updatedAt: timestamp (required) (strictly bounded)
+//
+// Subcollection: /trips/{tripId}/expenses/{expenseId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, immutable, == expenseId)
+//   - linkedItemId: string (optional, <= 64 chars)
+//   - title: string (required, 1..120 chars)
+//   - day: int (required, 0..60)
+//   - legId: string (optional, <= 40 chars)
+//   - category: string (required, <= 32 chars)
+//   - paymentMode: string (required, <= 32 chars)
+//   - amount: int (required, 0..50000000)
+//   - payers: list<map> (required, <= 20 items; boundary items validated: {travelerId, amount: int})
+//   - splitMode: string (required, 'equal' | 'selected' | 'exact' | 'shares')
+//   - participants: list<map> (required, <= 20 items; boundary items validated: {travelerId, amount?: int, shares?: number (float allowed)})
+//   - note: string (optional, <= 260 chars)
+//   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
+//   - createdAt: int (required, immutable, epoch ms 2020-2100)
+//   - updatedAt: int (required, epoch ms 2020-2100)
+//
+// Subcollection: /trips/{tripId}/settlements/{settlementId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, immutable, == settlementId)
+//   - fromTravelerId: string (required, valid ID, != toTravelerId)
+//   - toTravelerId: string (required, valid ID, != fromTravelerId)
+//   - amount: int (required, 1..50000000)
+//   - method: string (optional, <= 32 chars)
+//   - note: string (optional, <= 180 chars)
+//   - settledAt: int (required, immutable, epoch ms 2020-2100)
+//   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
+//
+// ===============================================================
+// Access Matrix
+// ===============================================================
+// All operations require isVerifiedGoogleUser() (signed in via google.com,
+// email_verified == true, bounded email string).
+//
+// Path                                  | list  | get          | create       | update                 | delete
+// --------------------------------------+-------+--------------+--------------+------------------------+---------
+// /{document=**}                        | deny  | deny         | deny         | deny                   | deny
+// /users/{userId}                       | deny  | self         | self         | self (allowed keys)    | self
+// /deletedTrips/{tripId}                | deny  | deny         | owner atomic | deny                   | deny
+// /trips/{tripId}                       | deny  | member       | auth owner   | member / invite join / | owner
+//                                       |       | (not deleted)| (not deleted)| leave / owner remove   | (atomic)
+// /trips/{tripId}/invites/{inviteId}    | owner | owner /      | owner        | owner (revoke/label) / | owner
+//                                       |       | email match/ | (pending)    | atomic invite redeem   |
+//                                       |       | acceptor     |              |                        |
+// /trips/{tripId}/meta/{docId}          | deny  | member       | member       | member                 | owner
+// /trips/{tripId}/expenses/{expenseId}  | mem   | member       | member       | member (imm. id/owner) | member
+// /trips/{tripId}/settlements/{id}      | mem   | member       | member       | member (imm. id/owner) | member
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 1: Global default-deny safety net
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
 
     // Reusable hardened primitives
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isVerifiedGoogleUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && 'firebase' in request.auth.token
+        && request.auth.token.firebase is map
+        && 'sign_in_provider' in request.auth.token.firebase
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 320;
     }
 
     function incoming() {
@@ -24,6 +143,10 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function areImmutableFieldsUnchanged(fields) {
+      return !incoming().diff(existing()).affectedKeys().hasAny(fields);
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
@@ -32,10 +155,24 @@ service cloud.firestore {
       return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[A-Z0-9-]+$');
     }
 
+    function isValidInviteId(id) {
+      return id is string && id.size() == 66 && id.matches('^[ep]_[a-f0-9]{64}$');
+    }
+
+    // Realistic epoch millisecond range: 2020-01-01 to 2100-01-01
+    function isValidEpochMs(val) {
+      return val is int && val >= 1577836800000 && val <= 4102444800000;
+    }
+
+    function emailInviteTargetHash(tripId, email) {
+      return hashing.sha256(tripId + ':' + email.lower()).toHexString().lower();
+    }
+
     function isValidMemberUids(list) {
       return list is list
         && list.size() >= 1
         && list.size() <= 12
+        && list.toSet().size() == list.size()
         && isValidId(list[0])
         && (list.size() < 2 || isValidId(list[1]))
         && (list.size() < 3 || isValidId(list[2]))
@@ -50,10 +187,79 @@ service cloud.firestore {
         && (list.size() < 12 || isValidId(list[11]));
     }
 
+    function isValidTripIds(list) {
+      return list is list
+        && list.size() <= 20
+        && (list.size() < 1 || isValidTripCode(list[0]))
+        && (list.size() < 2 || isValidTripCode(list[1]))
+        && (list.size() < 3 || isValidTripCode(list[2]))
+        && (list.size() < 4 || isValidTripCode(list[3]))
+        && (list.size() < 5 || isValidTripCode(list[4]))
+        && (list.size() < 6 || isValidTripCode(list[5]))
+        && (list.size() < 7 || isValidTripCode(list[6]))
+        && (list.size() < 8 || isValidTripCode(list[7]))
+        && (list.size() < 9 || isValidTripCode(list[8]))
+        && (list.size() < 10 || isValidTripCode(list[9]))
+        && (list.size() < 11 || isValidTripCode(list[10]))
+        && (list.size() < 12 || isValidTripCode(list[11]))
+        && (list.size() < 13 || isValidTripCode(list[12]))
+        && (list.size() < 14 || isValidTripCode(list[13]))
+        && (list.size() < 15 || isValidTripCode(list[14]))
+        && (list.size() < 16 || isValidTripCode(list[15]))
+        && (list.size() < 17 || isValidTripCode(list[16]))
+        && (list.size() < 18 || isValidTripCode(list[17]))
+        && (list.size() < 19 || isValidTripCode(list[18]))
+        && (list.size() < 20 || isValidTripCode(list[19]));
+    }
+
+    function isValidTraveler(t) {
+      return t is map
+        && t.keys().hasAll(['id', 'name', 'color'])
+        && t.keys().hasOnly(['id', 'name', 'uid', 'color', 'isGuest'])
+        && isValidId(t.id)
+        && t.name is string
+        && t.name.size() >= 1
+        && t.name.size() <= 40
+        && t.color is string
+        && t.color.size() >= 1
+        && t.color.size() <= 16
+        && (!('uid' in t) || isValidId(t.uid))
+        && (!('isGuest' in t) || t.isGuest is bool);
+    }
+
+    function isValidTravelers(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 20
+        && isValidTraveler(list[0])
+        && isValidTraveler(list[int(list.size() / 2)])
+        && isValidTraveler(list[list.size() - 1]);
+    }
+
+    function isValidMemberProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['displayName', 'color'])
+        && profile.keys().hasOnly(['displayName', 'color'])
+        && profile.displayName is string
+        && profile.displayName.size() <= 80
+        && profile.color is string
+        && profile.color.size() <= 16;
+    }
+
     function isTripMember(tripId) {
-      return isSignedIn()
+      return isVerifiedGoogleUser()
         && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+        && exists(/databases/$(database)/documents/trips/$(tripId))
         && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids;
+    }
+
+    function isTripOwner(tripId) {
+      return isVerifiedGoogleUser()
+        && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+        && exists(/databases/$(database)/documents/trips/$(tripId))
+        && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
     }
 
     function isValidUserProfile(data, userId) {
@@ -66,8 +272,7 @@ service cloud.firestore {
         && (data.activeTripCode == '' || isValidTripCode(data.activeTripCode))
         && data.displayName is string
         && data.displayName.size() <= 80
-        && data.tripIds is list
-        && data.tripIds.size() <= 20
+        && isValidTripIds(data.tripIds)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -92,6 +297,7 @@ service cloud.firestore {
           'memberUids',
           'memberProfiles',
           'inviteCode',
+          'lastInviteId',
           'title',
           'dateLabel',
           'legsSummary',
@@ -108,6 +314,7 @@ service cloud.firestore {
         && data.memberProfiles.size() <= 12
         && isValidTripCode(data.inviteCode)
         && data.inviteCode == tripId
+        && (!('lastInviteId' in data) || data.lastInviteId == '' || isValidInviteId(data.lastInviteId))
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 100
@@ -118,18 +325,202 @@ service cloud.firestore {
         && data.totalDays is int
         && data.totalDays >= 1
         && data.totalDays <= 60
-        && data.travelers is list
-        && data.travelers.size() >= 1
-        && data.travelers.size() <= 20
-        && data.travelers[0] is map
-        && data.travelers[data.travelers.size() - 1] is map
+        && isValidTravelers(data.travelers)
         && isValidId(data.updatedBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidInviteDoc(data, inviteId) {
+      return data.keys().hasAll([
+          'id',
+          'kind',
+          'targetHash',
+          'displayHint',
+          'label',
+          'status',
+          'createdByUid',
+          'acceptedByUid',
+          'createdAt',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'kind',
+          'targetHash',
+          'displayHint',
+          'label',
+          'status',
+          'createdByUid',
+          'acceptedByUid',
+          'createdAt',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.id == inviteId
+        && isValidInviteId(data.id)
+        && data.kind in ['email', 'phone']
+        && data.targetHash is string
+        && data.targetHash.matches('^[a-f0-9]{64}$')
+        && (
+          (data.kind == 'email' && inviteId == 'e_' + data.targetHash)
+          || (data.kind == 'phone' && inviteId == 'p_' + data.targetHash)
+        )
+        && data.displayHint is string
+        && data.displayHint.size() >= 1
+        && data.displayHint.size() <= 80
+        && data.label is string
+        && data.label.size() <= 40
+        && data.status in ['pending', 'accepted', 'revoked']
+        && isValidId(data.createdByUid)
+        && (data.acceptedByUid == '' || isValidId(data.acceptedByUid))
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanPayload(plan) {
+      return plan is map
+        && plan.size() <= 30
+        && plan.keys().hasAll([
+          'id',
+          'schemaVersion',
+          'title',
+          'totalDays',
+          'travelers',
+          'legs',
+          'bookings',
+          'stays',
+          'days'
+        ])
+        && plan.keys().hasOnly([
+          'id',
+          'schemaVersion',
+          'title',
+          'shortTitle',
+          'dateLabel',
+          'startDate',
+          'endDate',
+          'totalDays',
+          'defaultBudgetCap',
+          'defaultCashBuffer',
+          'travelers',
+          'legs',
+          'bookings',
+          'stays',
+          'days',
+          'phaseChecklists',
+          'rules',
+          'weatherBackupNote',
+          'milestones',
+          'experienceFilters',
+          'paymentBuckets',
+          'spendCategories',
+          'walletFields',
+          'emergencyFields',
+          'preferences',
+          'calendarName',
+          'calendarProdId',
+          'calendarUidPrefix',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(plan.id)
+        && plan.schemaVersion == 3
+        && plan.title is string
+        && plan.title.size() >= 1
+        && plan.title.size() <= 100
+        && (!('shortTitle' in plan) || (plan.shortTitle is string && plan.shortTitle.size() <= 60))
+        && (!('dateLabel' in plan) || (plan.dateLabel is string && plan.dateLabel.size() <= 80))
+        && (!('startDate' in plan) || (plan.startDate is string && plan.startDate.size() <= 16))
+        && (!('endDate' in plan) || (plan.endDate is string && plan.endDate.size() <= 16))
+        && plan.totalDays is int
+        && plan.totalDays >= 1
+        && plan.totalDays <= 60
+        && (!('defaultBudgetCap' in plan) || (plan.defaultBudgetCap is int && plan.defaultBudgetCap >= 0 && plan.defaultBudgetCap <= 50000000))
+        && (!('defaultCashBuffer' in plan) || (plan.defaultCashBuffer is string && plan.defaultCashBuffer.size() <= 16))
+        && isValidTravelers(plan.travelers)
+        && plan.legs is list
+        && plan.legs.size() <= 20
+        && plan.bookings is list
+        && plan.bookings.size() <= 120
+        && plan.stays is list
+        && plan.stays.size() <= 60
+        && plan.days is list
+        && plan.days.size() <= 60
+        && (!('phaseChecklists' in plan) || (plan.phaseChecklists is list && plan.phaseChecklists.size() <= 6))
+        && (!('rules' in plan) || (plan.rules is list && plan.rules.size() <= 20))
+        && (!('weatherBackupNote' in plan) || (plan.weatherBackupNote is string && plan.weatherBackupNote.size() <= 400))
+        && (!('milestones' in plan) || (plan.milestones is list && plan.milestones.size() <= 30))
+        && (!('experienceFilters' in plan) || (plan.experienceFilters is list && plan.experienceFilters.size() <= 16))
+        && (!('paymentBuckets' in plan) || (plan.paymentBuckets is list && plan.paymentBuckets.size() <= 10))
+        && (!('spendCategories' in plan) || (plan.spendCategories is list && plan.spendCategories.size() <= 12))
+        && (!('walletFields' in plan) || (plan.walletFields is list && plan.walletFields.size() <= 30))
+        && (!('emergencyFields' in plan) || (plan.emergencyFields is list && plan.emergencyFields.size() <= 20))
+        && (!('preferences' in plan) || (plan.preferences is map && plan.preferences.size() <= 10))
+        && (!('calendarName' in plan) || (plan.calendarName is string && plan.calendarName.size() <= 120))
+        && (!('calendarProdId' in plan) || (plan.calendarProdId is string && plan.calendarProdId.size() <= 120))
+        && (!('calendarUidPrefix' in plan) || (plan.calendarUidPrefix is string && plan.calendarUidPrefix.size() <= 64))
+        && (!('createdAt' in plan) || isValidEpochMs(plan.createdAt))
+        && (!('updatedAt' in plan) || isValidEpochMs(plan.updatedAt));
+    }
+
+    function isValidCustomStop(stop) {
+      return stop is map
+        && stop.keys().hasAll(['id', 'title'])
+        && stop.keys().hasOnly([
+          'id',
+          'slot',
+          'time',
+          'title',
+          'desc',
+          'highlights',
+          'maps',
+          'est',
+          'estNote',
+          'tags',
+          'transitAfter',
+          'bookingId',
+          'legId',
+          'isCustom',
+          'day',
+          'mapQuery'
+        ])
+        && isValidId(stop.id)
+        && stop.title is string
+        && stop.title.size() >= 1
+        && stop.title.size() <= 140
+        && (!('desc' in stop) || (stop.desc is string && stop.desc.size() <= 360))
+        && (!('time' in stop) || (stop.time is string && stop.time.size() <= 36))
+        && (!('slot' in stop) || (stop.slot is string && stop.slot in ['Morning', 'Afternoon', 'Evening', 'Night']))
+        && (!('est' in stop) || (stop.est is int && stop.est >= 0 && stop.est <= 50000000))
+        && (!('estNote' in stop) || (stop.estNote is string && stop.estNote.size() <= 160))
+        && (!('transitAfter' in stop) || (stop.transitAfter is string && stop.transitAfter.size() <= 140))
+        && (!('bookingId' in stop) || (stop.bookingId is string && stop.bookingId.size() <= 40))
+        && (!('legId' in stop) || (stop.legId is string && stop.legId.size() <= 40))
+        && (!('isCustom' in stop) || stop.isCustom is bool)
+        && (!('mapQuery' in stop) || (stop.mapQuery is string && stop.mapQuery.size() <= 200))
+        && (!('day' in stop) || (stop.day is int && stop.day >= 0 && stop.day <= 60))
+        && (!('highlights' in stop) || (stop.highlights is list && stop.highlights.size() <= 6))
+        && (!('maps' in stop) || (stop.maps is list && stop.maps.size() <= 4))
+        && (!('tags' in stop) || (stop.tags is list && stop.tags.size() <= 4));
+    }
+
+    function isValidCustomPackingItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'text'])
+        && item.keys().hasOnly(['id', 'text', 'phase'])
+        && isValidId(item.id)
+        && item.text is string
+        && item.text.size() >= 1
+        && item.text.size() <= 200
+        && (!('phase' in item) || (item.phase is string && item.phase in ['pre', 'mid', 'end']));
+    }
+
     function isValidProgressDoc(payload) {
       return payload is map
+        && payload.keys().hasAll(['updatedBy', 'updatedAt'])
         && payload.keys().hasOnly([
           'version',
           'activeDay',
@@ -154,6 +545,7 @@ service cloud.firestore {
         && (!('activeDay' in payload) || (payload.activeDay is int && payload.activeDay >= 1 && payload.activeDay <= 60))
         && (!('budgetCap' in payload) || (payload.budgetCap is int && payload.budgetCap >= 0 && payload.budgetCap <= 50000000))
         && (!('cashBuffer' in payload) || (payload.cashBuffer is string && payload.cashBuffer.size() <= 16))
+        // Note: CEL cannot iterate arbitrary map keys/values; enforce strict entry-count bounds on dynamic progress maps.
         && (!('selectedStayTiers' in payload) || (payload.selectedStayTiers is map && payload.selectedStayTiers.size() <= 30))
         && (!('checkedStops' in payload) || (payload.checkedStops is map && payload.checkedStops.size() <= 400))
         && (!('checkedDayItems' in payload) || (payload.checkedDayItems is map && payload.checkedDayItems.size() <= 250))
@@ -168,20 +560,40 @@ service cloud.firestore {
           payload.customStops is list
           && payload.customStops.size() <= 120
           && (payload.customStops.size() == 0 || (
-            payload.customStops[0] is map
-            && payload.customStops[payload.customStops.size() - 1] is map
+            isValidCustomStop(payload.customStops[0])
+            && isValidCustomStop(payload.customStops[payload.customStops.size() - 1])
           ))
         ))
         && (!('customPacking' in payload) || (
           payload.customPacking is list
           && payload.customPacking.size() <= 120
           && (payload.customPacking.size() == 0 || (
-            payload.customPacking[0] is map
-            && payload.customPacking[payload.customPacking.size() - 1] is map
+            isValidCustomPackingItem(payload.customPacking[0])
+            && isValidCustomPackingItem(payload.customPacking[payload.customPacking.size() - 1])
           ))
         ))
         && payload.updatedBy == request.auth.uid
         && payload.updatedAt == request.time;
+    }
+
+    function isValidExpensePayer(payer) {
+      return payer is map
+        && payer.keys().hasAll(['travelerId', 'amount'])
+        && payer.keys().hasOnly(['travelerId', 'amount'])
+        && isValidId(payer.travelerId)
+        && payer.amount is int
+        && payer.amount >= 0
+        && payer.amount <= 50000000;
+    }
+
+    // Note: participants[].shares may be fractional (is number, allowing float or int).
+    function isValidExpenseParticipant(participant) {
+      return participant is map
+        && participant.keys().hasAll(['travelerId'])
+        && participant.keys().hasOnly(['travelerId', 'amount', 'shares'])
+        && isValidId(participant.travelerId)
+        && (!('amount' in participant) || (participant.amount is int && participant.amount >= 0 && participant.amount <= 50000000))
+        && (!('shares' in participant) || (participant.shares is number && participant.shares >= 0 && participant.shares <= 100));
     }
 
     function isValidExpenseDoc(data, expenseId) {
@@ -233,16 +645,26 @@ service cloud.firestore {
         && data.amount <= 50000000
         && data.payers is list
         && data.payers.size() <= 20
+        && (data.payers.size() == 0 || (
+          isValidExpensePayer(data.payers[0])
+          && isValidExpensePayer(data.payers[int(data.payers.size() / 2)])
+          && isValidExpensePayer(data.payers[data.payers.size() - 1])
+        ))
         && data.splitMode is string
         && data.splitMode in ['equal', 'selected', 'exact', 'shares']
         && data.participants is list
         && data.participants.size() <= 20
+        && (data.participants.size() == 0 || (
+          isValidExpenseParticipant(data.participants[0])
+          && isValidExpenseParticipant(data.participants[int(data.participants.size() / 2)])
+          && isValidExpenseParticipant(data.participants[data.participants.size() - 1])
+        ))
         && (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 64))
         && (!('legId' in data) || (data.legId is string && data.legId.size() <= 40))
         && (!('note' in data) || (data.note is string && data.note.size() <= 260))
         && isValidId(data.createdByUid)
-        && data.createdAt is int
-        && data.updatedAt is int;
+        && isValidEpochMs(data.createdAt)
+        && isValidEpochMs(data.updatedAt);
     }
 
     function isValidSettlementDoc(data, settlementId) {
@@ -274,7 +696,7 @@ service cloud.firestore {
         && data.amount <= 50000000
         && (!('method' in data) || (data.method is string && data.method.size() <= 32))
         && (!('note' in data) || (data.note is string && data.note.size() <= 180))
-        && data.settledAt is int
+        && isValidEpochMs(data.settledAt)
         && isValidId(data.createdByUid);
     }
 
@@ -282,52 +704,73 @@ service cloud.firestore {
     match /users/{userId} {
       allow list: if false;
 
-      allow get: if isSignedIn()
+      allow get: if isVerifiedGoogleUser()
         && isValidId(userId)
         && request.auth.uid == userId;
 
-      allow create: if isVerifiedUser()
+      allow create: if isVerifiedGoogleUser()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isVerifiedGoogleUser()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['activeTripCode', 'displayName', 'tripIds', 'updatedAt']);
 
-      allow delete: if isVerifiedUser()
+      allow delete: if isVerifiedGoogleUser()
         && isValidId(userId)
         && request.auth.uid == userId;
     }
 
-    // Shared Group Trip Space (strictly bounded to 1..12 verified collaborators)
+    // Permanent deletion tombstones preventing recreation/hijack of deleted trip codes
+    match /deletedTrips/{tripId} {
+      allow get, list, update, delete: if false;
+
+      allow create: if isVerifiedGoogleUser()
+        && isValidTripCode(tripId)
+        && exists(/databases/$(database)/documents/trips/$(tripId))
+        && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/trips/$(tripId))
+        && incoming().keys().hasAll(['deletedByUid', 'deletedAt'])
+        && incoming().keys().hasOnly(['deletedByUid', 'deletedAt'])
+        && incoming().deletedByUid == request.auth.uid
+        && incoming().deletedAt == request.time;
+    }
+
+    // Shared Group Trip Space (strictly 1..12 verified Google collaborators, invite-only)
     match /trips/{tripId} {
       allow list: if false;
 
-      allow get: if isSignedIn()
+      allow get: if isVerifiedGoogleUser()
         && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && request.auth.uid in existing().memberUids;
 
-      allow create: if isVerifiedUser()
+      allow create: if isVerifiedGoogleUser()
         && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && isValidTripMeta(incoming(), tripId)
         && incoming().ownerUid == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && incoming().memberUids.size() == 1
-        && incoming().memberUids[0] == request.auth.uid
+        && incoming().memberUids == [request.auth.uid]
+        && incoming().memberProfiles.keys().hasOnly([request.auth.uid])
+        && request.auth.uid in incoming().memberProfiles
+        && isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
+        && (!('lastInviteId' in incoming()) || incoming().lastInviteId == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isVerifiedGoogleUser()
         && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && isValidTripMeta(incoming(), tripId)
+        && areImmutableFieldsUnchanged(['ownerUid', 'inviteCode', 'createdAt'])
         && incoming().ownerUid == existing().ownerUid
         && incoming().inviteCode == existing().inviteCode
         && incoming().createdAt == existing().createdAt
@@ -338,57 +781,155 @@ service cloud.firestore {
           (
             request.auth.uid in existing().memberUids
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateLabel', 'legsSummary', 'totalDays', 'travelers', 'memberProfiles', 'updatedBy', 'updatedAt'])
+            && (
+              !('memberProfiles' in incoming().diff(existing()).affectedKeys())
+              || (
+                incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
+                && (
+                  !(request.auth.uid in incoming().memberProfiles)
+                  || isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
+                )
+              )
+            )
           )
           ||
-          // Action 2: New verified user joins via exact tripId invite code (strict cap <= 12)
+          // Action 2: Strict Invite-Only Join (atomic two-sided verification with /invites/{lastInviteId})
           (
             !(request.auth.uid in existing().memberUids)
             && existing().memberUids.size() < 12
             && incoming().memberUids.size() == existing().memberUids.size() + 1
-            && incoming().memberUids.hasAll(existing().memberUids)
-            && request.auth.uid in incoming().memberUids
+            && incoming().memberUids.toSet() == existing().memberUids.toSet().union([request.auth.uid].toSet())
             && incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
+            && request.auth.uid in incoming().memberProfiles
+            && isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'lastInviteId', 'updatedBy', 'updatedAt'])
+            && incoming().lastInviteId is string
+            && isValidInviteId(incoming().lastInviteId)
+            && exists(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId))
+            && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.status == 'pending'
+            && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.expiresAt > request.time
+            && getAfter(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.acceptedByUid == request.auth.uid
           )
           ||
-          // Action 3: Non-owner member leaves the trip space
+          // Action 3: Non-owner member leaves the trip space (must delete own profile entry)
           (
             existing().ownerUid != request.auth.uid
             && request.auth.uid in existing().memberUids
             && !(request.auth.uid in incoming().memberUids)
             && incoming().memberUids.size() == existing().memberUids.size() - 1
-            && existing().memberUids.hasAll(incoming().memberUids)
+            && incoming().memberUids.toSet() == existing().memberUids.toSet().difference([request.auth.uid].toSet())
+            && !(request.auth.uid in incoming().memberProfiles)
             && incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
           ||
-          // Action 4: Owner removes a non-owner member
+          // Action 4: Owner removes a non-owner member (profile removal bound to exact removed UID)
           (
             existing().ownerUid == request.auth.uid
             && incoming().memberUids.size() == existing().memberUids.size() - 1
             && existing().memberUids.hasAll(incoming().memberUids)
             && existing().ownerUid in incoming().memberUids
+            && incoming().memberProfiles.diff(existing().memberProfiles).removedKeys().size() <= 1
+            && incoming().memberProfiles.diff(existing().memberProfiles).removedKeys().difference(existing().memberUids.toSet().difference(incoming().memberUids.toSet())).size() == 0
+            && incoming().memberProfiles.diff(existing().memberProfiles).addedKeys().size() == 0
+            && incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
         );
 
-      allow delete: if isVerifiedUser()
+      allow delete: if isVerifiedGoogleUser()
         && isValidTripCode(tripId)
-        && existing().ownerUid == request.auth.uid;
+        && existing().ownerUid == request.auth.uid
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+        && existsAfter(/databases/$(database)/documents/deletedTrips/$(tripId));
+
+      // Subcollection: Strict invite allowlist (hashes & masked hints only; owner-enumerated)
+      match /invites/{inviteId} {
+        allow list: if isTripOwner(tripId);
+
+        allow get: if isTripOwner(tripId)
+          || (
+            isVerifiedGoogleUser()
+            && isValidTripCode(tripId)
+            && isValidInviteId(inviteId)
+            && resource != null
+            && (
+              (
+                existing().kind == 'email'
+                && inviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
+              )
+              || existing().acceptedByUid == request.auth.uid
+            )
+          );
+
+        allow create: if isTripOwner(tripId)
+          && isValidInviteId(inviteId)
+          && isValidInviteDoc(incoming(), inviteId)
+          && incoming().status == 'pending'
+          && incoming().acceptedByUid == ''
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().expiresAt > request.time
+          && incoming().expiresAt <= request.time + duration.value(30, 'd');
+
+        allow update: if isVerifiedGoogleUser()
+          && isValidTripCode(tripId)
+          && isValidInviteId(inviteId)
+          && isValidInviteDoc(incoming(), inviteId)
+          && areImmutableFieldsUnchanged(['id', 'kind', 'targetHash', 'displayHint', 'createdByUid', 'createdAt', 'expiresAt'])
+          && incoming().updatedAt == request.time
+          && (
+            // Owner revokes a pending invite or updates its label
+            (
+              isTripOwner(tripId)
+              && incoming().acceptedByUid == existing().acceptedByUid
+              && (
+                incoming().status == existing().status
+                || (existing().status == 'pending' && incoming().status == 'revoked')
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'label', 'updatedAt'])
+            )
+            ||
+            // Two-sided atomic invite redemption by invitee
+            (
+              existing().status == 'pending'
+              && existing().expiresAt > request.time
+              && incoming().status == 'accepted'
+              && incoming().acceptedByUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
+              && (
+                existing().kind == 'phone'
+                || (
+                  existing().kind == 'email'
+                  && existing().targetHash == emailInviteTargetHash(tripId, request.auth.token.email)
+                  && inviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
+                )
+              )
+              && exists(/databases/$(database)/documents/trips/$(tripId))
+              && !(request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids)
+              && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
+              && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.lastInviteId == inviteId
+            )
+          );
+
+        allow delete: if isTripOwner(tripId)
+          && isValidInviteId(inviteId);
+      }
 
       // Subcollection: Trip blueprint plan & real-time progress
       match /meta/{docId} {
         allow get: if isTripMember(tripId) && docId in ['plan', 'progress'];
         allow list: if false;
 
-        allow create, update: if isVerifiedUser()
-          && isTripMember(tripId)
+        allow create, update: if isTripMember(tripId)
           && (
             (
               docId == 'plan'
               && incoming().keys().hasAll(['planPayload', 'schemaVersion', 'updatedBy', 'updatedAt'])
               && incoming().keys().hasOnly(['planPayload', 'schemaVersion', 'updatedBy', 'updatedAt'])
-              && incoming().planPayload is map
+              && isValidPlanPayload(incoming().planPayload)
               && incoming().schemaVersion == 3
               && incoming().updatedBy == request.auth.uid
               && incoming().updatedAt == request.time
@@ -400,38 +941,31 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerifiedUser()
-          && isTripMember(tripId)
-          && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+        allow delete: if isTripOwner(tripId) && docId in ['plan', 'progress'];
       }
 
       // Subcollection: Individual expenses (zero concurrent overwrite conflicts)
       match /expenses/{expenseId} {
         allow get, list: if isTripMember(tripId);
-        allow create: if isVerifiedUser()
-          && isTripMember(tripId)
+        allow create: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
           && incoming().createdByUid == request.auth.uid;
-        allow update: if isVerifiedUser()
-          && isTripMember(tripId)
+        allow update: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
-          && incoming().createdByUid == existing().createdByUid
-          && incoming().createdAt == existing().createdAt;
-        allow delete: if isVerifiedUser() && isTripMember(tripId);
+          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt']);
+        allow delete: if isTripMember(tripId);
       }
 
       // Subcollection: Individual settlements (paybacks)
       match /settlements/{settlementId} {
         allow get, list: if isTripMember(tripId);
-        allow create: if isVerifiedUser()
-          && isTripMember(tripId)
+        allow create: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
           && incoming().createdByUid == request.auth.uid;
-        allow update: if isVerifiedUser()
-          && isTripMember(tripId)
+        allow update: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
-          && incoming().createdByUid == existing().createdByUid;
-        allow delete: if isVerifiedUser() && isTripMember(tripId);
+          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'settledAt']);
+        allow delete: if isTripMember(tripId);
       }
     }
   }

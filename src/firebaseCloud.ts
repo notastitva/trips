@@ -8,6 +8,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  Timestamp,
   arrayRemove,
   arrayUnion,
   collection,
@@ -15,6 +16,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   initializeFirestore,
   onSnapshot,
@@ -23,10 +25,36 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  INVITE_DEFAULT_TTL_MS,
+  INVITE_ID_RE,
+  INVITE_TOKEN_RE,
+  MAX_PENDING_INVITES,
+  buildEmailInviteUrl,
+  buildPhoneInviteUrl,
+  buildSmsInviteUrl,
+  buildWhatsAppInviteUrl,
+  computeEmailInviteId,
+  computeEmailInviteTargetHash,
+  computePhoneInviteId,
+  computePhoneInviteTargetHash,
+  generateInviteSecretToken,
+  maskEmail,
+  maskPhone,
+  normalizeInviteEmail,
+  normalizePhoneE164,
+  parseInviteFragment,
+  parseJoinSearch,
+  sanitizeInviteDoc,
+  sanitizeInviteLabel,
+  type PendingInvitePayload,
+  type TripInviteRecord,
+} from './shared/invites.ts';
 import {
   TRIP_CODE_RE,
   computeStateDiff,
@@ -127,10 +155,27 @@ export interface CloudSyncStatus {
   tripCode: string;
   memberCount: number;
   members: MemberProfile[];
+  invites: TripInviteRecord[];
+  hasPendingInviteLink: boolean;
+  pendingInviteKind: '' | 'email' | 'phone';
   tripIds: string[];
   isOwner: boolean;
   syncState: 'idle' | 'connecting' | 'synced' | 'saving' | 'offline' | 'error';
   message: string;
+}
+
+export interface CreatedEmailInvite {
+  inviteId: string;
+  shareUrl: string;
+  displayHint: string;
+}
+
+export interface CreatedPhoneInvite {
+  inviteId: string;
+  inviteUrl: string;
+  whatsappUrl: string;
+  smsUrl: string;
+  displayHint: string;
 }
 
 export interface GroupCloudCallbacks {
@@ -153,6 +198,8 @@ export class GroupCloudSync {
   private ownerUid = '';
   private memberUids: string[] = [];
   private memberProfiles: Record<string, { displayName: string; color: string }> = {};
+  private invites: TripInviteRecord[] = [];
+  private invitesUnsub: Unsubscribe | null = null;
   private tripIds: string[] = [];
   private unsubs: Unsubscribe[] = [];
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -160,7 +207,7 @@ export class GroupCloudSync {
   private lastProgressState: Record<string, unknown> | null = null;
   private lastPlanDigest = '';
   private applyingRemote = false;
-  private pendingJoinCode = '';
+  private pendingInvite: PendingInvitePayload | null = null;
 
   constructor(callbacks: GroupCloudCallbacks) {
     this.cb = callbacks;
@@ -190,16 +237,31 @@ export class GroupCloudSync {
 
   private detectPendingJoinFromUrl(): void {
     try {
-      const params = new URLSearchParams(window.location.search);
-      const joinParam = normalizeTripCode(params.get('join') || '');
-      if (TRIP_CODE_RE.test(joinParam)) this.pendingJoinCode = joinParam;
+      const fromFragment = parseInviteFragment(window.location.hash || '');
+      if (fromFragment) {
+        this.pendingInvite = fromFragment;
+        // Strip secret invite token from address bar & history immediately
+        const url = new URL(window.location.href);
+        url.hash = '';
+        window.history.replaceState(null, '', url.toString());
+        return;
+      }
+      const fromQuery = parseJoinSearch(window.location.search || '');
+      if (fromQuery) {
+        this.pendingInvite = fromQuery;
+      }
     } catch {
       /* ignore */
     }
   }
 
+  private isGoogleVerifiedUser(u: User | null): boolean {
+    if (!u || !u.email || !u.emailVerified) return false;
+    return u.providerData.some((p) => p.providerId === 'google.com');
+  }
+
   public getPendingJoinCode(): string {
-    return this.pendingJoinCode;
+    return this.pendingInvite?.tripCode || '';
   }
 
   public getCurrentTripCode(): string {
@@ -229,6 +291,13 @@ export class GroupCloudSync {
       tripCode: this.activeTripCode,
       memberCount: this.memberUids.length,
       members,
+      invites: this.invites,
+      hasPendingInviteLink: Boolean(this.pendingInvite?.tripCode),
+      pendingInviteKind: this.pendingInvite
+        ? this.pendingInvite.secretToken
+          ? 'phone'
+          : 'email'
+        : '',
       tripIds: this.tripIds,
       isOwner: Boolean(this.user && this.ownerUid && this.ownerUid === this.user.uid),
       syncState,
@@ -236,7 +305,20 @@ export class GroupCloudSync {
     });
   }
 
+  private cleanupInvitesListener(): void {
+    if (this.invitesUnsub) {
+      try {
+        this.invitesUnsub();
+      } catch {
+        /* ignore */
+      }
+      this.invitesUnsub = null;
+    }
+    this.invites = [];
+  }
+
   private cleanupListeners(): void {
+    this.cleanupInvitesListener();
     for (const unsub of this.unsubs) {
       try {
         unsub();
@@ -265,20 +347,32 @@ export class GroupCloudSync {
 
     if (!u) {
       this.tripIds = [];
-      this.emit('idle', 'Sign in with Google to sync trips, checklists & splits live with your group.');
+      this.emit(
+        'idle',
+        this.pendingInvite
+          ? 'Sign in with your verified Google account to accept this private trip invite.'
+          : 'Sign in with Google to sync trips live. Only invited Google accounts or single-use contact links can join.'
+      );
+      return;
+    }
+
+    if (!this.isGoogleVerifiedUser(u)) {
+      this.emit('error', 'Only verified Google Sign-In accounts can collaborate on Trip Spaces.');
+      await signOut(auth);
       return;
     }
 
     this.emit('connecting', 'Connecting to your Trip Spaces…');
 
     try {
-      if (this.pendingJoinCode) {
-        const code = this.pendingJoinCode;
-        this.pendingJoinCode = '';
-        await this.joinTripSpace(code);
+      if (this.pendingInvite) {
+        const pending = this.pendingInvite;
+        this.pendingInvite = null;
+        await this.joinTripSpace(pending.tripCode, pending.secretToken);
         try {
           const url = new URL(window.location.href);
           url.searchParams.delete('join');
+          url.hash = '';
           window.history.replaceState(null, '', url.toString());
         } catch {
           /* ignore */
@@ -301,7 +395,7 @@ export class GroupCloudSync {
       if (savedCode) {
         this.attachTripListeners(savedCode);
       } else {
-        this.emit('idle', 'Signed in — publish your active trip to invite others, or join with a code.');
+        this.emit('idle', 'Signed in — share your trip and invite people by Google email or contact number.');
       }
     } catch (err) {
       this.emit('error', this.friendlyError(err));
@@ -315,13 +409,18 @@ export class GroupCloudSync {
     const displayName = (this.user.displayName || this.user.email || 'Traveler').slice(0, 80);
 
     try {
-      const nextTripIds = new Set(this.tripIds);
+      const existing = await getDoc(userRef);
+      const nextTripIds = new Set<string>(this.tripIds);
+      if (existing.exists() && Array.isArray(existing.data().tripIds)) {
+        for (const c of existing.data().tripIds) {
+          if (typeof c === 'string' && TRIP_CODE_RE.test(c)) nextTripIds.add(c);
+        }
+      }
       if (addTripCode && TRIP_CODE_RE.test(addTripCode)) nextTripIds.add(addTripCode);
       if (removeTripCode) nextTripIds.delete(removeTripCode);
       const tripIdsArr = Array.from(nextTripIds).slice(0, 20);
       this.tripIds = tripIdsArr;
 
-      const existing = await getDoc(userRef);
       if (existing.exists()) {
         await updateDoc(userRef, {
           activeTripCode,
@@ -372,7 +471,9 @@ export class GroupCloudSync {
   }
 
   public async createTripSpace(planOverride?: TripDefinition): Promise<string> {
-    if (!this.user) throw new Error('Sign in with Google first to share a trip.');
+    if (!this.user || !this.isGoogleVerifiedUser(this.user)) {
+      throw new Error('Sign in with a verified Google account first to share a trip.');
+    }
     const plan = planOverride || this.cb.getLocalPlan();
     if (!plan) throw new Error('Create a trip first before starting live sync.');
 
@@ -382,17 +483,19 @@ export class GroupCloudSync {
     const legsSummary = plan.legs.map((l) => l.name).join(' → ').slice(0, 160);
     const myColor = TRAVELER_COLORS[0];
 
-    this.emit('saving', 'Creating shared Group Trip Space…');
+    this.emit('saving', 'Creating private Group Trip Space…');
 
     try {
-      // 1. Metadata doc
-      await setDoc(doc(db, 'trips', code), {
+      // Atomic initial batch: meta + plan + progress (no partial trip space on network drop)
+      const initBatch = writeBatch(db);
+      initBatch.set(doc(db, 'trips', code), {
         ownerUid: uid,
         memberUids: [uid],
         memberProfiles: {
           [uid]: { displayName, color: myColor },
         },
         inviteCode: code,
+        lastInviteId: '',
         title: plan.title.slice(0, 100),
         dateLabel: plan.dateLabel.slice(0, 80),
         legsSummary,
@@ -403,23 +506,23 @@ export class GroupCloudSync {
         updatedAt: serverTimestamp(),
       });
 
-      // 2. Plan blueprint subdoc
-      await setDoc(doc(db, 'trips', code, 'meta', 'plan'), {
+      initBatch.set(doc(db, 'trips', code, 'meta', 'plan'), {
         planPayload: plan,
         schemaVersion: 3,
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
-      this.lastPlanDigest = JSON.stringify(plan);
 
-      // 3. Progress subdoc
       const progressRaw = this.cb.getLocalProgress() || {};
       const progressPayload = sanitizeProgressForFirestore(progressRaw);
-      await setDoc(doc(db, 'trips', code, 'meta', 'progress'), {
+      initBatch.set(doc(db, 'trips', code, 'meta', 'progress'), {
         ...progressPayload,
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
+
+      await initBatch.commit();
+      this.lastPlanDigest = JSON.stringify(plan);
       this.lastProgressState = progressPayload;
       this.lastProgressDigest = JSON.stringify(progressPayload);
 
@@ -452,24 +555,152 @@ export class GroupCloudSync {
     return code;
   }
 
-  public async joinTripSpace(rawCode: string): Promise<void> {
+  public async createEmailInvite(rawEmail: string, rawLabel = ''): Promise<CreatedEmailInvite> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      throw new Error('Only the trip owner can invite collaborators.');
+    }
+    const email = normalizeInviteEmail(rawEmail);
+    if (!email) {
+      throw new Error('Enter a valid Google email address.');
+    }
+    if (this.invites.filter((i) => i.status === 'pending').length >= MAX_PENDING_INVITES) {
+      throw new Error(`Maximum of ${MAX_PENDING_INVITES} pending invites reached. Revoke an old invite first.`);
+    }
+
+    const code = this.activeTripCode;
+    const targetHash = await computeEmailInviteTargetHash(code, email);
+    const inviteId = `e_${targetHash}`;
+    const displayHint = maskEmail(email);
+    const label = sanitizeInviteLabel(rawLabel);
+    const expiresAt = Timestamp.fromMillis(Date.now() + INVITE_DEFAULT_TTL_MS);
+
+    try {
+      await setDoc(doc(db, 'trips', code, 'invites', inviteId), {
+        id: inviteId,
+        kind: 'email',
+        targetHash,
+        displayHint,
+        label,
+        status: 'pending',
+        createdByUid: this.user.uid,
+        acceptedByUid: '',
+        createdAt: serverTimestamp(),
+        expiresAt,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/${inviteId}`);
+    }
+
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? buildEmailInviteUrl(window.location.origin, window.location.pathname, code)
+        : `?join=${encodeURIComponent(code)}`;
+
+    return { inviteId, shareUrl, displayHint };
+  }
+
+  public async createPhoneInvite(rawPhone: string, rawLabel = ''): Promise<CreatedPhoneInvite> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      throw new Error('Only the trip owner can invite collaborators.');
+    }
+    const phoneE164 = normalizePhoneE164(rawPhone);
+    if (!phoneE164) {
+      throw new Error('Enter a valid contact number (e.g., 9876543210 or +1 415 555 2671).');
+    }
+    if (this.invites.filter((i) => i.status === 'pending').length >= MAX_PENDING_INVITES) {
+      throw new Error(`Maximum of ${MAX_PENDING_INVITES} pending invites reached. Revoke an old invite first.`);
+    }
+
+    const code = this.activeTripCode;
+    const secretToken = generateInviteSecretToken();
+    const targetHash = await computePhoneInviteTargetHash(code, secretToken);
+    const inviteId = `p_${targetHash}`;
+    const displayHint = maskPhone(phoneE164);
+    const label = sanitizeInviteLabel(rawLabel);
+    const expiresAt = Timestamp.fromMillis(Date.now() + INVITE_DEFAULT_TTL_MS);
+
+    // Raw phone number & raw secretToken are NEVER written to Firestore!
+    try {
+      await setDoc(doc(db, 'trips', code, 'invites', inviteId), {
+        id: inviteId,
+        kind: 'phone',
+        targetHash,
+        displayHint,
+        label,
+        status: 'pending',
+        createdByUid: this.user.uid,
+        acceptedByUid: '',
+        createdAt: serverTimestamp(),
+        expiresAt,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/${inviteId}`);
+    }
+
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const inviteUrl = buildPhoneInviteUrl(origin, pathname, code, secretToken);
+    const tripTitle = this.cb.getLocalPlan()?.title || 'our trip';
+    const whatsappUrl = buildWhatsAppInviteUrl(phoneE164, tripTitle, inviteUrl);
+    const smsUrl = buildSmsInviteUrl(phoneE164, tripTitle, inviteUrl);
+
+    return { inviteId, inviteUrl, whatsappUrl, smsUrl, displayHint };
+  }
+
+  public async revokeInvite(inviteId: string): Promise<void> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) return;
+    if (!INVITE_ID_RE.test(inviteId)) return;
+    try {
+      await updateDoc(doc(db, 'trips', this.activeTripCode, 'invites', inviteId), {
+        status: 'revoked',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      this.emit('error', this.friendlyError(err));
+    }
+  }
+
+  public async deleteInvite(inviteId: string): Promise<void> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) return;
+    if (!INVITE_ID_RE.test(inviteId)) return;
+    try {
+      await deleteDoc(doc(db, 'trips', this.activeTripCode, 'invites', inviteId));
+    } catch (err) {
+      this.emit('error', this.friendlyError(err));
+    }
+  }
+
+  public async joinTripSpace(rawCode: string, secretToken?: string): Promise<void> {
+    const normalized = normalizeTripCode(rawCode);
+    const cleanToken = secretToken ? String(secretToken).trim().toLowerCase() : undefined;
+
     if (!this.user) {
-      const normalized = normalizeTripCode(rawCode);
-      if (TRIP_CODE_RE.test(normalized)) this.pendingJoinCode = normalized;
+      if (TRIP_CODE_RE.test(normalized)) {
+        this.pendingInvite = {
+          tripCode: normalized,
+          secretToken: cleanToken && INVITE_TOKEN_RE.test(cleanToken) ? cleanToken : undefined,
+        };
+      }
       await this.signIn();
       return;
     }
 
-    const code = normalizeTripCode(rawCode);
-    if (!TRIP_CODE_RE.test(code)) {
-      this.emit('error', 'Enter a valid Trip Code (e.g., JPR-XXXXXXXXXXXX).');
+    if (!this.isGoogleVerifiedUser(this.user)) {
+      this.emit('error', 'Only verified Google Sign-In accounts can join a Trip Space.');
+      return;
+    }
+
+    if (!TRIP_CODE_RE.test(normalized)) {
+      this.emit('error', 'Enter a valid Trip Code (e.g., JPR-XXXXXXXXXXXX) or open your private invite link.');
       return;
     }
 
     const uid = this.user.uid;
     const displayName = (this.user.displayName || this.user.email || 'Traveler').slice(0, 60);
-    const tripRef = doc(db, 'trips', code);
-    this.emit('connecting', `Joining Trip Space ${code}…`);
+    const tripRef = doc(db, 'trips', normalized);
+    this.emit('connecting', `Verifying invite for ${normalized}…`);
 
     let alreadyMember = false;
     try {
@@ -479,32 +710,68 @@ export class GroupCloudSync {
         if (Array.isArray(members) && members.includes(uid)) alreadyMember = true;
       }
     } catch {
-      /* Expected when not yet a member — proceed to JoinTrip update */
+      /* Expected when not yet a member — proceed to atomic invite acceptance */
     }
 
     if (!alreadyMember) {
+      let inviteId = '';
       try {
-        await updateDoc(tripRef, {
+        if (cleanToken && INVITE_TOKEN_RE.test(cleanToken)) {
+          inviteId = await computePhoneInviteId(normalized, cleanToken);
+        } else if (this.user.email) {
+          inviteId = await computeEmailInviteId(normalized, this.user.email);
+        } else {
+          this.emit('error', 'You need an email invite or a single-use contact invite link to join this trip.');
+          return;
+        }
+      } catch (err) {
+        this.emit('error', this.friendlyError(err));
+        return;
+      }
+
+      try {
+        // Two-sided atomic batch: Rules enforce both sides together (no replay, no open join!)
+        const batch = writeBatch(db);
+        const inviteRef = doc(db, 'trips', normalized, 'invites', inviteId);
+        batch.update(inviteRef, {
+          status: 'accepted',
+          acceptedByUid: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(tripRef, {
           memberUids: arrayUnion(uid),
           [`memberProfiles.${uid}`]: {
             displayName,
             color: TRAVELER_COLORS[Math.floor(Math.random() * TRAVELER_COLORS.length)],
           },
+          lastInviteId: inviteId,
           updatedBy: uid,
           updatedAt: serverTimestamp(),
         });
+        await batch.commit();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         if (/not-found|No document to update/i.test(msg)) {
-          this.emit('error', `Trip Space "${code}" was not found. Double-check the code or QR.`);
+          this.emit(
+            'error',
+            'No active invite found for your account or link. Ask the trip owner to invite your Google email or send a fresh private contact link.'
+          );
           return;
         }
-        handleFirestoreError(err, OperationType.UPDATE, `trips/${code}`);
+        if (/Missing or insufficient permissions/i.test(msg)) {
+          this.emit(
+            'error',
+            'Invite denied — this trip is invite-only. Your Google email must be invited or you must open an unexpired, unused private invite link.'
+          );
+          return;
+        }
+        this.emit('error', this.friendlyError(err));
+        return;
       }
     }
 
-    await this.upsertUserProfile(code, code);
-    this.attachTripListeners(code);
+    await this.upsertUserProfile(normalized, normalized);
+    this.attachTripListeners(normalized);
   }
 
   public async switchToTripSpace(code: string): Promise<void> {
@@ -536,7 +803,30 @@ export class GroupCloudSync {
     if (this.ownerUid === uid && this.memberUids.length <= 1) {
       this.cleanupListeners();
       try {
-        await deleteDoc(doc(db, 'trips', code));
+        // Delete all subcollections first so no private trip data is ever orphaned
+        const subcollections = ['expenses', 'settlements', 'invites'] as const;
+        for (const sub of subcollections) {
+          const snap = await getDocs(collection(db, 'trips', code, sub));
+          const refs = snap.docs.map((d) => d.ref);
+          for (let i = 0; i < refs.length; i += 400) {
+            const batch = writeBatch(db);
+            for (const ref of refs.slice(i, i + 400)) batch.delete(ref);
+            await batch.commit();
+          }
+        }
+        const metaBatch = writeBatch(db);
+        metaBatch.delete(doc(db, 'trips', code, 'meta', 'plan'));
+        metaBatch.delete(doc(db, 'trips', code, 'meta', 'progress'));
+        await metaBatch.commit();
+
+        // Atomic delete + permanent tombstone so the trip code can never be recreated or hijacked
+        const finalBatch = writeBatch(db);
+        finalBatch.set(doc(db, 'deletedTrips', code), {
+          deletedByUid: uid,
+          deletedAt: serverTimestamp(),
+        });
+        finalBatch.delete(doc(db, 'trips', code));
+        await finalBatch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `trips/${code}`);
       }
@@ -544,7 +834,7 @@ export class GroupCloudSync {
       this.activeTripCode = '';
       this.ownerUid = '';
       this.memberUids = [];
-      this.emit('idle', `Deleted Trip Space ${code}. Local copy stays saved on this device.`);
+      this.emit('idle', `Permanently deleted Trip Space ${code}. Local copy stays saved on this device.`);
       return;
     }
 
@@ -710,6 +1000,11 @@ export class GroupCloudSync {
               this.applyingRemote = false;
             }
           }
+          if (this.user && this.ownerUid === this.user.uid) {
+            if (!this.invitesUnsub) this.attachInvitesListener(code);
+          } else {
+            this.cleanupInvitesListener();
+          }
           const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
           if (isOffline || snap.metadata.hasPendingWrites) {
             this.emit('offline', 'Offline — changes queued and will sync when reconnected.');
@@ -796,6 +1091,30 @@ export class GroupCloudSync {
           this.applyingRemote = false;
         }
       })
+    );
+  }
+
+  private attachInvitesListener(code: string): void {
+    this.cleanupInvitesListener();
+    this.invitesUnsub = onSnapshot(
+      collection(db, 'trips', code, 'invites'),
+      (snap) => {
+        const list: TripInviteRecord[] = [];
+        snap.forEach((d) => {
+          const clean = sanitizeInviteDoc(d.id, d.data());
+          if (clean) list.push(clean);
+        });
+        list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+        this.invites = list;
+        this.emit(
+          'synced',
+          `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
+        );
+      },
+      () => {
+        /* Silently ignore if ownership changed */
+        this.cleanupInvitesListener();
+      }
     );
   }
 

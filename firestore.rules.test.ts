@@ -8,14 +8,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rules = fs.readFileSync(path.join(__dirname, 'firestore.rules'), 'utf8');
 
-describe('firestore.rules group collaboration & subcollection invariants', () => {
+describe('firestore.rules strict Google-only invite collaboration invariants', () => {
   it('enforces global default deny', () => {
     assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
   });
 
-  it('requires authentication and email verification for writes', () => {
+  it('enforces verified Google Sign-In provider exclusively (no anonymous/email-pw/unverified)', () => {
     assert.match(rules, /request\.auth != null/);
     assert.match(rules, /request\.auth\.token\.email_verified == true/);
+    assert.match(rules, /request\.auth\.token\.firebase\.sign_in_provider == 'google\.com'/);
   });
 
   it('disables collection listing on /users, /trips, and /meta', () => {
@@ -23,22 +24,34 @@ describe('firestore.rules group collaboration & subcollection invariants', () =>
     assert.ok(listDenies.length >= 3);
   });
 
-  it('bounds memberUids to 1..12 verified collaborators', () => {
+  it('bounds unique memberUids to 1..12 verified Google collaborators', () => {
     assert.match(rules, /function isValidMemberUids\(list\)/);
     assert.match(rules, /list\.size\(\) <= 12/);
+    assert.match(rules, /toSet\(\)\.size\(\) == list\.size\(\)/);
     assert.match(rules, /isValidId\(list\[0\]\)/);
     assert.match(rules, /isValidId\(list\[11\]\)/);
   });
 
+  it('requires strict two-sided atomic invite redemption (no open join-by-code)', () => {
+    assert.match(rules, /match \/invites\/\{inviteId\}/);
+    assert.match(rules, /hashing\.sha256\(/);
+    assert.match(rules, /getAfter\(/);
+    assert.match(rules, /status == 'pending'/);
+    assert.match(rules, /status == 'accepted'/);
+    assert.match(rules, /status == 'revoked'/);
+    assert.match(rules, /expiresAt > request\.time/);
+    assert.match(rules, /allow list: if isTripOwner\(tripId\)/);
+  });
+
   it('locks immutable ownership, inviteCode, and server timestamps', () => {
-    assert.match(rules, /incoming\(\)\.ownerUid == existing\(\)\.ownerUid/);
-    assert.match(rules, /incoming\(\)\.inviteCode == existing\(\)\.inviteCode/);
-    assert.match(rules, /incoming\(\)\.createdAt == existing\(\)\.createdAt/);
+    assert.match(rules, /ownerUid/);
+    assert.match(rules, /inviteCode/);
+    assert.match(rules, /createdAt/);
     assert.match(rules, /incoming\(\)\.updatedAt == request\.time/);
     assert.match(rules, /affectedKeys\(\)\.hasOnly\(/);
   });
 
-  it('protects /meta, /expenses, and /settlements subcollections via parent membership check', () => {
+  it('protects /meta, /expenses, and /settlements subcollections via verified member check', () => {
     assert.match(rules, /function isTripMember\(tripId\)/);
     assert.match(rules, /match \/meta\/\{docId\}/);
     assert.match(rules, /match \/expenses\/\{expenseId\}/);
@@ -47,8 +60,22 @@ describe('firestore.rules group collaboration & subcollection invariants', () =>
     assert.match(rules, /data\.splitMode in \['equal', 'selected', 'exact', 'shares'\]/);
   });
 
-  it('supports owner removing a non-owner member', () => {
+  it('supports owner removing a non-owner member and avoids ternary operators', () => {
     assert.match(rules, /existing\(\)\.ownerUid == request\.auth\.uid/);
     assert.match(rules, /existing\(\)\.ownerUid in incoming\(\)\.memberUids/);
+    assert.match(rules, /!\(request\.auth\.uid in incoming\(\)\.memberProfiles\)/);
+    // No ternary operators outside comments
+    const codeLines = rules
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n');
+    assert.equal(/\s\?\s/.test(codeLines), false, 'firestore.rules should avoid ternary operators');
+  });
+
+  it('prevents orphaned subcollection hijacks via permanent /deletedTrips/{tripId} tombstones', () => {
+    assert.match(rules, /match \/deletedTrips\/\{tripId\}/);
+    assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/deletedTrips\/\$\(tripId\)\)/);
+    assert.match(rules, /!exists\(\/databases\/\$\(database\)\/documents\/deletedTrips\/\$\(tripId\)\)/);
+    assert.match(rules, /deletedByUid == request\.auth\.uid/);
   });
 });

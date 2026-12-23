@@ -1,74 +1,50 @@
-# Security Specification — Pocket Travel Guide
+# Security Specification — Trip Pocket Guide
 
-## 1. Firestore Data Invariants (`firestore.rules`)
+## 1. Authentication Model (Strict Google Sign-In Only, Free Starter Tier)
+- **Single Auth Provider**: Only verified Google Sign-In accounts are permitted (`request.auth != null`, `request.auth.token.email_verified == true`, `request.auth.token.firebase.sign_in_provider == 'google.com'`). Anonymous, email/password, phone/SMS, and unverified accounts are rejected at both the client (`src/firebaseCloud.ts`) and Firestore Rules (`firestore.rules`).
+- **Contact-Number Invites Without Paid SMS OTP**: Real SMS OTP requires Firebase Blaze billing, so contact numbers are **never** trusted as self-asserted login credentials. Instead, inviting a contact number mints a **single-use, expiring (7-day), 256-bit CSPRNG private link** placed inside the URL fragment (`#invite=<TRIPCODE>.<64-hex-token>`). The recipient opens the link and signs in with their verified Google account to redeem it atomically.
+
+## 2. Firestore Data Invariants (`firestore.rules`)
 1. **Default Deny**: All unmatched paths are explicitly denied (`allow read, write: if false`).
-2. **PII & Private Pointer Isolation (`/users/{userId}`)**: A user profile document can only be read, created, updated, or deleted by the verified user whose `request.auth.uid == userId`. Collection `list` queries on `/users` are completely disabled (`allow list: if false`).
-3. **Couple Trip Space Membership (`/trips/{tripId}`)**:
-   - `tripId` must match `^[A-Z0-9\-]+$` and be 6..32 characters long.
-   - Invite codes are generated client-side using CSPRNG (`crypto.getRandomValues()` in `src/shared/stateSchema.ts`) with a **12-character** alphabet-aligned suffix (`~60 bits` entropy; existing shorter codes remain valid under `TRIP_CODE_RE`).
-   - `inviteCode` must equal `tripId` and is immutable after creation.
-   - `ownerUid` must equal `request.auth.uid` on creation and is immutable after creation.
-   - `memberUids` is validated element-by-element via `isValidMemberUids()` (`1 <= size <= 4`, every entry matches `isValidId()`), initialized to `[request.auth.uid]`.
-   - Reads (`get`) are restricted solely to users in `resource.data.memberUids`; `list` queries on `/trips` are completely disabled to prevent trip scraping.
-   - Updates are strictly partitioned into named actions (`UpdateTripState`, `JoinTrip`, `LeaveTrip`) using `affectedKeys().hasOnly(...)` and validated by `isValidSharedTrip(incoming())`.
-   - Deletions are restricted solely to `existing().ownerUid == request.auth.uid` (exposed cleanly via `CoupleCloudSync.deleteTripSpace()` and solo-owner leave).
-4. **Temporal & Structural Integrity**: `createdAt == request.time` on create (immutable thereafter); `updatedAt == request.time` on create and update; all writes require `request.auth.token.email_verified == true`.
-5. **Native Maps & Bounded Lists**: `statePayload` is stored as a native Firestore Map synced with `src/shared/stateSchema.ts` (`ALLOWED_STATE_KEYS`), including:
-   - Scalar bounds: `version (1..10)`, `activeDay (1..8)`, `atollTier in ['bangaram', 'thinnakara']`, `budgetCap (10000..5000000)`, `islandCashBuffer.size() <= 16`.
-   - Map key-count bounds: `checkedStops`, `actuals`, `paymentModes`, `stopNotes`, `skippedStops` (`<= 120`); `checkedDayItems`, `checkedPacking` (`<= 80`); `checkedMaster` (`<= 40`); `wallet` (`<= 30`); `stopOrder` (`<= 12`).
-   - Bounded lists: `customStops.size() <= 40` and `customPacking.size() <= 40`, verifying both boundary items (`[0]` and `[size - 1]`) are maps.
-   - Field-level dot-path + `deleteField()` updates (`computeStateDiff()`) keep concurrent offline edits from overwriting unrelated keys, and `flushPendingSync()` pushes pending changes on `visibilitychange`, `pagehide`, and `online`.
-6. **Error Privacy**: `handleFirestoreError()` omits user email and `providerData` from thrown error payloads.
+2. **Private Profile Isolation (`/users/{userId}`)**: Strict `isVerifiedGoogleUser()` + `request.auth.uid == userId` on `get`, `create`, `update`, and `delete`. Zero raw email/phone PII stored. Collection `list` is disabled (`allow list: if false`).
+3. **Private Invite-Only Group Trip Space (`/trips/{tripId}`)**:
+   - `tripId` must match `^[A-Z0-9-]{6,32}$`; generated client-side using CSPRNG (`crypto.getRandomValues()`) with a 12-char suffix (`~60 bits` entropy).
+   - `inviteCode == tripId` and `ownerUid == request.auth.uid` on create; both immutable thereafter along with `createdAt`.
+   - `memberUids` is bounded (`1..12`), validated element-by-element via `isValidMemberUids()`, and duplicate-free (`list.toSet().size() == list.size()`).
+   - `get` restricted solely to verified Google members in `resource.data.memberUids`; `list` completely disabled.
+   - **No Open Join-by-Code**: Joining requires a **two-sided atomic `writeBatch`** redeeming an unexpired, `status == 'pending'` owner-issued invite doc under `/trips/{tripId}/invites/{inviteId}` (verified via `get()` + `getAfter()` on both documents).
+   - **Equal Edit Access / Owner-Only Membership**: All verified members can edit trip metadata, travelers, `/meta/plan`, `/meta/progress`, `/expenses`, and `/settlements` (with `memberProfiles` edits restricted to the caller's own UID key; departing members must remove their own profile entry; owner removals bind removed profile key to removed UID). Only the owner can create/list/revoke/delete invites, remove non-owner members, or delete the trip space.
+   - **Permanent Deletion Tombstone (`/deletedTrips/{tripId}`)**: Solo-owner deletion wipes all subcollections (`expenses`, `settlements`, `invites`, `meta/plan`, `meta/progress`) first, then atomically writes a non-readable tombstone in `/deletedTrips/{tripId}` and deletes `/trips/{tripId}` so a deleted trip code can never be recreated to hijack orphaned data.
+4. **Zero-PII Invite Allowlist (`/trips/{tripId}/invites/{inviteId}`)**:
+   - Stores only domain-separated SHA-256 hashes (`e_<sha256(tripId:email)>` or `p_<sha256(tripId:phone:secretToken)>`) plus masked hints (`pr•••@gmail.com` or `+91 ••••••3210`) — **never** raw email addresses, phone numbers, or secret tokens.
+   - `allow list`: **owner only** (prevents enumeration of invite hashes).
+   - `allow get`: owner, matching verified Google email invitee, or the user who redeemed it (`acceptedByUid == request.auth.uid`). Pending contact-number invites cannot be read by non-owners; they are redeemed blindly in an atomic batch using the 256-bit fragment token.
+   - Single-use redemption transitions `status` from `'pending'` → `'accepted'` (immutable thereafter) with `expiresAt > request.time` (`<= 30 days` max TTL on create).
+   - Owners can revoke pending invites (`'pending'` → `'revoked'`) or delete invite docs anytime.
+5. **Subcollection Protection**:
+   - `/meta/plan` and `/meta/progress`: `allow list: if false`; `updatedBy == request.auth.uid && updatedAt == request.time`; bounded maps/lists (`customStops`/`customPacking <= 120`, boundary map checks).
+   - `/expenses/{expenseId}` and `/settlements/{settlementId}`: `isTripMember(tripId)` required for all reads/writes; `createdByUid == request.auth.uid` on create; `id`, `createdByUid`, and `createdAt`/`settledAt` immutable on update.
+6. **Error Privacy**: `handleFirestoreError()` omits user email and `providerData` from thrown payloads.
 
-## 2. Local-Only Offline Storage (`src/shared/docVault.ts`)
-- Boarding passes, entry permits, hotel vouchers, and ID images/PDFs are stored strictly in browser **IndexedDB** (`honeymoon_doc_vault_v1`).
-- Documents are validated for allowed MIME types (`image/jpeg`, `image/png`, `image/webp`, `application/pdf`), size (`<= 5 MB`), and **strict `data:` URL scheme/MIME matching** (`isSafeVaultDataUrl()`) both on save and before rendering thumbnails, `<img>` previews, download links, or PDF viewers.
-- Stored PDFs are converted into **revocable `Blob` URLs** (`dataUrlToBlob()`) for preview inside `<iframe>` and immediately revoked when the viewer modal closes or switches files, avoiding `data:application/pdf` iframe usage and memory leaks.
-- Categories are inferred offline from filenames and refined automatically after extraction (`inferVaultCategoryFromFilename()`, `inferVaultCategoryFromScan()`), and documents are **never** serialized into `localStorage`, JSON backups, or Firestore.
-- When online and configured, uploaded documents are sent transiently to `POST ./api/ai` (`mode: 'wallet_scan'`) solely to extract booking fields for user confirmation before updating wallet state.
-
-## 3. Client-Side Output, Attack Surface & Link Hygiene
-- All dynamic itinerary, checklist, wallet, route directory, and vault strings pass through `escapeHtml()` / `escapeSafe()`.
-- External links using `target="_blank"` include `rel="noopener noreferrer"`; phone actions strip non-dialable characters via `sanitizePhoneForTel()`.
-- **No Google Maps JS API or external font CDN**: The route view is a free, offline-first Stop Directory linking directly to `https://www.google.com/maps/search/?api=1&query=...`, eliminating third-party map scripts, keys, tiles, and billing risk.
-- Legacy `savedRecap` remains in `firestore.rules` and `stateSchema.ts` solely for backward compatibility with older synced trip documents.
+## 3. Client & URL Hygiene
+- **Fragment-Only Secrets**: Contact-number invite tokens live strictly in `#invite=...` (never query strings), so browsers never send them to servers, proxies, or `Referer` headers. The client strips `#invite=` via `history.replaceState` immediately upon boot, and clears in-memory invite links on modal close, Escape, sign-out, or leave.
+- **No Unescaped HTML**: All invite labels, masked hints, member names, and trip strings pass through `escapeHtml()`.
+- **External Links**: `target="_blank"` WhatsApp links include `rel="noopener noreferrer"`.
+- **Local-Only Document Vault (`src/shared/docVault.ts`)**: Tickets/IDs stay strictly in IndexedDB with strict `data:` URL MIME validation and revocable `Blob` URLs for PDF previews.
 
 ## 4. API & HTTP Header Hardening (`api/ai.ts`, `server.ts`, `vercel.json`)
-- **Minimal Surface**: Supports **only** `wallet_scan` (uploaded ticket/permit extraction) and `expense` (quick expense / receipt logger). Removed `concierge`, `recap`, and `transcribe` modes return HTTP `400`.
-- **Method & Payload Guards**: `POST` only (`405` otherwise); 5 MB cap enforced in both Express middleware and `readRequestBody()` streaming reads (`413`).
-- **Strict Origin Guard**: Rejects `Sec-Fetch-Site: cross-site` browser requests (`403`). When `ALLOWED_ORIGINS` is configured, requests must match an exact allowlisted `Origin` (or explicitly send `Sec-Fetch-Site: same-origin` when `Origin` is omitted), blocking headless cross-origin callers at zero cost.
-- **Rate Limiting**: Shared per-IP limiter (`20 requests / minute`, `429`) reused by Express and warm serverless instances. `getHeaderIp()` prefers trusted edge headers (`x-vercel-forwarded-for`, `x-real-ip`) and falls back to the **rightmost** `X-Forwarded-For` entry to resist client header spoofing.
-- **Free HTTP Security Headers**: Both `server.ts` (with `x-powered-by` disabled) and `vercel.json` send:
+- Minimal AI surface (`POST` only, allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`; 5 MB cap, strict `Origin` / `Sec-Fetch-Site` check, per-IP rate limiting `20/min`).
+- Security headers on both Express and Vercel:
   - `X-Content-Type-Options: nosniff`
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `X-Frame-Options: DENY`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
-  - `Content-Security-Policy-Report-Only` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo — no Maps JS API or external font origins)
-- **Health Probe (`api/health.ts`)**: Exposes only `{ ok, aiConfigured }` without revealing keys or configuration values.
+  - `Cross-Origin-Opener-Policy: same-origin-allow-popups` (popup-safe for Google Sign-In)
+  - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (production/HTTPS)
+  - `Content-Security-Policy-Report-Only` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
 
-## 5. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
-1. **Unauthenticated read of `/trips/GOA-2027A`** — No auth token.
-2. **Unverified email write** — `email_verified: false` creating `/users/{uid}`.
-3. **Cross-user profile read** — User B reading `/users/{userA}`.
-4. **User list scraping** — Authenticated user calling `list` on `/users`.
-5. **Trip list scraping** — Authenticated user calling `list` on `/trips`.
-6. **Non-member trip read** — User C calling `get` on `/trips/GOA-2027A` when not in `memberUids`.
-7. **Owner spoofing on create** — User B creating `/trips/GOA-9999B` with `ownerUid: userA`.
-8. **Shadow field injection** — Member adding unexpected key `isAdmin: true` on `/trips/{tripId}` update.
-9. **Immutable owner hijack** — Member changing `ownerUid` or `createdAt` during update.
-10. **Member cap overflow** — 5th user attempting `JoinTrip` when `memberUids.size() == 4`.
-11. **Value poisoning** — Member writing a 200-character `displayName` or `customStops` array of 60 items.
-12. **Client timestamp forgery** — Creating or updating with a past/future `updatedAt` instead of `request.time`.
-
-## 6. Automated Verification
-- Static invariant checks: `npm run test:rules` (`firestore.rules.test.ts`).
-- Rules syntax & security lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests for schema sanitization, 60-bit CSPRNG codes, diffing, vault validation + `data:` URL / `Blob` conversion checks, category inference, checklist deduplication, removed AI modes, header IP precedence, strict `ALLOWED_ORIGINS`, and API guards: `npm test`.
-- CI pipeline: `.github/workflows/ci.yml` executes lint, tests, rules checks, and production build on Node 24.
-
-## 7. Known Residual Trade-Offs (Zero-Cost Baseline)
-- **`JoinTrip` invite-code model**: Any verified Google user possessing an exact trip code can join up to the 4-member cap; 12-char CSPRNG suffixes (`~60 bits`) make brute force infeasible, and codes should still only be shared privately via QR/direct link.
-- **CSP mode**: Shipped as `Content-Security-Policy-Report-Only` first so you can confirm zero console violations across real Google Sign-In + PDF preview sessions, then simply rename the header key to `Content-Security-Policy` to enforce blocking mode (free).
-- **Serverless rate limiting**: In-memory per warm instance (no paid external Redis/WAF required). For a small personal travel app with `ALLOWED_ORIGINS` set, this keeps API usage protected at zero cost.
-- **Rules loop limitation**: Firestore Rules cannot iterate over arbitrary list lengths, so `customStops`/`customPacking` validate list size and both boundary elements (`[0]` and `[size - 1]`).
-- **Live emulator testing**: `firestore.rules.test.ts` runs standalone static checks with no external runtime; wiring `@firebase/rules-unit-testing` with the local Firebase Emulator (free) is optional for full runtime evaluation.
+## 5. Automated Verification
+- Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`).
+- Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
+- Unit tests (including `tests/invites.test.ts` for SHA-256 domain separation, E.164 normalization, PII masking, fragment parsing, and doc validation): `npm test`.
+- Production build + precache manifest: `npm run build`.
