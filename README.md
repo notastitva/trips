@@ -60,7 +60,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 58 unit tests (`tests/*.test.ts`, including `invites`, `textItineraryParser`, and `wizardValidation`) |
+| `npm test` | Run 64 unit tests (`tests/*.test.ts`, including `authHelpers`, `invites`, `textItineraryParser`, and `wizardValidation`) |
 | `npm run test:rules` | Run 9 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
@@ -73,9 +73,9 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
      --project=<YOUR_PROJECT_ID> \
      --quiet
    ```
-3. In **Firebase Console → Authentication → Settings → Authorized domains**, ensure your production domain (e.g. `honeymoney-rosy.vercel.app`) and `localhost` (for local testing) are listed — without protocol or port.
+3. In **Firebase Console → Authentication → Settings → Authorized domains**, ensure your production domain (`trips-one-brown.vercel.app`) and `localhost` (for local testing) are listed — without protocol or port.
 4. Restrict browser Firebase API keys in Google Cloud Console by **HTTP referrer** (production domain + `localhost`).
-5. On Vercel, set `GEMINI_API_KEY` (if using AI) and `ALLOWED_ORIGINS` to your exact HTTPS origin.
+5. On Vercel, set `GEMINI_API_KEY` (if using AI) and `ALLOWED_ORIGINS` to your exact HTTPS origin (e.g. `https://trips-one-brown.vercel.app`).
 
 ## Project Structure
 

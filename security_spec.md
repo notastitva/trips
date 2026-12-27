@@ -48,5 +48,5 @@
 ## 5. Automated Verification
 - Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 9 checks).
 - Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests (`58` total via `npm test`, including `tests/invites.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
+- Unit tests (`64` total via `npm test`, including `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
 - Production build + precache manifest: `npm run build`.

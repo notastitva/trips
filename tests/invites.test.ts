@@ -17,6 +17,7 @@ import {
   normalizeInviteEmail,
   normalizePhoneE164,
   parseInviteFragment,
+  parseJoinInput,
   parseJoinSearch,
   sanitizeInviteDoc,
 } from '../src/shared/invites.ts';
@@ -114,5 +115,21 @@ describe('invites (strict allowlist & zero-PII tokens)', () => {
       acceptedByUid: '',
     });
     assert.equal(bad, null);
+  });
+
+  it('parses bare trip codes, ?join= URLs, and #invite= fragment links via parseJoinInput', () => {
+    const tok = generateInviteSecretToken();
+    const fragUrl = buildPhoneInviteUrl('https://trips-one-brown.vercel.app', '/', 'GOA-123456789012', tok);
+    const emailUrl = buildEmailInviteUrl('https://trips-one-brown.vercel.app', '/', 'GOA-123456789012');
+
+    assert.deepEqual(parseJoinInput('goa-123456789012'), { tripCode: 'GOA-123456789012' });
+    assert.deepEqual(parseJoinInput(emailUrl), { tripCode: 'GOA-123456789012' });
+    assert.deepEqual(parseJoinInput(fragUrl), { tripCode: 'GOA-123456789012', secretToken: tok });
+    assert.deepEqual(parseJoinInput(`GOA-123456789012.${tok}`), {
+      tripCode: 'GOA-123456789012',
+      secretToken: tok,
+    });
+    assert.equal(parseJoinInput('https://evil.example/?foo=bar'), null);
+    assert.equal(parseJoinInput(''), null);
   });
 });

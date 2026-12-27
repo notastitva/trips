@@ -3677,14 +3677,48 @@ button {
   margin: 8px 0 0;
   font-size: 13px;
   color: var(--teal-dark);
+  line-height: 1.45;
 }
 
 .cloud-status-msg.is-error {
   color: #b91c1c;
+  background: rgba(185, 28, 28, 0.08);
+  border: 1px solid rgba(185, 28, 28, 0.22);
+  border-radius: 10px;
+  padding: 9px 12px;
 }
 
 html[data-theme="dark"] .cloud-status-msg.is-error {
   color: #fca5a5;
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.28);
+}
+
+.wizard-info-box {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--teal-soft);
+  border: 1px solid var(--teal-border);
+  color: var(--teal-dark);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+html[data-theme="dark"] .wizard-info-box {
+  color: #99f6e4;
+}
+
+.cloud-join-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  align-items: center;
+}
+
+.cloud-join-form .text-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .cloud-join-row {

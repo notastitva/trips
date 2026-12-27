@@ -566,7 +566,10 @@
 
       <div class="upgrade-modal-section">
         <div id="cloud-signed-out-pane">
-          <button type="button" class="btn btn-teal w-full" data-app-action="cloud-sign-in">Sign in with Google</button>
+          <div class="wizard-info-box is-hidden" id="cloud-pending-invite-banner" role="status" aria-live="polite"></div>
+          <button type="button" class="btn btn-teal w-full" id="btn-cloud-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
+          <button type="button" class="btn w-full mt-xs is-hidden" id="btn-cloud-sign-in-redirect" data-app-action="cloud-sign-in-redirect">Use Redirect Sign-In Instead</button>
+          <p class="cloud-status-msg is-hidden" id="cloud-signed-out-status" role="alert" aria-live="polite"></p>
           <p class="cloud-helper-note">Google Sign-In only — only invited Google emails or single-use private contact links can join.</p>
         </div>
 
@@ -605,7 +608,7 @@
               <input type="email" id="cloud-invite-email-input" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="off" aria-invalid="false" data-error="cloud-invite-error" required />
               <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
               <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
-              <button type="submit" class="btn btn-sm btn-teal">Allow</button>
+              <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Allow</button>
             </form>
 
             <form class="cloud-invite-form is-hidden" id="cloud-invite-phone-form" data-cloud-invite-phone-form novalidate>
@@ -613,7 +616,7 @@
               <input type="tel" id="cloud-invite-phone-input" class="text-input" placeholder="98765 43210 or +1…" maxlength="24" inputmode="tel" autocomplete="off" aria-invalid="false" data-error="cloud-invite-error" required />
               <label for="cloud-invite-phone-label" class="sr-only">Label (optional)</label>
               <input type="text" id="cloud-invite-phone-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
-              <button type="submit" class="btn btn-sm btn-teal">Create Link</button>
+              <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-phone">Create Link</button>
             </form>
 
             <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Only this verified Google email can join with the trip code. Raw emails are hashed before saving.</p>
@@ -635,10 +638,11 @@
           <div id="cloud-members-list" class="member-list mt-sm"></div>
 
           <form class="cloud-join-form" data-cloud-join-form novalidate>
-            <label for="cloud-join-input" class="sr-only">Invited trip code</label>
-            <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code (invited Google email)…" maxlength="32" autocomplete="off" />
-            <button type="submit" class="btn btn-sm">Join</button>
+            <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
+            <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code or paste invite link…" maxlength="320" autocomplete="off" aria-invalid="false" />
+            <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
           </form>
+          <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
 
           <div class="cloud-space-actions">
             <button type="button" class="btn btn-sm is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave</button>
@@ -646,7 +650,7 @@
         </div>
       </div>
 
-      <div class="upgrade-modal-section">
+      <div class="upgrade-modal-section" id="cloud-travelers-section">
         <p class="cloud-code-label">Trip Travelers (for Who Paid What)</p>
         <div id="cloud-travelers-root" class="member-list mt-sm"></div>
         <form class="wizard-add-traveler-row mt-sm" data-add-traveler-form novalidate>

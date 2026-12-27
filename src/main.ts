@@ -1,3 +1,4 @@
+import type { AuthErrorInfo, AuthSignInResult } from './shared/authHelpers.ts';
 import type { CloudSyncStatus, GroupCloudSync } from './firebaseCloud.ts';
 import {
   CURRENCY_SYMBOL,
@@ -110,6 +111,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
   let cloudSync: GroupCloudSync | null = null;
   let cloudLoadPromise: Promise<GroupCloudSync | null> | null = null;
+  let cloudLoadFailed = false;
+  let cloudLoadErrorMsg = '';
+  let cloudSignInBusy = false;
   let latestCloudStatus: CloudSyncStatus | null = null;
   let inviteMode: 'email' | 'phone' = 'email';
   let lastPhoneInviteUrl = '';
@@ -270,15 +274,47 @@ import { TripWizardController } from './ui/tripWizard.ts';
     showToast,
   });
 
+  function triggerGoogleSignIn(useRedirect = false): Promise<AuthSignInResult> {
+    const startWith = (s: GroupCloudSync | null): Promise<AuthSignInResult> => {
+      if (!s) {
+        const info: AuthErrorInfo = {
+          code: 'auth/sdk-load-failed',
+          message:
+            cloudLoadErrorMsg ||
+            'Could not load Google Sign-In. Check your internet connection or ad blocker and try again.',
+          canRetryWithRedirect: false,
+        };
+        cloudSignInBusy = false;
+        renderGroupUI();
+        return Promise.resolve({ ok: false, error: info });
+      }
+      cloudSignInBusy = true;
+      renderGroupUI();
+      const promise = useRedirect ? s.signInWithRedirectFlow() : s.signIn();
+      return promise.finally(() => {
+        if (!useRedirect) {
+          cloudSignInBusy = false;
+          renderGroupUI();
+        }
+      });
+    };
+
+    // CRITICAL: when cloudSync is already loaded, invoke signInWithPopup synchronously inside the click gesture
+    if (cloudSync) {
+      return startWith(cloudSync);
+    }
+    cloudSignInBusy = true;
+    renderGroupUI();
+    return ensureCloudSync().then((s) => startWith(s));
+  }
+
   const wizard = new TripWizardController({
     storage,
     getCurrentUser: () => cloudSync?.getCurrentUser() || null,
-    isAuthResolved: () => (cloudSync ? cloudSync.isAuthResolved() : storage.get(CLOUD_HINT_KEY) !== '1'),
-    requestGoogleSignIn: async () => {
-      const s = await ensureCloudSync();
-      if (!s) return false;
-      return s.signIn();
-    },
+    isAuthResolved: () =>
+      cloudLoadFailed || (cloudSync ? cloudSync.isAuthResolved() : storage.get(CLOUD_HINT_KEY) !== '1'),
+    requestGoogleSignIn: () => triggerGoogleSignIn(false),
+    requestGoogleSignInRedirect: () => triggerGoogleSignIn(true),
     requestGoogleSignOut: async () => {
       await cloudSync?.signOutUser();
     },
@@ -1316,6 +1352,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
   async function ensureCloudSync(): Promise<GroupCloudSync | null> {
     if (cloudSync) return cloudSync;
     if (cloudLoadPromise) return cloudLoadPromise;
+    cloudLoadFailed = false;
+    cloudLoadErrorMsg = '';
     cloudLoadPromise = import('./firebaseCloud.ts')
       .then(({ GroupCloudSync: SyncClass }) => {
         cloudSync = new SyncClass({
@@ -1362,10 +1400,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           },
           onStatus: (status) => {
             latestCloudStatus = status;
-            if (activeTrip && status.tripCode) {
-              updateTripCloudCode(storage, activeTrip.id, status.tripCode);
-            }
-            wizard.handleAuthChanged(
+            wizard.handleAuthStatus(
               status.signedIn
                 ? {
                     uid: status.uid,
@@ -1374,7 +1409,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
                     photoURL: status.photoURL,
                     isGoogleVerified: status.isGoogleVerified,
                   }
-                : null
+                : null,
+              status.authError,
+              status.syncState,
+              status.message
             );
             renderHeader();
             renderGroupUI();
@@ -1385,6 +1423,19 @@ import { TripWizardController } from './ui/tripWizard.ts';
       })
       .catch(() => {
         cloudLoadPromise = null;
+        cloudLoadFailed = true;
+        cloudLoadErrorMsg =
+          navigator.onLine === false
+            ? 'You are offline — reconnect to sign in with Google or sync live.'
+            : 'Could not load Google Sign-In. Check your internet connection or ad blocker and try again.';
+        wizard.handleAuthStatus(
+          null,
+          { code: 'auth/sdk-load-failed', message: cloudLoadErrorMsg, canRetryWithRedirect: false },
+          'error',
+          cloudLoadErrorMsg
+        );
+        renderGroupUI();
+        showToast(cloudLoadErrorMsg);
         return null;
       });
     return cloudLoadPromise;
@@ -1395,13 +1446,19 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const headerLabel = document.getElementById('cloud-sync-btn-label');
     const signedOutPane = document.getElementById('cloud-signed-out-pane');
     const signedInPane = document.getElementById('cloud-signed-in-pane');
+    const signedOutStatus = document.getElementById('cloud-signed-out-status');
+    const pendingInviteBanner = document.getElementById('cloud-pending-invite-banner');
+    const signInBtn = document.getElementById('btn-cloud-sign-in') as HTMLButtonElement | null;
+    const redirectBtn = document.getElementById('btn-cloud-sign-in-redirect') as HTMLButtonElement | null;
     const userLabel = document.getElementById('cloud-user-label');
     const statusText = document.getElementById('cloud-status-text');
     const codeDisplay = document.getElementById('cloud-trip-code-display');
     const codeWrap = document.getElementById('cloud-code-box');
     const publishBtn = document.getElementById('btn-cloud-publish') as HTMLButtonElement | null;
     const membersRoot = document.getElementById('cloud-members-list');
+    const travelersSection = document.getElementById('cloud-travelers-section');
     const travelersRoot = document.getElementById('cloud-travelers-root');
+    if (travelersSection) travelersSection.classList.toggle('is-hidden', !activeTrip);
     const leaveBtn = document.getElementById('btn-cloud-leave-space');
     const invitesSection = document.getElementById('cloud-invites-section');
     const invitesList = document.getElementById('cloud-invites-list');
@@ -1423,6 +1480,48 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     if (signedOutPane) signedOutPane.classList.toggle('is-hidden', Boolean(status?.signedIn));
     if (signedInPane) signedInPane.classList.toggle('is-hidden', !status?.signedIn);
+
+    if (pendingInviteBanner) {
+      if (!status?.signedIn && status?.hasPendingInviteLink) {
+        const kindDesc =
+          status.pendingInviteKind === 'phone'
+            ? 'private single-use invite link'
+            : `Google email invite${status.pendingInviteCode ? ` for ${status.pendingInviteCode}` : ''}`;
+        pendingInviteBanner.textContent = `You have a pending ${kindDesc}. Sign in with Google below to accept it automatically.`;
+        pendingInviteBanner.classList.remove('is-hidden');
+      } else {
+        pendingInviteBanner.textContent = '';
+        pendingInviteBanner.classList.add('is-hidden');
+      }
+    }
+
+    if (signInBtn) {
+      signInBtn.disabled = cloudSignInBusy;
+      signInBtn.textContent = cloudSignInBusy ? 'Opening Google Sign-In…' : 'Sign in with Google';
+    }
+
+    if (redirectBtn) {
+      const showRedirect = Boolean(
+        !status?.signedIn && !cloudSignInBusy && status?.authError?.canRetryWithRedirect
+      );
+      redirectBtn.classList.toggle('is-hidden', !showRedirect);
+    }
+
+    if (signedOutStatus) {
+      let msg = '';
+      let isErr = false;
+      if (cloudLoadFailed && cloudLoadErrorMsg) {
+        msg = cloudLoadErrorMsg;
+        isErr = true;
+      } else if (status && !status.signedIn && (status.syncState === 'error' || status.syncState === 'connecting' || status.authError)) {
+        msg = status.message || status.authError?.message || '';
+        isErr = status.syncState === 'error';
+      }
+      signedOutStatus.textContent = msg;
+      signedOutStatus.classList.toggle('is-hidden', !msg);
+      signedOutStatus.classList.toggle('is-error', isErr);
+    }
+
     if (userLabel) userLabel.textContent = status?.displayName ? `Signed in as ${status.displayName}` : 'Signed in';
     if (statusText && status) {
       statusText.textContent = status.message;
@@ -2088,11 +2187,22 @@ import { TripWizardController } from './ui/tripWizard.ts';
         errEl.textContent = '';
         errEl.classList.add('is-hidden');
       }
+      const joinErrEl = document.getElementById('cloud-join-error');
+      if (joinErrEl) {
+        joinErrEl.textContent = '';
+        joinErrEl.classList.add('is-hidden');
+      }
       closeManagedModal(document.getElementById('sync-sheet-modal'));
       return;
     }
     if (action === 'cloud-sign-in') {
-      void ensureCloudSync().then((s) => s?.signIn());
+      if (cloudSignInBusy) return;
+      void triggerGoogleSignIn(false);
+      return;
+    }
+    if (action === 'cloud-sign-in-redirect') {
+      if (cloudSignInBusy) return;
+      void triggerGoogleSignIn(true);
       return;
     }
     if (action === 'cloud-sign-out') {
@@ -2120,7 +2230,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const code = cloudSync?.getCurrentTripCode() || '';
       if (code) {
         const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
-        void copyToClipboard(url).then(() => showToast('Invite-only join link copied!'));
+        void copyToClipboard(url).then(() =>
+          showToast('Invite link copied — add their Google email to the allowlist so they can join.')
+        );
       }
       return;
     }
@@ -2538,6 +2650,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       e.preventDefault();
       const emailInp = document.getElementById('cloud-invite-email-input') as HTMLInputElement | null;
       const labelInp = document.getElementById('cloud-invite-email-label') as HTMLInputElement | null;
+      const submitBtn = document.getElementById('btn-cloud-invite-email') as HTMLButtonElement | null;
       const errEl = document.getElementById('cloud-invite-error');
       const setErr = (msg: string) => {
         if (errEl) {
@@ -2554,8 +2667,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
         emailInp?.focus();
         return;
       }
+      if (submitBtn) submitBtn.disabled = true;
       void ensureCloudSync()
-        .then((s) => s?.createEmailInvite(email, label))
+        .then((s) => {
+          if (!s) throw new Error(cloudLoadErrorMsg || 'Cloud sync unavailable right now.');
+          return s.createEmailInvite(email, label);
+        })
         .then((res) => {
           if (!res) return;
           if (emailInp) emailInp.value = '';
@@ -2565,6 +2682,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
         .catch((err: unknown) => {
           setErr(err instanceof Error ? err.message : 'Could not create invite.');
           emailInp?.focus();
+        })
+        .finally(() => {
+          if (submitBtn) submitBtn.disabled = false;
         });
       return;
     }
@@ -2572,6 +2692,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       e.preventDefault();
       const phoneInp = document.getElementById('cloud-invite-phone-input') as HTMLInputElement | null;
       const labelInp = document.getElementById('cloud-invite-phone-label') as HTMLInputElement | null;
+      const submitBtn = document.getElementById('btn-cloud-invite-phone') as HTMLButtonElement | null;
       const errEl = document.getElementById('cloud-invite-error');
       const waLink = document.getElementById('cloud-phone-wa-link') as HTMLAnchorElement | null;
       const smsLink = document.getElementById('cloud-phone-sms-link') as HTMLAnchorElement | null;
@@ -2590,8 +2711,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
         phoneInp?.focus();
         return;
       }
+      if (submitBtn) submitBtn.disabled = true;
       void ensureCloudSync()
-        .then((s) => s?.createPhoneInvite(phone, label))
+        .then((s) => {
+          if (!s) throw new Error(cloudLoadErrorMsg || 'Cloud sync unavailable right now.');
+          return s.createPhoneInvite(phone, label);
+        })
         .then((res) => {
           if (!res) return;
           lastPhoneInviteUrl = res.inviteUrl;
@@ -2606,16 +2731,49 @@ import { TripWizardController } from './ui/tripWizard.ts';
         .catch((err: unknown) => {
           setErr(err instanceof Error ? err.message : 'Could not create private link.');
           phoneInp?.focus();
+        })
+        .finally(() => {
+          if (submitBtn) submitBtn.disabled = false;
         });
       return;
     }
     if (form.hasAttribute('data-cloud-join-form')) {
       e.preventDefault();
       const inp = document.getElementById('cloud-join-input') as HTMLInputElement | null;
-      const code = inp?.value.trim() || '';
-      if (!code) return;
-      void ensureCloudSync().then((s) => s?.joinTripSpace(code));
-      if (inp) inp.value = '';
+      const submitBtn = document.getElementById('btn-cloud-join') as HTMLButtonElement | null;
+      const errEl = document.getElementById('cloud-join-error');
+      const setErr = (msg: string) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.toggle('is-hidden', !msg);
+        }
+        inp?.setAttribute('aria-invalid', msg ? 'true' : 'false');
+      };
+      setErr('');
+      const raw = inp?.value.trim() || '';
+      if (!raw) {
+        setErr('Enter a trip code or paste your private invite link.');
+        inp?.focus();
+        return;
+      }
+      if (submitBtn) submitBtn.disabled = true;
+      void ensureCloudSync()
+        .then((s) => {
+          if (!s) return { ok: false, error: cloudLoadErrorMsg || 'Cloud sync unavailable right now.' };
+          return s.joinTripSpace(raw);
+        })
+        .then((res) => {
+          if (res.ok) {
+            if (inp) inp.value = '';
+            setErr('');
+          } else {
+            setErr(res.error || 'Could not join that trip.');
+            inp?.focus();
+          }
+        })
+        .finally(() => {
+          if (submitBtn) submitBtn.disabled = false;
+        });
       return;
     }
     if (form.hasAttribute('data-add-traveler-form') && activeTrip) {
@@ -2729,6 +2887,17 @@ import { TripWizardController } from './ui/tripWizard.ts';
     openManagedModal(document.getElementById('sync-sheet-modal'));
   } else if (storage.get(CLOUD_HINT_KEY) === '1') {
     void ensureCloudSync();
+  } else if (navigator.onLine !== false) {
+    // Preload Firebase Auth/Sync chunk in background so first-time Google Sign-In clicks fire popups synchronously
+    const warmCloud = () => {
+      void ensureCloudSync();
+    };
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+    if (typeof w.requestIdleCallback === 'function') {
+      w.requestIdleCallback(warmCloud, { timeout: 1500 });
+    } else {
+      window.setTimeout(warmCloud, 250);
+    }
   }
 
   if (navigator.onLine === false) {

@@ -50,6 +50,7 @@ import {
   type WizardAuthUser,
   type WizardStep,
 } from '../shared/wizardValidation.ts';
+import type { AuthErrorInfo, AuthSignInResult } from '../shared/authHelpers.ts';
 import {
   buildBookingIconLabel,
   compressImageForAi,
@@ -63,7 +64,8 @@ export interface WizardControllerOptions {
   storage: StorageAdapter;
   getCurrentUser: () => WizardAuthUser | null;
   isAuthResolved: () => boolean;
-  requestGoogleSignIn: () => Promise<boolean>;
+  requestGoogleSignIn: () => Promise<AuthSignInResult>;
+  requestGoogleSignInRedirect?: () => Promise<AuthSignInResult>;
   requestGoogleSignOut: () => Promise<void>;
   onTripCreated: (trip: TripDefinition, isAdapt: boolean) => void;
   showToast: (msg: string) => void;
@@ -170,6 +172,10 @@ export class TripWizardController {
   private aiConfigured: boolean | null = null;
   private healthChecked = false;
   private advanceAfterSignIn = false;
+  private authError: AuthErrorInfo | null = null;
+  private authResolveTimedOut = false;
+  private authResolveTimer: ReturnType<typeof setTimeout> | null = null;
+  private isFinalizing = false;
 
   constructor(opts: WizardControllerOptions) {
     this.opts = opts;
@@ -181,7 +187,27 @@ export class TripWizardController {
   }
 
   public isBusy(): boolean {
-    return Boolean(this.busyMsg);
+    return Boolean(this.busyMsg || this.isFinalizing);
+  }
+
+  private clearAuthResolveTimer(): void {
+    if (this.authResolveTimer) {
+      clearTimeout(this.authResolveTimer);
+      this.authResolveTimer = null;
+    }
+  }
+
+  private startAuthResolveTimer(): void {
+    this.clearAuthResolveTimer();
+    this.authResolveTimedOut = false;
+    if (this.opts.isAuthResolved() || this.opts.getCurrentUser()) return;
+    this.authResolveTimer = setTimeout(() => {
+      this.authResolveTimer = null;
+      if (!this.opts.isAuthResolved() && !this.opts.getCurrentUser()) {
+        this.authResolveTimedOut = true;
+        if (this.modal?.classList.contains('is-open')) this.render();
+      }
+    }, 5000);
   }
 
   private async checkAiHealth(): Promise<void> {
@@ -216,10 +242,39 @@ export class TripWizardController {
     }
   }
 
+  public handleAuthStatus(
+    user: WizardAuthUser | null,
+    authError?: AuthErrorInfo | null,
+    syncState?: string,
+    message?: string
+  ): void {
+    if (user && validateStep1Auth(user).valid) {
+      this.authError = null;
+      this.clearAuthResolveTimer();
+    } else if (authError) {
+      this.authError = authError;
+      this.busyMsg = '';
+      this.errorMsg = authError.isCancellation ? '' : authError.message;
+      this.clearAuthResolveTimer();
+    } else if (syncState === 'error' && message) {
+      this.busyMsg = '';
+      this.errorMsg = message;
+      this.clearAuthResolveTimer();
+    }
+    this.handleAuthChanged(user);
+  }
+
   public handleAuthChanged(user: WizardAuthUser | null): void {
+    if (user && validateStep1Auth(user).valid) {
+      this.authError = null;
+      this.clearAuthResolveTimer();
+    } else if (this.opts.isAuthResolved()) {
+      this.clearAuthResolveTimer();
+    }
     if (!this.modal?.classList.contains('is-open')) return;
     if (user && validateStep1Auth(user).valid) {
       this.syncUserToDraft(user);
+      this.busyMsg = '';
       if (this.advanceAfterSignIn && this.draft.step === 1) {
         this.advanceAfterSignIn = false;
         this.draft.step = 2;
@@ -228,7 +283,7 @@ export class TripWizardController {
       }
     } else if (!user && this.draft.step > 1) {
       this.draft.step = 1;
-      this.errorMsg = 'Sign in with Google to continue planning your trip.';
+      this.errorMsg = this.authError?.message || 'Sign in with Google to continue planning your trip.';
     }
     this.render();
   }
@@ -239,6 +294,7 @@ export class TripWizardController {
     this.generatedSourceLabel = '';
     this.busyMsg = '';
     this.errorMsg = '';
+    this.authError = null;
     this.inlineNotice = null;
     this.bookingFormErrors = {};
     this.editingBookingId = null;
@@ -271,6 +327,7 @@ export class TripWizardController {
     }
 
     this.persistDraft();
+    this.startAuthResolveTimer();
     this.render();
     openManagedModal(this.modal);
     void this.checkAiHealth();
@@ -282,6 +339,7 @@ export class TripWizardController {
     this.generatedSourceLabel = '';
     this.busyMsg = '';
     this.errorMsg = '';
+    this.authError = null;
     this.inlineNotice = null;
     this.bookingFormErrors = {};
     this.editingBookingId = null;
@@ -320,16 +378,18 @@ export class TripWizardController {
       this.advanceAfterSignIn = true;
     }
 
+    this.startAuthResolveTimer();
     this.render();
     openManagedModal(this.modal);
     void this.checkAiHealth();
   }
 
   public close(): void {
-    if (this.busyMsg) {
+    if (this.busyMsg || this.isFinalizing) {
       this.opts.showToast('Please wait for the current action to finish.');
       return;
     }
+    this.clearAuthResolveTimer();
     this.advanceAfterSignIn = false;
     closeManagedModal(this.modal);
   }
@@ -676,6 +736,7 @@ export class TripWizardController {
   }
 
   private async finalizeTrip(): Promise<void> {
+    if (this.isFinalizing) return;
     const inferred = this.getInferred();
     const check = validateWizardStep(5, this.draft, this.opts.getCurrentUser(), inferred, this.generatedPreview);
     if (!check.valid) {
@@ -684,24 +745,30 @@ export class TripWizardController {
       return;
     }
 
-    const trip = this.generatedPreview!;
-    if (!this.adaptSource && this.draft.uploadedDocIds.length) {
-      await retagVaultDocuments(this.draft.uploadedDocIds, trip.id).catch(() => {});
+    this.isFinalizing = true;
+    try {
+      const trip = this.generatedPreview!;
+      if (!this.adaptSource && this.draft.uploadedDocIds.length) {
+        await retagVaultDocuments(this.draft.uploadedDocIds, trip.id).catch(() => {});
+      }
+
+      const isAdapt = Boolean(this.adaptSource);
+      saveWizardDraft(this.opts.storage, null);
+      this.draft = createEmptyDraft(this.opts.getCurrentUser());
+      this.uploadedDocsMeta = [];
+      this.generatedPreview = null;
+      this.generatedSourceLabel = '';
+      this.adaptSource = null;
+      this.showAttemptedErrors.clear();
+      this.resumedDraftBanner = false;
+
+      this.isFinalizing = false;
+      this.close();
+      this.opts.onTripCreated(trip, isAdapt);
+      void this.opts.refreshVaultList();
+    } finally {
+      this.isFinalizing = false;
     }
-
-    const isAdapt = Boolean(this.adaptSource);
-    saveWizardDraft(this.opts.storage, null);
-    this.draft = createEmptyDraft(this.opts.getCurrentUser());
-    this.uploadedDocsMeta = [];
-    this.generatedPreview = null;
-    this.generatedSourceLabel = '';
-    this.adaptSource = null;
-    this.showAttemptedErrors.clear();
-    this.resumedDraftBanner = false;
-
-    this.close();
-    this.opts.onTripCreated(trip, isAdapt);
-    void this.opts.refreshVaultList();
   }
 
   private renderStepper(): string {
@@ -737,7 +804,7 @@ export class TripWizardController {
 
   private renderStep1Account(): string {
     const user = this.opts.getCurrentUser();
-    const resolved = this.opts.isAuthResolved();
+    const resolved = this.opts.isAuthResolved() || this.authResolveTimedOut;
     const authValid = validateStep1Auth(user);
 
     if (!resolved && !user) {
@@ -753,6 +820,8 @@ export class TripWizardController {
     }
 
     if (!authValid.valid) {
+      const isBusy = Boolean(this.busyMsg);
+      const canRedirect = Boolean(this.authError?.canRetryWithRedirect && this.opts.requestGoogleSignInRedirect);
       return (
         '<div class="wizard-section">' +
           '<div class="wizard-auth-card">' +
@@ -761,9 +830,12 @@ export class TripWizardController {
             '<p class="wizard-muted-note">' +
               'A verified Google account is required as Step 1 so your trip is securely owned by you, synced across devices, and protected by invite-only collaboration.' +
             '</p>' +
-            '<button type="button" class="btn btn-teal wizard-google-btn" data-wiz-action="google-sign-in">' +
-              'Continue with Google' +
+            `<button type="button" class="btn btn-teal wizard-google-btn" data-wiz-action="google-sign-in"${isBusy ? ' disabled' : ''}>` +
+              (isBusy ? 'Opening Google Sign-In…' : 'Continue with Google') +
             '</button>' +
+            (canRedirect && !isBusy
+              ? '<button type="button" class="btn btn-sm mt-xs" data-wiz-action="google-sign-in-redirect">Use Redirect Sign-In Instead</button>'
+              : '') +
             '<ul class="wizard-auth-points">' +
               '<li>Works offline after your first sign-in</li>' +
               '<li>Only people you explicitly invite can view or edit</li>' +
@@ -1504,30 +1576,92 @@ export class TripWizardController {
         return;
       }
       if (action === 'google-sign-in') {
+        if (this.busyMsg) return;
         this.advanceAfterSignIn = true;
+        this.errorMsg = '';
+        this.authError = null;
         this.busyMsg = 'Opening Google Sign-In…';
+        // Invoke requestGoogleSignIn synchronously BEFORE re-rendering/awaiting so popup user activation is preserved
+        const signInPromise = this.opts.requestGoogleSignIn();
         this.render();
-        void this.opts.requestGoogleSignIn().then((ok) => {
-          this.busyMsg = '';
-          if (ok) {
-            const user = this.opts.getCurrentUser();
-            if (user && validateStep1Auth(user).valid) {
-              this.syncUserToDraft(user);
-              this.draft.step = 2;
-              this.advanceAfterSignIn = false;
-              this.errorMsg = '';
-              this.persistDraft();
+        void signInPromise
+          .then((res) => {
+            this.busyMsg = '';
+            if (res.ok) {
+              this.authError = null;
+              const user = this.opts.getCurrentUser();
+              if (user && validateStep1Auth(user).valid) {
+                this.syncUserToDraft(user);
+                this.draft.step = 2;
+                this.advanceAfterSignIn = false;
+                this.errorMsg = '';
+                this.persistDraft();
+              }
+            } else if (res.error) {
+              this.authError = res.error;
+              this.errorMsg = res.error.isCancellation ? '' : res.error.message;
             }
-          }
-          this.render();
-        });
+            this.render();
+          })
+          .catch(() => {
+            this.busyMsg = '';
+            this.errorMsg = 'Could not open Google Sign-In. Check your connection or ad blocker and try again.';
+            this.render();
+          });
+        return;
+      }
+      if (action === 'google-sign-in-redirect') {
+        if (this.busyMsg || !this.opts.requestGoogleSignInRedirect) return;
+        this.advanceAfterSignIn = true;
+        this.errorMsg = '';
+        this.busyMsg = 'Redirecting to Google Sign-In…';
+        const redirectPromise = this.opts.requestGoogleSignInRedirect();
+        this.render();
+        void redirectPromise
+          .then((res) => {
+            if (!res.ok && res.error) {
+              this.busyMsg = '';
+              this.authError = res.error;
+              this.errorMsg = res.error.isCancellation ? '' : res.error.message;
+              this.render();
+            }
+          })
+          .catch(() => {
+            this.busyMsg = '';
+            this.errorMsg = 'Could not start redirect sign-in. Please try again.';
+            this.render();
+          });
         return;
       }
       if (action === 'google-switch') {
-        this.advanceAfterSignIn = true;
-        void this.opts.requestGoogleSignOut().then(() => this.opts.requestGoogleSignIn()).then(() => {
-          this.render();
-        });
+        if (this.busyMsg) return;
+        this.advanceAfterSignIn = false;
+        this.errorMsg = '';
+        this.busyMsg = 'Opening Google account chooser…';
+        // Call sign-in directly (provider has prompt: 'select_account') without signing out first
+        const switchPromise = this.opts.requestGoogleSignIn();
+        this.render();
+        void switchPromise
+          .then((res) => {
+            this.busyMsg = '';
+            if (res.ok) {
+              this.authError = null;
+              const user = this.opts.getCurrentUser();
+              if (user && validateStep1Auth(user).valid) {
+                this.syncUserToDraft(user);
+                this.persistDraft();
+              }
+            } else if (res.error && !res.error.isCancellation) {
+              this.authError = res.error;
+              this.errorMsg = res.error.message;
+            }
+            this.render();
+          })
+          .catch(() => {
+            this.busyMsg = '';
+            this.errorMsg = 'Could not switch Google account right now.';
+            this.render();
+          });
         return;
       }
       if (action === 'set-input-mode') {
@@ -1681,6 +1815,19 @@ export class TripWizardController {
       }
       if (action === 'next-step') {
         this.syncStepInputsToDraft();
+        // Usability: if user pasted text in Step 2 and tapped Next without clicking "Build from Text", auto-parse it offline first
+        if (
+          this.draft.step === 2 &&
+          this.draft.inputMode === 'text' &&
+          !this.draft.textParseSummary &&
+          !(this.draft.importedDays && this.draft.importedDays.length) &&
+          this.draft.sourceText &&
+          validateTextInput(this.draft.sourceText).valid
+        ) {
+          const parsed = parseTextOnlyTripOffline(this.draft.sourceText, todayIsoDate());
+          this.applyParsedTextResult(parsed);
+          this.opts.showToast('Extracted trip details from your text.');
+        }
         const user = this.opts.getCurrentUser();
         const inferred = this.getInferred();
         const check = validateWizardStep(this.draft.step, this.draft, user, inferred, this.generatedPreview);

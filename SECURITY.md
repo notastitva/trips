@@ -126,6 +126,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical or Major findings; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `c1b32bf5-b5c8-4b2b-8396-4a7850d63c88`).
 - **Residual Trade-Offs (Intentional Free-Tier Choices):**
   - **Contact-number bearer links:** Without paid SMS OTP, a `#invite=` link acts as a single-use bearer capability redeemable by the first verified Google account that opens it before expiry. Owners should not forward links, and can inspect connected members, revoke pending links, or remove anyone anytime.
+  - **Redirect sign-in invite handoff:** When users opt into redirect sign-in after a blocked popup, pending invite payloads are stored briefly in `sessionStorage` (10-minute TTL) and removed immediately upon return, sign-out, or cancellation — never written to `localStorage`.
   - **Rules array-loop limit:** CEL cannot loop over arbitrary-length lists; large arrays (`customStops`, `customPacking`, `travelers`, `payers`, `participants`) validate size bounds and sampled entries (`first`/`middle`/`last`), while `memberUids` and `tripIds` are fully unrolled.
   - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended in production.
   - **Report-only CSP:** Shipped in report-only mode first to validate Google Sign-In and PDF Blob previews before flipping to blocking mode.
@@ -138,7 +139,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 Run the full check suite locally before deploying any change:
 
 ```bash
-npm test              # 58 unit tests (invites, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
+npm test              # 64 unit tests (authHelpers, invites, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
 npm run lint          # tsc --noEmit + eslint firestore.rules
 npm run test:rules    # 9 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest

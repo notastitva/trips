@@ -1,9 +1,11 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -31,6 +33,11 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
+  classifyAuthError,
+  type AuthErrorInfo,
+  type AuthSignInResult,
+} from './shared/authHelpers.ts';
+import {
   INVITE_DEFAULT_TTL_MS,
   INVITE_ID_RE,
   INVITE_TOKEN_RE,
@@ -49,6 +56,7 @@ import {
   normalizeInviteEmail,
   normalizePhoneE164,
   parseInviteFragment,
+  parseJoinInput,
   parseJoinSearch,
   sanitizeInviteDoc,
   sanitizeInviteLabel,
@@ -76,6 +84,10 @@ import {
 import { CLOUD_HINT_KEY } from './shared/tripStore.ts';
 
 export { normalizeTripCode, sanitizeProgressForFirestore };
+export type { AuthErrorInfo, AuthSignInResult };
+
+const PENDING_INVITE_SESSION_KEY = 'tpg_pending_invite_redirect_v1';
+const PENDING_INVITE_SESSION_TTL_MS = 10 * 60 * 1000;
 
 export enum OperationType {
   CREATE = 'create',
@@ -169,10 +181,12 @@ export interface CloudSyncStatus {
   invites: TripInviteRecord[];
   hasPendingInviteLink: boolean;
   pendingInviteKind: '' | 'email' | 'phone';
+  pendingInviteCode: string;
   tripIds: string[];
   isOwner: boolean;
   syncState: 'idle' | 'connecting' | 'synced' | 'saving' | 'offline' | 'error';
   message: string;
+  authError: AuthErrorInfo | null;
 }
 
 export interface CreatedEmailInvite {
@@ -220,10 +234,19 @@ export class GroupCloudSync {
   private applyingRemote = false;
   private pendingInvite: PendingInvitePayload | null = null;
   private authResolved = false;
+  private lastAuthError: AuthErrorInfo | null = null;
 
   constructor(callbacks: GroupCloudCallbacks) {
     this.cb = callbacks;
     this.detectPendingJoinFromUrl();
+
+    // Surface errors from signInWithRedirect returns (e.g., unauthorized domain or account conflict)
+    void getRedirectResult(auth).catch((err: unknown) => {
+      const info = classifyAuthError(err, this.getCurrentHost());
+      this.lastAuthError = info;
+      this.clearRedirectPendingInvite();
+      this.emit(info.isCancellation ? 'idle' : 'error', info.message);
+    });
 
     onAuthStateChanged(auth, (u) => {
       this.authResolved = true;
@@ -239,10 +262,65 @@ export class GroupCloudSync {
     }
   }
 
+  private getCurrentHost(): string {
+    try {
+      return typeof window !== 'undefined' ? window.location.hostname || window.location.host : '';
+    } catch {
+      return '';
+    }
+  }
+
   private setCloudHint(signedIn: boolean): void {
     try {
       if (signedIn) window.localStorage.setItem(CLOUD_HINT_KEY, '1');
       else window.localStorage.removeItem(CLOUD_HINT_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private saveRedirectPendingInvite(invite: PendingInvitePayload | null): void {
+    if (!invite || !TRIP_CODE_RE.test(invite.tripCode)) return;
+    try {
+      window.sessionStorage.setItem(
+        PENDING_INVITE_SESSION_KEY,
+        JSON.stringify({
+          tripCode: invite.tripCode,
+          ...(invite.secretToken && INVITE_TOKEN_RE.test(invite.secretToken)
+            ? { secretToken: invite.secretToken }
+            : {}),
+          savedAt: Date.now(),
+        })
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private consumeRedirectPendingInvite(): PendingInvitePayload | null {
+    try {
+      const raw = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
+      if (!raw) return null;
+      window.sessionStorage.removeItem(PENDING_INVITE_SESSION_KEY);
+      const parsed = JSON.parse(raw) as { tripCode?: unknown; secretToken?: unknown; savedAt?: unknown };
+      const savedAt = typeof parsed.savedAt === 'number' ? parsed.savedAt : 0;
+      if (!savedAt || Date.now() - savedAt > PENDING_INVITE_SESSION_TTL_MS) return null;
+      const tripCode = typeof parsed.tripCode === 'string' ? normalizeTripCode(parsed.tripCode) : '';
+      if (!TRIP_CODE_RE.test(tripCode)) return null;
+      const tok = typeof parsed.secretToken === 'string' ? parsed.secretToken.trim().toLowerCase() : '';
+      return {
+        tripCode,
+        ...(tok && INVITE_TOKEN_RE.test(tok) ? { secretToken: tok } : {}),
+      };
+    } catch {
+      this.clearRedirectPendingInvite();
+      return null;
+    }
+  }
+
+  private clearRedirectPendingInvite(): void {
+    try {
+      window.sessionStorage.removeItem(PENDING_INVITE_SESSION_KEY);
     } catch {
       /* ignore */
     }
@@ -262,6 +340,11 @@ export class GroupCloudSync {
       const fromQuery = parseJoinSearch(window.location.search || '');
       if (fromQuery) {
         this.pendingInvite = fromQuery;
+        return;
+      }
+      const fromRedirect = this.consumeRedirectPendingInvite();
+      if (fromRedirect) {
+        this.pendingInvite = fromRedirect;
       }
     } catch {
       /* ignore */
@@ -321,10 +404,12 @@ export class GroupCloudSync {
           ? 'phone'
           : 'email'
         : '',
+      pendingInviteCode: this.pendingInvite?.tripCode || '',
       tripIds: this.tripIds,
       isOwner: Boolean(this.user && this.ownerUid && this.ownerUid === this.user.uid),
       syncState,
       message,
+      authError: this.lastAuthError,
     });
   }
 
@@ -370,6 +455,10 @@ export class GroupCloudSync {
 
     if (!u) {
       this.tripIds = [];
+      if (this.lastAuthError) {
+        this.emit(this.lastAuthError.isCancellation ? 'idle' : 'error', this.lastAuthError.message);
+        return;
+      }
       this.emit(
         'idle',
         this.pendingInvite
@@ -380,11 +469,18 @@ export class GroupCloudSync {
     }
 
     if (!this.isGoogleVerifiedUser(u)) {
-      this.emit('error', 'Only verified Google Sign-In accounts can collaborate on Trip Spaces.');
+      this.lastAuthError = {
+        code: 'auth/unverified-google-required',
+        message: 'Only verified Google Sign-In accounts can collaborate on Trip Spaces.',
+        canRetryWithRedirect: false,
+      };
+      this.emit('error', this.lastAuthError.message);
       await signOut(auth);
       return;
     }
 
+    this.lastAuthError = null;
+    this.clearRedirectPendingInvite();
     this.emit('connecting', 'Connecting to your Trip Spaces…');
 
     try {
@@ -466,31 +562,55 @@ export class GroupCloudSync {
     }
   }
 
-  public async signIn(): Promise<boolean> {
+  public async signIn(): Promise<AuthSignInResult> {
     try {
+      this.lastAuthError = null;
       this.emit('connecting', 'Opening Google Sign-In…');
+      // Call signInWithPopup immediately without awaiting anything prior so user activation is preserved
       const cred = await signInWithPopup(auth, googleProvider);
-      return Boolean(cred?.user && this.isGoogleVerifiedUser(cred.user));
+      if (cred?.user && this.isGoogleVerifiedUser(cred.user)) {
+        this.lastAuthError = null;
+        return { ok: true };
+      }
+      const info: AuthErrorInfo = {
+        code: 'auth/unverified-google-required',
+        message: 'Only verified Google Sign-In accounts can plan or sync trips.',
+        canRetryWithRedirect: false,
+      };
+      this.lastAuthError = info;
+      this.emit('error', info.message);
+      return { ok: false, error: info };
     } catch (err: unknown) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        this.emit('idle', 'Sign-in cancelled. Google Sign-In is required to plan or sync trips.');
-        return false;
+      const info = classifyAuthError(err, this.getCurrentHost());
+      this.lastAuthError = info;
+      this.emit(info.isCancellation ? 'idle' : 'error', info.message);
+      return { ok: false, error: info };
+    }
+  }
+
+  public async signInWithRedirectFlow(): Promise<AuthSignInResult> {
+    try {
+      this.lastAuthError = null;
+      // Preserve single-use pending invite across the redirect reload in short-lived sessionStorage
+      if (this.pendingInvite) {
+        this.saveRedirectPendingInvite(this.pendingInvite);
       }
-      if (code === 'auth/unauthorized-domain') {
-        this.emit(
-          'error',
-          'Add this domain to Firebase Console → Authentication → Settings → Authorized domains.'
-        );
-        return false;
-      }
-      this.emit('error', this.friendlyError(err));
-      return false;
+      this.emit('connecting', 'Redirecting to Google Sign-In…');
+      await signInWithRedirect(auth, googleProvider);
+      return { ok: true, redirected: true };
+    } catch (err: unknown) {
+      this.clearRedirectPendingInvite();
+      const info = classifyAuthError(err, this.getCurrentHost());
+      this.lastAuthError = info;
+      this.emit(info.isCancellation ? 'idle' : 'error', info.message);
+      return { ok: false, error: info };
     }
   }
 
   public async signOutUser(): Promise<void> {
     this.cleanupListeners();
+    this.clearRedirectPendingInvite();
+    this.lastAuthError = null;
     await signOut(auth);
     this.emit('idle', 'Signed out. Local trips remain saved safely on this device.');
   }
@@ -704,9 +824,14 @@ export class GroupCloudSync {
     }
   }
 
-  public async joinTripSpace(rawCode: string, secretToken?: string): Promise<void> {
-    const normalized = normalizeTripCode(rawCode);
-    const cleanToken = secretToken ? String(secretToken).trim().toLowerCase() : undefined;
+  public async joinTripSpace(
+    rawInput: string,
+    secretToken?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const parsedInput = parseJoinInput(rawInput);
+    const normalized = parsedInput ? parsedInput.tripCode : normalizeTripCode(rawInput);
+    const rawTok = secretToken || parsedInput?.secretToken;
+    const cleanToken = rawTok ? String(rawTok).trim().toLowerCase() : undefined;
 
     if (!this.user) {
       if (TRIP_CODE_RE.test(normalized)) {
@@ -715,18 +840,20 @@ export class GroupCloudSync {
           secretToken: cleanToken && INVITE_TOKEN_RE.test(cleanToken) ? cleanToken : undefined,
         };
       }
-      await this.signIn();
-      return;
+      const res = await this.signIn();
+      return res.ok ? { ok: true } : { ok: false, error: res.error?.message };
     }
 
     if (!this.isGoogleVerifiedUser(this.user)) {
-      this.emit('error', 'Only verified Google Sign-In accounts can join a Trip Space.');
-      return;
+      const msg = 'Only verified Google Sign-In accounts can join a Trip Space.';
+      this.emit('error', msg);
+      return { ok: false, error: msg };
     }
 
     if (!TRIP_CODE_RE.test(normalized)) {
-      this.emit('error', 'Enter a valid Trip Code (e.g., JPR-XXXXXXXXXXXX) or open your private invite link.');
-      return;
+      const msg = 'Enter a valid Trip Code (e.g., JPR-XXXXXXXXXXXX) or paste your private invite link.';
+      this.emit('error', msg);
+      return { ok: false, error: msg };
     }
 
     const uid = this.user.uid;
@@ -753,12 +880,14 @@ export class GroupCloudSync {
         } else if (this.user.email) {
           inviteId = await computeEmailInviteId(normalized, this.user.email);
         } else {
-          this.emit('error', 'You need an email invite or a single-use contact invite link to join this trip.');
-          return;
+          const msg = 'You need an email invite or a single-use contact invite link to join this trip.';
+          this.emit('error', msg);
+          return { ok: false, error: msg };
         }
       } catch (err) {
-        this.emit('error', this.friendlyError(err));
-        return;
+        const msg = this.friendlyError(err);
+        this.emit('error', msg);
+        return { ok: false, error: msg };
       }
 
       try {
@@ -784,26 +913,26 @@ export class GroupCloudSync {
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         if (/not-found|No document to update/i.test(msg)) {
-          this.emit(
-            'error',
-            'No active invite found for your account or link. Ask the trip owner to invite your Google email or send a fresh private contact link.'
-          );
-          return;
+          const friendly =
+            'No active invite found for your account or link. Ask the trip owner to invite your Google email or send a fresh private contact link.';
+          this.emit('error', friendly);
+          return { ok: false, error: friendly };
         }
         if (/Missing or insufficient permissions/i.test(msg)) {
-          this.emit(
-            'error',
-            'Invite denied — this trip is invite-only. Your Google email must be invited or you must open an unexpired, unused private invite link.'
-          );
-          return;
+          const friendly =
+            'Invite denied — this trip is invite-only. Your Google email must be invited or you must open an unexpired, unused private invite link.';
+          this.emit('error', friendly);
+          return { ok: false, error: friendly };
         }
-        this.emit('error', this.friendlyError(err));
-        return;
+        const friendly = this.friendlyError(err);
+        this.emit('error', friendly);
+        return { ok: false, error: friendly };
       }
     }
 
     await this.upsertUserProfile(normalized, normalized);
     this.attachTripListeners(normalized);
+    return { ok: true };
   }
 
   public async switchToTripSpace(code: string): Promise<void> {
@@ -1238,6 +1367,13 @@ export class GroupCloudSync {
   }
 
   private friendlyError(err: unknown): string {
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    if (code.startsWith('auth/')) {
+      return classifyAuthError(err, this.getCurrentHost()).message;
+    }
     const raw = err instanceof Error ? err.message : String(err || '');
     if (/Quota exceeded/i.test(raw)) {
       return 'Daily free Firestore quota reached — resets at midnight Pacific. Local edits stay safe.';

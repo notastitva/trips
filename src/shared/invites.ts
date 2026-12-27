@@ -228,6 +228,55 @@ export function parseJoinSearch(search: string): PendingInvitePayload | null {
   }
 }
 
+/**
+ * Parses user-pasted Join input: accepts a bare trip code, a `?join=` URL, or a `#invite=` fragment link.
+ */
+export function parseJoinInput(raw: string): PendingInvitePayload | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+
+  // 1. Direct fragment token (either full URL or bare `#invite=...`)
+  const hashIdx = trimmed.indexOf('#');
+  if (hashIdx >= 0) {
+    const frag = parseInviteFragment(trimmed.slice(hashIdx));
+    if (frag) return frag;
+  }
+  if (/^invite=/i.test(trimmed)) {
+    const frag = parseInviteFragment(trimmed);
+    if (frag) return frag;
+  }
+
+  // 2. Query link (either full URL or `?join=...`)
+  const qIdx = trimmed.indexOf('?');
+  if (qIdx >= 0) {
+    const queryPart = trimmed.slice(qIdx).split('#')[0];
+    const fromQuery = parseJoinSearch(queryPart);
+    if (fromQuery) return fromQuery;
+  }
+  if (/^join=/i.test(trimmed)) {
+    const fromQuery = parseJoinSearch(`?${trimmed}`);
+    if (fromQuery) return fromQuery;
+  }
+
+  // 3. Bare `CODE.TOKEN` format
+  const dotIdx = trimmed.indexOf('.');
+  if (dotIdx > 0 && !trimmed.includes(' ') && !trimmed.includes('/')) {
+    const code = normalizeTripCode(trimmed.slice(0, dotIdx));
+    const tok = trimmed.slice(dotIdx + 1).trim().toLowerCase();
+    if (TRIP_CODE_RE.test(code) && INVITE_TOKEN_RE.test(tok)) {
+      return { tripCode: code, secretToken: tok };
+    }
+  }
+
+  // 4. Bare trip code (must not be a URL or arbitrary query string)
+  if (/[:/?#=&\s]/.test(trimmed)) return null;
+  const code = normalizeTripCode(trimmed);
+  if (TRIP_CODE_RE.test(code)) {
+    return { tripCode: code };
+  }
+  return null;
+}
+
 export function sanitizeInviteLabel(raw: string): string {
   return String(raw || '')
     .trim()
