@@ -21,9 +21,10 @@ Trip Pocket Guide is designed for private group travel planning with minimal PII
 
 ## 2. Authentication & Invite Architecture
 
-### Supported Providers
+### Supported Providers & Planner Gate
 - **Allowed:** Google Sign-In (`google.com`) with `email_verified == true` and a valid `email` claim (`3..320` chars).
 - **Blocked (in client and Firestore Rules):** Anonymous auth, email/password, phone/SMS auth, unverified emails, and any other provider.
+- **Mandatory Step 1 Planner Gate:** Creating a new trip (from bookings *or* text only) and running **Adapt Bookings** both require a verified Google session as Step 1 (`src/shared/wizardValidation.ts`). Wizard drafts are scoped to `ownerUid` to prevent leakage across accounts on shared devices, and newly created trips auto-create a private Firestore Trip Space when online. Existing saved trips remain readable offline so travelers are never locked out mid-trip.
 
 ### Two-Sided Atomic Invite Handshake
 
@@ -91,7 +92,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **External Links & Phone Actions:** `target="_blank"` links include `rel="noopener noreferrer"`; phone actions strip non-dialable characters via `sanitizePhoneForTel()`.
 - **Local Document Vault (`src/shared/docVault.ts`):**
   - Stored solely in browser IndexedDB (`<= 5 MB`, allowed MIME types: `image/jpeg`, `image/png`, `image/webp`, `application/pdf`).
-  - Strict `data:` URL MIME validation on save and before display.
+  - Pre-upload validation via `validateVaultInput()` runs before saving or sending files to `/api/ai`; strict `data:` URL MIME validation runs on save and before display.
   - PDFs render via **revocable `Blob` URLs** inside `<iframe>` and are revoked immediately on close/switch.
 - **No Third-Party Maps JS / Font CDN:** Offline Route Directory links out to Google Maps search URLs without loading map SDK scripts or exposing Maps API keys.
 
@@ -100,7 +101,8 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 ## 5. API & HTTP Header Hardening
 
 ### `POST /api/ai` (`api/ai.ts`)
-- **Minimal Allowed Modes:** `expense`, `wallet_scan`, `booking_parse`, and `generate_trip_plan` only (all other modes return HTTP `400`).
+- **Minimal Allowed Modes:** `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, and `text_to_trip` only (all other modes return HTTP `400`).
+- **Input Bounds & Sanitization:** `text_to_trip` requires `15..12,000` characters, explicitly flags omitted required fields in `missingFields` instead of guessing, and passes all extracted bookings and stops through strict sanitizers (`sanitizeBookingItem`, `clampText`, `safeInt`). `generate_trip_plan` also clamps/sanitizes optional `perLegNotes`.
 - **Method & Size Guards:** `POST` only (`405` otherwise); `5 MB` max body enforced in both Express middleware and streaming reads (`413`).
 - **Origin Guard:** Rejects `Sec-Fetch-Site: cross-site` (`403`). When `ALLOWED_ORIGINS` is set, requires an exact allowlisted `Origin` (or `Sec-Fetch-Site: same-origin` when `Origin` is absent).
 - **Rate Limiting:** Best-effort per-IP limiter (`20 requests / minute`, HTTP `429`) preferring `x-vercel-forwarded-for`, `x-real-ip`, then the rightmost `X-Forwarded-For` entry.
@@ -136,7 +138,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 Run the full check suite locally before deploying any change:
 
 ```bash
-npm test              # 46 unit tests (invites, crypto, schema, vault, splits, planner, API guards)
+npm test              # 58 unit tests (invites, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
 npm run lint          # tsc --noEmit + eslint firestore.rules
 npm run test:rules    # 9 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest

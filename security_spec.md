@@ -2,6 +2,7 @@
 
 ## 1. Authentication Model (Strict Google Sign-In Only, Free Starter Tier)
 - **Single Auth Provider**: Only verified Google Sign-In accounts are permitted (`request.auth != null`, `request.auth.token.email_verified == true`, `request.auth.token.firebase.sign_in_provider == 'google.com'`). Anonymous, email/password, phone/SMS, and unverified accounts are rejected at both the client (`src/firebaseCloud.ts`) and Firestore Rules (`firestore.rules`).
+- **Mandatory Step 1 Planner Gate**: Both new trip creation (bookings or text-only) and **Adapt Bookings** require verified Google Sign-In before advancing past Step 1 (`src/shared/wizardValidation.ts`), and newly created trips auto-create a private Firestore Trip Space when online. Existing local trips remain readable offline.
 - **Contact-Number Invites Without Paid SMS OTP**: Real SMS OTP requires Firebase Blaze billing, so contact numbers are **never** trusted as self-asserted login credentials. Instead, inviting a contact number mints a **single-use, expiring (7-day), 256-bit CSPRNG private link** placed inside the URL fragment (`#invite=<TRIPCODE>.<64-hex-token>`). The recipient opens the link and signs in with their verified Google account to redeem it atomically.
 
 ## 2. Firestore Data Invariants (`firestore.rules`)
@@ -30,10 +31,11 @@
 - **Fragment-Only Secrets**: Contact-number invite tokens live strictly in `#invite=...` (never query strings), so browsers never send them to servers, proxies, or `Referer` headers. The client strips `#invite=` via `history.replaceState` immediately upon boot, and clears in-memory invite links on modal close, Escape, sign-out, or leave.
 - **No Unescaped HTML**: All invite labels, masked hints, member names, and trip strings pass through `escapeHtml()`.
 - **External Links**: `target="_blank"` WhatsApp links include `rel="noopener noreferrer"`.
-- **Local-Only Document Vault (`src/shared/docVault.ts`)**: Tickets/IDs stay strictly in IndexedDB with strict `data:` URL MIME validation and revocable `Blob` URLs for PDF previews.
+- **Owner-Scoped Drafts & Cloud Reset Hygiene**: Unfinished wizard drafts record `ownerUid` so drafts never cross accounts on shared browsers. Resetting logged expenses/settlements on a synced trip also clears their Firestore subcollections in chunked batches (`clearTripExpensesAndSettlements()`).
+- **Local-Only Document Vault (`src/shared/docVault.ts`)**: Tickets/IDs stay strictly in IndexedDB with pre-upload MIME/size checks (`validateVaultInput`, `<= 5 MB`), strict `data:` URL MIME validation, and revocable `Blob` URLs for PDF previews.
 
 ## 4. API & HTTP Header Hardening (`api/ai.ts`, `server.ts`, `vercel.json`)
-- Minimal AI surface (`POST` only, allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`; 5 MB cap, strict `Origin` / `Sec-Fetch-Site` check, per-IP rate limiting `20/min`).
+- Minimal AI surface (`POST` only, 5 allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, `text_to_trip`; text-to-trip input clamped to `15..12,000` chars with full sanitization of parsed bookings/stops; 5 MB body cap, strict `Origin` / `Sec-Fetch-Site` check, per-IP rate limiting `20/min`).
 - Security headers on both Express and Vercel:
   - `X-Content-Type-Options: nosniff`
   - `Referrer-Policy: strict-origin-when-cross-origin`
@@ -44,7 +46,7 @@
   - `Content-Security-Policy-Report-Only` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
 
 ## 5. Automated Verification
-- Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`).
+- Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 9 checks).
 - Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests (including `tests/invites.test.ts` for SHA-256 domain separation, E.164 normalization, PII masking, fragment parsing, and doc validation): `npm test`.
+- Unit tests (`58` total via `npm test`, including `tests/invites.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
 - Production build + precache manifest: `npm run build`.

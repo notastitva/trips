@@ -4,24 +4,28 @@ A calm, private, offline-first Progressive Web App (PWA) for planning single- an
 
 ## What's Inside
 
-- **Bookings-First Creation & Adaptation Wizard:**
-  1. **Add Bookings First:** Upload flight/train/bus/ferry/hotel PDFs or screenshots (auto-extracted via `/api/ai` when online & saved privately offline), paste confirmation text, or enter bookings manually.
-  2. **Dates & Multi-Location Inference:** Automatically detects start/return dates, ordered destination legs (e.g., `Jaipur → Udaipur → Jodhpur`), transit days, and tight self-transfer warnings.
-  3. **Budget (₹ INR) & Group:** Shows already-booked totals, suggests a budget cap, flags cash-heavy legs, and lets you add everyone going (linked accounts or guest travelers).
-  4. **Things to Do & Generate:** Choose vibes, pace, must-dos, and constraints, then generate a full tracker with **AI** (`generate_trip_plan`) or instantly with the **Offline Template** fallback.
-  - Use **Adapt Bookings** anytime later to add or change flights/stays without losing notes, checks, or logged expenses.
+- **5-Step Google-Gated Creation & Adaptation Wizard:**
+  1. **Account (Google Sign-In Required):** Verified Google Sign-In is mandatory as Step 1 before planning a new trip (from bookings *or* text only) or using **Adapt Bookings**, linking your account as the trip organizer.
+  2. **Trip Input (`Bookings & Details` or `Paste Text Only`):**
+     - **Bookings & Details:** Drag-and-drop or upload flight/train/bus/ferry/hotel PDFs or screenshots (validated client-side for type/5 MB size, saved privately offline, auto-parsed via `/api/ai`), paste confirmation text, or add/edit bookings manually with type-aware fields and interactive destination chips.
+     - **Paste Text Only:** Paste either a short prompt (e.g., *"5 days in Goa for 4 friends, ₹48k budget, beaches & nightlife"*) **or** a full `Day 1..N` itinerary. Extracts details and preserves parsed day stops online with AI (`text_to_trip`) or offline with the built-in deterministic parser (`src/shared/textItineraryParser.ts`), explicitly flagging any missing required details as stop checks.
+  3. **Budget (₹ INR) & Group:** Visual booked-vs-remaining budget meter, hard stop check preventing `budgetCap` below `₹1,000` or the already-booked total (with quick-fill pills), cash-heavy flags, and unique traveler management (up to 20).
+  4. **Things to Do & Notes:** Require at least 1 vibe, pick a pace (`Relaxed`, `Balanced`, `Packed`), add must-dos/constraints, and add optional per-leg notes on multi-destination trips.
+  5. **Review & Create:** Shows AI host availability honestly, previews **all** generated/imported days in a scrollable list, creates the tracker, and **auto-syncs a private Firestore Trip Space** when online (falling back cleanly to local-only offline).
+  - **Strict Stop Checks:** Cannot advance via `Next →` or the stepper past incomplete steps (Step 2 requires either ≥ 1 valid booking *or* Trip Name + valid Start/Return Dates). Unfinished drafts are scoped by `ownerUid` and offered for resume instead of being wiped.
+  - Use **Adapt Bookings** anytime later to update bookings, dates, or destinations without losing notes, checks, or logged expenses.
 - **Calm 3-Tab Trip Workspace:**
-  - **Trip Tab:** Dynamic `1..N` day strip with leg accent dots, live multi-location Open-Meteo weather (auto-geocoded + marine alerts on coastal legs), compact expandable stop rows, notes, skip/restore, reorder (`↑`/`↓`), custom stops, search, vibe filters, and free offline Route Directory linking directly to Google Maps.
-  - **Bookings Tab:** Dynamic bookings/transit table, `.ics` & Google Calendar export, local-only IndexedDB **Tickets & Documents** vault (scoped per trip, auto-extracted into synced wallet references), dynamic **Pre-Trip / Mid-Trip / End of Trip** checklist grouped by leg with next milestone deadline, and collapsible **Important Rules & Weather Backup**.
-  - **Budget & Who Paid What Tab:** Hero spend card (logged spend vs. cap, remaining buffer, cash target), inline **Quick Log Expense** (offline natural-language parsing + receipt photo scanning), **Who Paid What** balances card, **Simplified Settlements** (*Mark Settled* + WhatsApp summary), **Full Split Editor** (multiple payers, unequal `Exact ₹`, `Shares`, or `Select / Exclude` yourself), daily SVG pacing chart, category breakdown, payment buckets, and CSV export.
+  - **Trip Tab:** Dynamic `1..N` day strip with leg accent dots, per-day completion progress & spend pills, live multi-location Open-Meteo weather fetched across all legs (auto-geocoded + marine alerts on coastal legs), compact expandable stop rows, notes, skip/restore, reorder (`↑`/`↓`), custom stops with inline validation, search/vibe filters (with **Clear Search & Filter**), and free offline Route Directory linking directly to Google Maps.
+  - **Bookings Tab:** Dynamic bookings/transit table, `.ics` & Google Calendar export, local-only IndexedDB **Tickets & Documents** vault (scoped per trip, pre-validated before saving, auto-extracted into synced wallet references), dynamic **Pre-Trip / Mid-Trip / End of Trip** checklist grouped by leg with next milestone deadline and inline duplicate/empty validation, and collapsible **Important Rules & Weather Backup**.
+  - **Budget & Who Paid What Tab:** Hero spend card (logged spend vs. cap, remaining buffer, cash target), inline **Quick Log Expense** (offline natural-language parsing + receipt photo scanning), **Who Paid What** balances card, **Simplified Settlements** (*Mark Settled* + WhatsApp summary), **Full Split Editor** (multiple payers, unequal `Exact ₹`, `Shares`, or `Select / Exclude` yourself, live split validation, **Fill Remaining** quick buttons), undoable deletes, daily SVG pacing chart, category breakdown, payment buckets, and CSV export.
 - **Private, Invite-Only Real-Time Group Collaboration:**
   - **Google Sign-In Only** (`email_verified == true` and `google.com` provider enforced in both client and Firestore Rules) — stays on the **free Starter Tier** with zero paid SMS OTP required.
   - **No Open Join-by-Code:** Knowing a trip code or scanning a QR alone never grants access. Only the trip owner can invite collaborators (up to **12 verified Google accounts** + guest travelers up to 20 total).
   - **Two Zero-PII Invite Methods:**
     - **Google Email Allowlist:** Stores only a domain-separated SHA-256 hash (`e_<sha256(tripCode:email)>`) and a masked hint (`pr•••@gmail.com`). Firestore Rules verify the caller's Google-verified email cryptographically at join time.
     - **Contact Number Private Link:** Mints a **single-use, 7-day expiring, 256-bit CSPRNG link** placed in the URL fragment (`#invite=<CODE>.<TOKEN>`) with one-tap **WhatsApp**, **SMS**, and **Copy Link** share buttons. Neither the raw phone number nor the secret token is stored in Firestore; the recipient opens the link and signs in with Google to redeem it atomically.
-  - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe subcollections (`/meta/plan`, `/meta/progress`, `/expenses/{id}`, `/settlements/{id}`). Only the owner can create/revoke/delete invites, remove members, or delete the trip space.
-  - **Permanent Deletion Tombstones:** Deleting a solo-owned trip wipes all subcollections first and atomically records a non-readable tombstone under `/deletedTrips/{tripId}` so old codes can never be recreated or hijacked.
+  - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe subcollections (`/meta/plan`, `/meta/progress`, `/expenses/{id}`, `/settlements/{id}`). Only the owner can create/revoke/delete invites, remove members, or delete the trip space. Clearing expenses/settlements in the Reset modal also clears cloud subcollections when synced.
+  - **Permanent Deletion Tombstones:** Deleting a solo-owned trip wipes all subcollections first and atomically records a non-readable tombstone under `/deletedTrips/{tripId}` so old codes can never be recreated or hijacked. Local trip removal uses two-tap inline confirmation.
   - Full `.json` backup/restore and offline-first caching included.
 
 ## Security
@@ -36,13 +40,13 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:3000`. Everything works offline out of the box without any API keys.
+Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adaptation, and live sync; parsed itineraries, bookings, budgets, and documents work offline without any AI API keys.
 
 ### Environment Variables
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | Optional | Enables ticket/permit scanning, receipt parsing, and AI itinerary generation via `POST /api/ai` |
+| `GEMINI_API_KEY` | Optional | Enables ticket/permit scanning, receipt parsing, text-to-trip AI extraction, and AI itinerary generation via `POST /api/ai` |
 | `GEMINI_MODEL` | Optional | Overrides the default Gemini model (`gemini-4-hydrogen`) |
 | `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai` |
 | `APP_URL` | Optional | Public URL where the app is hosted |
@@ -56,8 +60,8 @@ Open `http://localhost:3000`. Everything works offline out of the box without an
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run unit tests (`tests/*.test.ts`, including `tests/invites.test.ts`) |
-| `npm run test:rules` | Run Firestore security rules invariant checks (`firestore.rules.test.ts`) |
+| `npm test` | Run 58 unit tests (`tests/*.test.ts`, including `invites`, `textItineraryParser`, and `wizardValidation`) |
+| `npm run test:rules` | Run 9 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
 
@@ -77,23 +81,29 @@ Open `http://localhost:3000`. Everything works offline out of the box without an
 
 ```text
 api/
-  ai.ts                  # Hardened POST /api/ai handler (4 allowed modes, rate limit, origin guard)
+  ai.ts                  # Hardened POST /api/ai handler (5 allowed modes incl. text_to_trip, rate limit, origin guard)
   health.ts              # Minimal { ok, aiConfigured } health probe
 src/
-  firebaseCloud.ts       # Lazy-loaded Google Auth, invite management, atomic batch sync & tombstones
-  main.ts                # App controller, tabs, modals, invite UI & offline state
+  firebaseCloud.ts       # Lazy-loaded Google Auth, invite management, batched create, atomic sync & tombstones
+  main.ts                # App controller, tabs, modals, auto-sync, invite UI & offline state
   qrSync.ts              # Invite-only QR SVG generator
+  ui/
+    tripWizard.ts        # 5-step Google-gated wizard (bookings & text-only modes, stop checks, drag-and-drop)
+    balancesView.ts      # Who Paid What balances, settlement actions & live-validated split editor
+    domUtils.ts          # Escaping, formatting, avatars & image compression helpers
   shared/
     docVault.ts          # Local-only IndexedDB document vault + data URL / Blob safety
     invites.ts           # SHA-256 hashing, E.164 normalization, PII masking & fragment URL builders
     stateSchema.ts       # CSPRNG trip codes, progress sanitization & field-level diffing
+    textItineraryParser.ts # Deterministic offline parser for freeform prompts & Day 1–N itineraries
     tripModel.ts         # Core trip, booking, expense & settlement models/sanitizers
-    tripPlannerEngine.ts # Multi-location inference & offline template generator
+    tripPlannerEngine.ts # Multi-location inference, imported-day merge & offline template generator
+    wizardValidation.ts  # Pure stop-check validation gates for Steps 1–5 & stepper locking
     splits.ts            # Who Paid What & settlement simplification engine
   styles/app.css         # Calm light/dark design system
 firestore.rules          # Hardened strict Google-only invite-allowlist rules
 firestore.rules.test.ts  # Static rules invariant tests
-tests/                   # Unit tests (AI guards, core, features, invites, splits, schema, planner)
+tests/                   # Unit tests (AI guards, core, features, invites, splits, schema, planner, text parser, wizard validation)
 SECURITY.md              # Full security architecture, threat model & reporting policy
 security_spec.md         # Compact security invariants reference
 ```
