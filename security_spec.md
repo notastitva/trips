@@ -28,14 +28,16 @@
 6. **Error Privacy**: `handleFirestoreError()` omits user email and `providerData` from thrown payloads.
 
 ## 3. Client & URL Hygiene
-- **Fragment-Only Secrets**: Contact-number invite tokens live strictly in `#invite=...` (never query strings), so browsers never send them to servers, proxies, or `Referer` headers. The client strips `#invite=` via `history.replaceState` immediately upon boot, and clears in-memory invite links on modal close, Escape, sign-out, or leave.
+- **Fragment-Only Secrets & Safe Redirect Handoff**: Contact-number invite tokens live strictly in `#invite=...` (never query strings), so browsers never send them to servers, proxies, or `Referer` headers. The client strips `#invite=` via `history.replaceState` immediately upon boot, clears in-memory invite links on modal close/Escape/sign-out/leave, and stores pending invites in `sessionStorage` (10-minute TTL, immediately consumed and deleted) only during opt-in redirect sign-in. `parseJoinInput()` accepts bare codes, `?join=`, `#invite=`, or `CODE.TOKEN` and rejects arbitrary URLs.
 - **No Unescaped HTML**: All invite labels, masked hints, member names, and trip strings pass through `escapeHtml()`.
 - **External Links**: `target="_blank"` WhatsApp links include `rel="noopener noreferrer"`.
 - **Owner-Scoped Drafts & Cloud Reset Hygiene**: Unfinished wizard drafts record `ownerUid` so drafts never cross accounts on shared browsers. Resetting logged expenses/settlements on a synced trip also clears their Firestore subcollections in chunked batches (`clearTripExpensesAndSettlements()`).
 - **Local-Only Document Vault (`src/shared/docVault.ts`)**: Tickets/IDs stay strictly in IndexedDB with pre-upload MIME/size checks (`validateVaultInput`, `<= 5 MB`), strict `data:` URL MIME validation, and revocable `Blob` URLs for PDF previews.
+- **PII-Scrubbed Telemetry (`src/shared/telemetry.ts`)**: Global `error`/`unhandledrejection` hooks plus auth/Firestore/SDK-load/SW error capture scrub emails, phone numbers, `#invite=`/`?join=`, API keys, bearer tokens, and URL query/hash strings into a 30-entry `sessionStorage` ring buffer (30s dedup, max 10 beacons/session).
 
-## 4. API & HTTP Header Hardening (`api/ai.ts`, `server.ts`, `vercel.json`)
-- Minimal AI surface (`POST` only, 5 allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, `text_to_trip`; text-to-trip input clamped to `15..12,000` chars with full sanitization of parsed bookings/stops; 5 MB body cap, strict `Origin` / `Sec-Fetch-Site` check, per-IP rate limiting `20/min`).
+## 4. API, Observability & HTTP Header Hardening (`api/ai.ts`, `api/report.ts`, `server.ts`, `vercel.json`)
+- Minimal AI surface (`POST` only, 5 allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, `text_to_trip`; text-to-trip input clamped to `15..12,000` chars with full sanitization of parsed bookings/stops; 5 MB body cap, strict `Origin` / `Sec-Fetch-Site` check via `ALLOWED_ORIGINS`, per-IP rate limiting `20/min`, structured JSON logs without prompts/files/keys, `@vercel/functions` metrics `ai.request` / `ai.duration_ms`).
+- Hardened report endpoint (`POST /api/report` only, `16 KB` cap, `30/min/IP` rate limit, `Sec-Fetch-Site: cross-site` block, strict `Origin` check on app reports, server-side PII scrubbing, structured JSON logs for client errors & CSP violations, metrics `client.report` / `csp.violation`).
 - Security headers on both Express and Vercel:
   - `X-Content-Type-Options: nosniff`
   - `Referrer-Policy: strict-origin-when-cross-origin`
@@ -43,10 +45,10 @@
   - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
   - `Cross-Origin-Opener-Policy: same-origin-allow-popups` (popup-safe for Google Sign-In)
   - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (production/HTTPS)
-  - `Content-Security-Policy-Report-Only` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
+  - `Content-Security-Policy-Report-Only` with `report-uri /api/report` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
 
 ## 5. Automated Verification
 - Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 9 checks).
 - Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests (`64` total via `npm test`, including `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
+- Unit tests (`70` total via `npm test`, including `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/telemetry.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
 - Production build + precache manifest: `npm run build`.

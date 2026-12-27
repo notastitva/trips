@@ -25,12 +25,17 @@ A calm, private, offline-first Progressive Web App (PWA) for planning single- an
     - **Google Email Allowlist:** Stores only a domain-separated SHA-256 hash (`e_<sha256(tripCode:email)>`) and a masked hint (`pr•••@gmail.com`). Firestore Rules verify the caller's Google-verified email cryptographically at join time.
     - **Contact Number Private Link:** Mints a **single-use, 7-day expiring, 256-bit CSPRNG link** placed in the URL fragment (`#invite=<CODE>.<TOKEN>`) with one-tap **WhatsApp**, **SMS**, and **Copy Link** share buttons. Neither the raw phone number nor the secret token is stored in Firestore; the recipient opens the link and signs in with Google to redeem it atomically.
   - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe subcollections (`/meta/plan`, `/meta/progress`, `/expenses/{id}`, `/settlements/{id}`). Only the owner can create/revoke/delete invites, remove members, or delete the trip space. Clearing expenses/settlements in the Reset modal also clears cloud subcollections when synced.
+  - **Resilient Sign-In & Joining:** Preloads Firebase Auth for popup-friendly Google Sign-In, shows clear inline errors, offers a **Use Redirect Sign-In Instead** fallback (preserving pending single-use invites in short-lived `sessionStorage` across reloads), and lets you paste bare trip codes or full `?join=` / `#invite=` links directly in the Join box. Clicking **Next →** in **Paste Text Only** mode auto-parses pasted text if you haven't clicked **Build from Text** yet.
   - **Permanent Deletion Tombstones:** Deleting a solo-owned trip wipes all subcollections first and atomically records a non-readable tombstone under `/deletedTrips/{tripId}` so old codes can never be recreated or hijacked. Local trip removal uses two-tap inline confirmation.
   - Full `.json` backup/restore and offline-first caching included.
+- **Privacy-Safe Error Handling & Observability (Free Tier):**
+  - Global `error` / `unhandledrejection` handlers plus auth, Firestore, SDK-load, and service-worker error capture via [`src/shared/telemetry.ts`](src/shared/telemetry.ts).
+  - PII-scrubbed 30-entry `sessionStorage` diagnostic ring buffer with one-tap **Copy Diagnostic Log** under the header `⋯` (**Options**) menu.
+  - Hardened `POST /api/report` receiver for rate-limited client errors and browser CSP violation reports (`report-uri /api/report`), structured single-line JSON logs on `POST /api/ai` (never logging prompts, files, or keys), and low-cardinality `@vercel/functions` Custom Metrics (`ai.request`, `ai.duration_ms`, `client.report`, `csp.violation`).
 
 ## Security
 
-See [`SECURITY.md`](SECURITY.md) for the full threat model, authentication & invite cryptography diagram, access control matrix, HTTP header hardening, known trade-offs, and vulnerability reporting guidance. For the concise invariant checklist, see [`security_spec.md`](security_spec.md).
+See [`SECURITY.md`](SECURITY.md) for the full threat model, authentication & invite cryptography diagram, access control matrix, HTTP header hardening, observability privacy rules, known trade-offs, and vulnerability reporting guidance. For the concise invariant checklist, see [`security_spec.md`](security_spec.md).
 
 ## Getting Started
 
@@ -48,7 +53,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Optional | Enables ticket/permit scanning, receipt parsing, text-to-trip AI extraction, and AI itinerary generation via `POST /api/ai` |
 | `GEMINI_MODEL` | Optional | Overrides the default Gemini model (`gemini-4-hydrogen`) |
-| `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai` |
+| `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai` and app reports to `POST /api/report` |
 | `APP_URL` | Optional | Public URL where the app is hosted |
 
 ## Scripts
@@ -60,7 +65,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 64 unit tests (`tests/*.test.ts`, including `authHelpers`, `invites`, `textItineraryParser`, and `wizardValidation`) |
+| `npm test` | Run 70 unit tests (`tests/*.test.ts`, including `authHelpers`, `invites`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
 | `npm run test:rules` | Run 9 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
@@ -81,8 +86,9 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 
 ```text
 api/
-  ai.ts                  # Hardened POST /api/ai handler (5 allowed modes incl. text_to_trip, rate limit, origin guard)
+  ai.ts                  # Hardened POST /api/ai handler (5 allowed modes incl. text_to_trip, structured logs, metrics)
   health.ts              # Minimal { ok, aiConfigured } health probe
+  report.ts              # Hardened POST /api/report receiver for PII-scrubbed client errors & CSP violation reports
 src/
   firebaseCloud.ts       # Lazy-loaded Google Auth, invite management, batched create, atomic sync & tombstones
   main.ts                # App controller, tabs, modals, auto-sync, invite UI & offline state
@@ -92,9 +98,11 @@ src/
     balancesView.ts      # Who Paid What balances, settlement actions & live-validated split editor
     domUtils.ts          # Escaping, formatting, avatars & image compression helpers
   shared/
+    authHelpers.ts       # Pure Firebase Auth error classification & redirect retry metadata
     docVault.ts          # Local-only IndexedDB document vault + data URL / Blob safety
     invites.ts           # SHA-256 hashing, E.164 normalization, PII masking & fragment URL builders
     stateSchema.ts       # CSPRNG trip codes, progress sanitization & field-level diffing
+    telemetry.ts         # PII-scrubbed diagnostic ring buffer, global crash hooks & report beacon
     textItineraryParser.ts # Deterministic offline parser for freeform prompts & Day 1–N itineraries
     tripModel.ts         # Core trip, booking, expense & settlement models/sanitizers
     tripPlannerEngine.ts # Multi-location inference, imported-day merge & offline template generator
@@ -103,7 +111,7 @@ src/
   styles/app.css         # Calm light/dark design system
 firestore.rules          # Hardened strict Google-only invite-allowlist rules
 firestore.rules.test.ts  # Static rules invariant tests
-tests/                   # Unit tests (AI guards, core, features, invites, splits, schema, planner, text parser, wizard validation)
+tests/                   # Unit tests (AI guards, auth helpers, core, features, invites, splits, schema, telemetry, planner, text parser, wizard validation)
 SECURITY.md              # Full security architecture, threat model & reporting policy
 security_spec.md         # Compact security invariants reference
 ```

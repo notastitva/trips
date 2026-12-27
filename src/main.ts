@@ -78,9 +78,15 @@ import {
   formatINR,
   renderAvatar,
 } from './ui/domUtils.ts';
+import {
+  buildDiagnosticReportText,
+  installGlobalErrorHandlers,
+  recordClientError,
+} from './shared/telemetry.ts';
 import { TripWizardController } from './ui/tripWizard.ts';
 
 (function bootstrapTripPocketGuide() {
+  installGlobalErrorHandlers();
   const storage = createBrowserStorageAdapter();
   let hubIndex = loadHubIndex(storage);
   let activeTrip: TripDefinition | null = hubIndex.activeTripId ? loadTripPlan(storage, hubIndex.activeTripId) : null;
@@ -1421,13 +1427,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
         });
         return cloudSync;
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         cloudLoadPromise = null;
         cloudLoadFailed = true;
         cloudLoadErrorMsg =
           navigator.onLine === false
             ? 'You are offline — reconnect to sign in with Google or sync live.'
             : 'Could not load Google Sign-In. Check your internet connection or ad blocker and try again.';
+        recordClientError(
+          'cloud_load_error',
+          err instanceof Error ? err.message : cloudLoadErrorMsg,
+          { code: 'sdk_load_failed', source: 'firebaseCloud' }
+        );
         wizard.handleAuthStatus(
           null,
           { code: 'auth/sdk-load-failed', message: cloudLoadErrorMsg, canRetryWithRedirect: false },
@@ -2344,6 +2355,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
       closeManagedModal(document.getElementById('ios-install-modal'));
       return;
     }
+    if (action === 'copy-diagnostics') {
+      closeToolsMenu();
+      const report = buildDiagnosticReportText({
+        authSignedIn: Boolean(latestCloudStatus?.signedIn),
+        syncState: latestCloudStatus?.syncState || 'idle',
+        hasActiveTrip: Boolean(activeTrip),
+      });
+      void copyToClipboard(report)
+        .then(() => showToast('Copied diagnostic log (emails, phone numbers & invite tokens scrubbed).'))
+        .catch(() => showToast('Could not copy diagnostic log.'));
+      return;
+    }
     if (action === 'open-print-modal') {
       closeToolsMenu();
       openManagedModal(document.getElementById('print-keepsake-modal'));
@@ -2905,6 +2928,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
   }
 
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').catch((err: unknown) => {
+      recordClientError('sw_error', err instanceof Error ? err.message : String(err || 'SW register failed'), {
+        code: 'sw_register_failed',
+        source: 'sw.js',
+      });
+    });
   }
 })();

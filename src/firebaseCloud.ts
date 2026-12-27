@@ -37,6 +37,7 @@ import {
   type AuthErrorInfo,
   type AuthSignInResult,
 } from './shared/authHelpers.ts';
+import { recordClientError } from './shared/telemetry.ts';
 import {
   INVITE_DEFAULT_TTL_MS,
   INVITE_ID_RE,
@@ -150,6 +151,10 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error:', errInfo.operationType, errInfo.path, errInfo.error);
+  recordClientError('firestore_error', errInfo.error, {
+    code: errInfo.operationType,
+    source: errInfo.path || '',
+  });
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -245,6 +250,9 @@ export class GroupCloudSync {
       const info = classifyAuthError(err, this.getCurrentHost());
       this.lastAuthError = info;
       this.clearRedirectPendingInvite();
+      if (!info.isCancellation) {
+        recordClientError('auth_error', info.message, { code: info.code, source: 'redirect' });
+      }
       this.emit(info.isCancellation ? 'idle' : 'error', info.message);
     });
 
@@ -583,6 +591,9 @@ export class GroupCloudSync {
     } catch (err: unknown) {
       const info = classifyAuthError(err, this.getCurrentHost());
       this.lastAuthError = info;
+      if (!info.isCancellation) {
+        recordClientError('auth_error', info.message, { code: info.code, source: 'popup' });
+      }
       this.emit(info.isCancellation ? 'idle' : 'error', info.message);
       return { ok: false, error: info };
     }
@@ -602,6 +613,9 @@ export class GroupCloudSync {
       this.clearRedirectPendingInvite();
       const info = classifyAuthError(err, this.getCurrentHost());
       this.lastAuthError = info;
+      if (!info.isCancellation) {
+        recordClientError('auth_error', info.message, { code: info.code, source: 'redirect_start' });
+      }
       this.emit(info.isCancellation ? 'idle' : 'error', info.message);
       return { ok: false, error: info };
     }

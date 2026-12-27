@@ -104,11 +104,18 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **Minimal Allowed Modes:** `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, and `text_to_trip` only (all other modes return HTTP `400`).
 - **Input Bounds & Sanitization:** `text_to_trip` requires `15..12,000` characters, explicitly flags omitted required fields in `missingFields` instead of guessing, and passes all extracted bookings and stops through strict sanitizers (`sanitizeBookingItem`, `clampText`, `safeInt`). `generate_trip_plan` also clamps/sanitizes optional `perLegNotes`.
 - **Method & Size Guards:** `POST` only (`405` otherwise); `5 MB` max body enforced in both Express middleware and streaming reads (`413`).
-- **Origin Guard:** Rejects `Sec-Fetch-Site: cross-site` (`403`). When `ALLOWED_ORIGINS` is set, requires an exact allowlisted `Origin` (or `Sec-Fetch-Site: same-origin` when `Origin` is absent).
+- **Origin Guard:** Rejects `Sec-Fetch-Site: cross-site` (`403`). When `ALLOWED_ORIGINS` is set (configured on Vercel production for `trips-one-brown.vercel.app`, `trips-ark-06a6.vercel.app`, and `trips-git-main-ark-06a6.vercel.app`), requires an exact allowlisted `Origin` (or `Sec-Fetch-Site: same-origin` when `Origin` is absent).
 - **Rate Limiting:** Best-effort per-IP limiter (`20 requests / minute`, HTTP `429`) preferring `x-vercel-forwarded-for`, `x-real-ip`, then the rightmost `X-Forwarded-For` entry.
+- **Privacy-Safe Structured Logging & Metrics:** Emits single-line JSON logs (`mode`, `status`, `outcome`, `durationMs`, error class name only — never prompts, files, or keys) and low-cardinality `@vercel/functions` metrics (`ai.request`, `ai.duration_ms`).
 
 ### `GET /api/health` (`api/health.ts`)
 - Returns only `{ ok, aiConfigured }` without leaking keys or environment values.
+
+### `POST /api/report` (`api/report.ts`) & Client Telemetry (`src/shared/telemetry.ts`)
+- Collects global JS errors, unhandled rejections, non-cancellation auth errors, sanitized Firestore operation errors, SW failures, and browser CSP violation reports (`report-uri /api/report`).
+- Strictly scrubs emails, phone numbers, `#invite=` tokens, `?join=` codes, API keys, bearer tokens, and URL query/hash strings on **both** client and server before storing in the 30-entry `sessionStorage` ring buffer or emitting single-line structured JSON logs.
+- Enforces `POST` only (`405`), `16 KB` body cap (`413`), `Sec-Fetch-Site: cross-site` block (`403`), strict `Origin` check on app reports, and per-IP rate limiting (`30/min`, `429`), plus client-side 30s deduplication and 10 reports/session cap.
+- Emits low-cardinality `@vercel/functions` metrics (`client.report`, `csp.violation`).
 
 ### HTTP Security Headers (`server.ts` & `vercel.json`)
 - `X-Content-Type-Options: nosniff`
@@ -117,19 +124,20 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
 - `Cross-Origin-Opener-Policy: same-origin-allow-popups` (preserves Google Sign-In popup messaging while isolating tabs)
 - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (production/HTTPS)
-- `Content-Security-Policy-Report-Only` (scoped to `'self'`, Firebase Auth/Firestore, Google Sign-In popup/script origins, and Open-Meteo). Once zero violations are confirmed in live sessions, rename the header key to `Content-Security-Policy` to enforce blocking mode.
+- `Content-Security-Policy-Report-Only` (scoped to `'self'`, Firebase Auth/Firestore, Google Sign-In popup/script origins, and Open-Meteo, reporting violations to `/api/report`). Once zero violations are confirmed in live sessions, rename the header key to `Content-Security-Policy` to enforce blocking mode.
 
 ---
 
 ## 6. Independent Audit Status & Known Trade-Offs
 
 - **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical or Major findings; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `c1b32bf5-b5c8-4b2b-8396-4a7850d63c88`).
+- **Live Cloud Hardening Applied:** Firebase Authentication authorized domains updated for all `trips` Vercel production domains; Firebase browser API key restricted by HTTP referrer; Vercel `ALLOWED_ORIGINS` set and verified live (`403` on unauthorized/missing origin).
 - **Residual Trade-Offs (Intentional Free-Tier Choices):**
   - **Contact-number bearer links:** Without paid SMS OTP, a `#invite=` link acts as a single-use bearer capability redeemable by the first verified Google account that opens it before expiry. Owners should not forward links, and can inspect connected members, revoke pending links, or remove anyone anytime.
-  - **Redirect sign-in invite handoff:** When users opt into redirect sign-in after a blocked popup, pending invite payloads are stored briefly in `sessionStorage` (10-minute TTL) and removed immediately upon return, sign-out, or cancellation — never written to `localStorage`.
+  - **Redirect sign-in invite handoff:** When users opt into redirect sign-in after a blocked popup, pending invite payloads are stored briefly in `sessionStorage` (10-minute TTL) and removed immediately upon return, sign-out, or cancellation — never written to `localStorage`. `parseJoinInput()` also rejects arbitrary non-invite URLs.
   - **Rules array-loop limit:** CEL cannot loop over arbitrary-length lists; large arrays (`customStops`, `customPacking`, `travelers`, `payers`, `participants`) validate size bounds and sampled entries (`first`/`middle`/`last`), while `memberUids` and `tripIds` are fully unrolled.
-  - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended in production.
-  - **Report-only CSP:** Shipped in report-only mode first to validate Google Sign-In and PDF Blob previews before flipping to blocking mode.
+  - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended for self-hosted deployments.
+  - **Report-only CSP:** Shipped in report-only mode with `report-uri /api/report` first to validate Google Sign-In and PDF Blob previews before flipping to blocking mode.
   - **Minor backlog items:** Deeper nested element validation inside `planPayload`/`progress` dynamic maps, `resource != null` on `trips` `get` (currently fails closed as `permission-denied`), Action 4 profile-orphan cleanup guard, and clamping imported timestamps to `2020–2100` in `src/shared/tripModel.ts`.
 
 ---
@@ -139,7 +147,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 Run the full check suite locally before deploying any change:
 
 ```bash
-npm test              # 64 unit tests (authHelpers, invites, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
+npm test              # 70 unit tests (authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
 npm run lint          # tsc --noEmit + eslint firestore.rules
 npm run test:rules    # 9 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest

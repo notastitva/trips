@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { handleAiRequest, isAiRateLimited, isOriginAllowed } from './api/ai.ts';
 import { getHealthPayload } from './api/health.ts';
+import reportHandler from './api/report.ts';
 
 dotenv.config();
 
@@ -27,14 +28,18 @@ async function startServer() {
     }
     res.setHeader(
       'Content-Security-Policy-Report-Only',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://marine-api.open-meteo.com https://geocoding-api.open-meteo.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://marine-api.open-meteo.com https://geocoding-api.open-meteo.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/report"
     );
     next();
   });
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '5mb', type: ['application/json', 'application/csp-report', 'application/reports+json'] }));
 
   app.get('/api/health', (_req, res) => {
     res.json(getHealthPayload());
+  });
+
+  app.post('/api/report', async (req, res) => {
+    await reportHandler(req, res);
   });
 
   app.post('/api/ai', async (req, res) => {

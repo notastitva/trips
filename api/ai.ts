@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { metric } from '@vercel/functions';
 import {
   addDaysIso,
   createTraveler,
@@ -1052,7 +1053,41 @@ async function readRequestBody(req: VercelLikeRequest): Promise<unknown> {
   return {};
 }
 
+function logAiEvent(
+  level: 'info' | 'warn' | 'error',
+  fields: { mode: string; status: number; outcome: string; durationMs: number; reason?: string }
+): void {
+  const payload = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    event: 'ai_request',
+    mode: fields.mode,
+    status: fields.status,
+    outcome: fields.outcome,
+    durationMs: Math.round(fields.durationMs),
+    ...(fields.reason ? { reason: fields.reason } : {}),
+  });
+  if (level === 'error') console.error(payload);
+  else if (level === 'warn') console.warn(payload);
+  else console.log(payload);
+}
+
+function recordAiMetrics(mode: string, status: number, outcome: string, durationMs: number): void {
+  const safeMode = ALLOWED_MODES.has(mode) ? mode : 'other';
+  metric('ai.request', 1, {
+    mode: safeMode,
+    outcome,
+    status_class: `${Math.floor(status / 100)}xx`,
+  });
+  metric('ai.duration_ms', Math.max(0, Math.round(durationMs)), {
+    mode: safeMode,
+    outcome,
+  });
+}
+
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse): Promise<void> {
+  const startedAt = performance.now();
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     res.status(405).json({ error: 'Method not allowed. Use POST.' });
@@ -1060,33 +1095,76 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
   }
 
   if (!isOriginAllowed(req.headers)) {
+    const durationMs = performance.now() - startedAt;
+    recordAiMetrics('other', 403, 'origin_blocked', durationMs);
+    logAiEvent('warn', { mode: 'other', status: 403, outcome: 'origin_blocked', durationMs });
     res.status(403).json({ error: 'Cross-site requests are not allowed.' });
     return;
   }
 
   const clientIp = getHeaderIp(req.headers) || String(req.socket?.remoteAddress || 'unknown');
   if (isAiRateLimited(clientIp)) {
+    const durationMs = performance.now() - startedAt;
+    recordAiMetrics('other', 429, 'rate_limited', durationMs);
+    logAiEvent('warn', { mode: 'other', status: 429, outcome: 'rate_limited', durationMs });
     res.status(429).json({ error: 'Too many requests in a minute — please pause briefly and try again.' });
     return;
   }
 
+  let mode = 'other';
   try {
     let body: unknown;
     try {
       body = await readRequestBody(req);
     } catch (err) {
+      const durationMs = performance.now() - startedAt;
       if (err instanceof PayloadTooLargeError) {
+        recordAiMetrics('other', 413, 'payload_too_large', durationMs);
+        logAiEvent('warn', { mode: 'other', status: 413, outcome: 'payload_too_large', durationMs });
         res.status(413).json({ error: err.message });
         return;
       }
+      recordAiMetrics('other', 400, 'invalid_json', durationMs);
+      logAiEvent('warn', { mode: 'other', status: 400, outcome: 'invalid_json', durationMs });
       res.status(400).json({ error: 'Malformed JSON body.' });
       return;
     }
 
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      const rawMode = clampText((body as Record<string, unknown>).mode, 32);
+      if (ALLOWED_MODES.has(rawMode)) mode = rawMode;
+    }
+
     const result = await handleAiRequest(body);
+    const durationMs = performance.now() - startedAt;
+    const outcome =
+      result.status >= 200 && result.status < 300
+        ? 'success'
+        : result.status === 429
+          ? 'upstream_rate_limited'
+          : result.status === 503
+            ? 'unconfigured'
+            : result.status >= 500
+              ? 'server_error'
+              : 'client_error';
+    recordAiMetrics(mode, result.status, outcome, durationMs);
+    logAiEvent(result.status >= 500 ? 'error' : result.status >= 400 ? 'warn' : 'info', {
+      mode,
+      status: result.status,
+      outcome,
+      durationMs,
+    });
     res.status(result.status).json(result.body);
   } catch (err) {
-    console.error('Unhandled /api/ai error:', err);
+    const durationMs = performance.now() - startedAt;
+    recordAiMetrics(mode, 502, 'unhandled_exception', durationMs);
+    logAiEvent('error', {
+      mode,
+      status: 502,
+      outcome: 'unhandled_exception',
+      durationMs,
+      reason: err instanceof Error ? err.name : 'Error',
+    });
     res.status(502).json({
       error: 'Temporary server error while processing request. Please try again shortly.',
     });
