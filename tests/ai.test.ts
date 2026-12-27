@@ -51,6 +51,7 @@ describe('api/health & api/ai', () => {
     assert.equal((await handleAiRequest({ mode: 'wallet_scan', text: 'PNR ABC123' })).status, 503);
     assert.equal((await handleAiRequest({ mode: 'booking_parse', text: 'Flight DEL to JAI' })).status, 503);
     assert.equal((await handleAiRequest({ mode: 'generate_trip_plan', title: 'Test' })).status, 503);
+    assert.equal((await handleAiRequest({ mode: 'text_to_trip', text: '5 days in Goa for 4 friends' })).status, 503);
     if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
   });
 

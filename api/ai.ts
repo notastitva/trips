@@ -1,14 +1,19 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
+  addDaysIso,
+  createTraveler,
+  isValidIsoDate,
   sanitizeBookingItem,
   sanitizeTripDefinition,
+  todayIsoDate,
   type BookingItem,
   type TripDefinition,
 } from '../src/shared/tripModel.ts';
 import { buildOfflineTripDefinition, inferDateRangeAndLegs } from '../src/shared/tripPlannerEngine.ts';
+import { parseTextOnlyTripOffline } from '../src/shared/textItineraryParser.ts';
 
 const MODEL_NAME = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
-const ALLOWED_MODES = new Set(['expense', 'wallet_scan', 'booking_parse', 'generate_trip_plan']);
+const ALLOWED_MODES = new Set(['expense', 'wallet_scan', 'booking_parse', 'generate_trip_plan', 'text_to_trip']);
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_WALLET_DOC_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 const ALLOWED_SLOTS = new Set(['Morning', 'Afternoon', 'Evening', 'Night']);
@@ -201,6 +206,7 @@ export async function handleAiRequest(payload: unknown): Promise<AiHandlerResult
     if (mode === 'expense') return await runExpenseLogger(ai, reqObj);
     if (mode === 'wallet_scan') return await runWalletScan(ai, reqObj);
     if (mode === 'booking_parse') return await runBookingParse(ai, reqObj);
+    if (mode === 'text_to_trip') return await runTextToTrip(ai, reqObj);
     return await runGenerateTripPlan(ai, reqObj);
   } catch (err) {
     return formatGeminiError(err);
@@ -539,12 +545,23 @@ async function runGenerateTripPlan(ai: GoogleGenAI, reqObj: Record<string, unkno
   const rawPrefs = (reqObj.preferences && typeof reqObj.preferences === 'object' ? reqObj.preferences : {}) as Record<string, unknown>;
   const paceVal: 'relaxed' | 'balanced' | 'packed' =
     rawPrefs.pace === 'relaxed' ? 'relaxed' : rawPrefs.pace === 'packed' ? 'packed' : 'balanced';
+  const rawPerLeg =
+    rawPrefs.perLegNotes && typeof rawPrefs.perLegNotes === 'object' && !Array.isArray(rawPrefs.perLegNotes)
+      ? (rawPrefs.perLegNotes as Record<string, unknown>)
+      : {};
+  const perLegNotes: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawPerLeg).slice(0, 12)) {
+    const cleanVal = clampText(v, 500);
+    const cleanKey = clampText(k, 40);
+    if (cleanKey && cleanVal) perLegNotes[cleanKey] = cleanVal;
+  }
+
   const preferences = {
     vibes: Array.isArray(rawPrefs.vibes) ? rawPrefs.vibes.map((v) => clampText(v, 28)).filter(Boolean).slice(0, 10) : [],
     pace: paceVal,
     mustDos: clampText(rawPrefs.mustDos, 1200),
     constraints: clampText(rawPrefs.constraints, 800),
-    perLegNotes: {},
+    perLegNotes,
   };
 
   const inferred = inferDateRangeAndLegs(
@@ -557,7 +574,7 @@ async function runGenerateTripPlan(ai: GoogleGenAI, reqObj: Record<string, unkno
 
   // Build guaranteed offline baseline first so bookings/dates/travelers are ALWAYS preserved faithfully
   const baseline = buildOfflineTripDefinition({
-    step: 4,
+    step: 5,
     title: title || inferred.legs.map((l) => l.name).join(' & '),
     startDate: inferred.startDate,
     endDate: inferred.endDate,
@@ -572,6 +589,9 @@ async function runGenerateTripPlan(ai: GoogleGenAI, reqObj: Record<string, unkno
     updatedAt: Date.now(),
   });
 
+  const legNotesSummary = Object.entries(perLegNotes)
+    .map(([legKey, note]) => `${legKey}: ${note}`)
+    .join(' | ');
   const remainingBudget = Math.max(0, budgetCap - inferred.bookedTotal);
   const promptText =
     `Design a calm, practical, well-paced day-by-day travel itinerary & checklist in JSON for:\n` +
@@ -584,7 +604,9 @@ async function runGenerateTripPlan(ai: GoogleGenAI, reqObj: Record<string, unkno
     `- Vibes: ${preferences.vibes.join(', ') || 'balanced local highlights'}\n` +
     `- Pace: ${preferences.pace}\n` +
     `- Specific must-dos: ${preferences.mustDos || '(None specified — suggest iconic highlights + great cafes)'}\n` +
-    `- Constraints: ${preferences.constraints || '(None specified)'}\n\n` +
+    `- Constraints: ${preferences.constraints || '(None specified)'}\n` +
+    (legNotesSummary ? `- Per-leg notes: ${legNotesSummary}\n` : '') +
+    '\n' +
     'Requirements:\n' +
     '1. Return real approximate latitude/longitude and marine/cashHeavy booleans for each leg.\n' +
     '2. Create 2 to 4 realistic stops per day (Morning/Afternoon/Evening/Night) with real place names, realistic Google Maps search queries, brief descriptions, 2-3 short highlights, and realistic INR cost estimates (total for the whole group) that fit comfortably within remainingBudget.\n' +
@@ -760,6 +782,231 @@ async function runGenerateTripPlan(ai: GoogleGenAI, reqObj: Record<string, unkno
   return {
     status: 200,
     body: { trip: finalTrip },
+  };
+}
+
+async function runTextToTrip(ai: GoogleGenAI, reqObj: Record<string, unknown>): Promise<AiHandlerResult> {
+  const rawText = clampText(reqObj.text, 12_000);
+  if (rawText.length < 15) {
+    return { status: 400, body: { error: 'Please paste at least 15 characters describing your trip or itinerary.' } };
+  }
+  const refDate = isValidIsoDate(reqObj.currentDate) ? reqObj.currentDate : todayIsoDate();
+  const offlineFallback = parseTextOnlyTripOffline(rawText, refDate);
+
+  const promptText =
+    `Today's reference date: ${refDate}.\n` +
+    'Parse the following plain-text trip input (it may be a short freeform trip prompt OR a full day-by-day itinerary) into structured JSON.\n' +
+    'Rules:\n' +
+    '1. If the input already lists day-by-day stops/places, PRESERVE them accurately in `days` with Morning/Afternoon/Evening/Night slots, times, descriptions, Google Maps search queries, and INR estimates.\n' +
+    '2. If the input is a short prompt (e.g., "5 days in Goa for 4 friends, ₹40k"), build a realistic, calm 2–4 stops/day itinerary matching the requested vibes, pace, and budget.\n' +
+    '3. Do NOT fabricate missing dates or budget when not mentioned or clearly implied: leave `startDate`/`endDate` as "" and `budgetCap` as 0, and list any omitted fields in `missingFields` (choices: "title", "locations", "startDate", "endDate", "budgetCap", "travelers", "vibes").\n' +
+    '4. Extract any confirmed flights/trains/stays/permits mentioned in the text into `bookings`.\n' +
+    '5. Provide `travelerNames` if names are explicitly mentioned, otherwise `travelerCount` (0 if not mentioned).\n\n' +
+    `--- USER TEXT ---\n${rawText}\n--- END USER TEXT ---`;
+
+  const response = await generateWithRetry(() =>
+    ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: promptText,
+      config: {
+        systemInstruction:
+          'You are an expert travel planner who converts freeform trip notes, WhatsApp itineraries, or short text prompts into structured Trip Pocket Guide JSON. Preserve every user-provided place and timing faithfully, keep costs in INR, and explicitly flag omitted required fields in missingFields instead of guessing.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            kind: { type: Type.STRING },
+            title: { type: Type.STRING },
+            startDate: { type: Type.STRING },
+            endDate: { type: Type.STRING },
+            durationDays: { type: Type.INTEGER },
+            locations: { type: Type.ARRAY, items: { type: Type.STRING } },
+            budgetCap: { type: Type.INTEGER },
+            travelerCount: { type: Type.INTEGER },
+            travelerNames: { type: Type.ARRAY, items: { type: Type.STRING } },
+            vibes: { type: Type.ARRAY, items: { type: Type.STRING } },
+            pace: { type: Type.STRING },
+            mustDos: { type: Type.STRING },
+            constraints: { type: Type.STRING },
+            bookings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  type: { type: Type.STRING },
+                  label: { type: Type.STRING },
+                  from: { type: Type.STRING },
+                  to: { type: Type.STRING },
+                  destination: { type: Type.STRING },
+                  date: { type: Type.STRING },
+                  endDate: { type: Type.STRING },
+                  startTime: { type: Type.STRING },
+                  endTime: { type: Type.STRING },
+                  pnr: { type: Type.STRING },
+                  cost: { type: Type.INTEGER },
+                },
+                required: ['type', 'label'],
+              },
+            },
+            days: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  day: { type: Type.INTEGER },
+                  title: { type: Type.STRING },
+                  stops: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        slot: { type: Type.STRING },
+                        time: { type: Type.STRING },
+                        title: { type: Type.STRING },
+                        desc: { type: Type.STRING },
+                        highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        mapQuery: { type: Type.STRING },
+                        est: { type: Type.INTEGER },
+                        tags: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      },
+                      required: ['slot', 'title'],
+                    },
+                  },
+                  checklist: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: ['day', 'stops'],
+              },
+            },
+            missingFields: { type: Type.ARRAY, items: { type: Type.STRING } },
+            summary: { type: Type.STRING },
+          },
+          required: ['title', 'locations', 'days', 'missingFields', 'summary'],
+        },
+      },
+    })
+  );
+
+  const parsed = safeParseJson(response.text);
+  const title = clampText(parsed.title, 100) || offlineFallback.title;
+  const startDate = isValidIsoDate(parsed.startDate) ? parsed.startDate : offlineFallback.startDate;
+  const durationDays = safeInt(parsed.durationDays, 0, 60, offlineFallback.durationDays);
+  let endDate = isValidIsoDate(parsed.endDate) ? parsed.endDate : offlineFallback.endDate;
+  if (!endDate && startDate && durationDays > 0) {
+    endDate = addDaysIso(startDate, durationDays - 1);
+  }
+
+  const locations = (Array.isArray(parsed.locations) ? parsed.locations : [])
+    .map((l) => clampText(l, 60))
+    .filter(Boolean)
+    .slice(0, 12);
+  const finalLocations = locations.length ? locations : offlineFallback.locations;
+
+  const bookings: BookingItem[] = (Array.isArray(parsed.bookings) ? parsed.bookings : [])
+    .slice(0, 40)
+    .map((b) => sanitizeBookingItem(b))
+    .filter((b): b is BookingItem => Boolean(b));
+
+  const budgetCap = safeInt(parsed.budgetCap, 0, 50_000_000, offlineFallback.budgetCap);
+
+  const names = (Array.isArray(parsed.travelerNames) ? parsed.travelerNames : [])
+    .map((n) => clampText(n, 40))
+    .filter(Boolean)
+    .slice(0, 20);
+  const tCount = safeInt(parsed.travelerCount, 0, 20, 0);
+  let travelers = offlineFallback.travelers;
+  if (names.length >= 1) {
+    travelers = names.map((name, idx) => createTraveler(name, idx, { id: idx === 0 ? 'tr_me' : undefined, isGuest: idx > 0 }));
+  } else if (tCount >= 1) {
+    travelers = Array.from({ length: tCount }, (_, idx) =>
+      createTraveler(idx === 0 ? 'Me' : `Traveler ${idx + 1}`, idx, { id: idx === 0 ? 'tr_me' : undefined, isGuest: idx > 0 })
+    );
+  }
+
+  const allowedVibeSet = new Set(['cafes', 'sunset', 'heritage', 'nature', 'adventure', 'scuba', 'nightlife', 'shopping', 'wellness', 'family']);
+  const vibes = (Array.isArray(parsed.vibes) ? parsed.vibes : [])
+    .map((v) => clampText(v, 28).toLowerCase())
+    .filter((v) => allowedVibeSet.has(v))
+    .slice(0, 10);
+  const finalVibes = vibes.length ? Array.from(new Set(vibes)) : offlineFallback.vibes;
+
+  const paceRaw = clampText(parsed.pace, 16).toLowerCase();
+  const pace: 'relaxed' | 'balanced' | 'packed' | undefined =
+    paceRaw === 'relaxed' || paceRaw === 'balanced' || paceRaw === 'packed' ? paceRaw : offlineFallback.pace;
+
+  const importedDays = (Array.isArray(parsed.days) ? (parsed.days as Array<Record<string, unknown>>) : [])
+    .slice(0, 60)
+    .map((d) => {
+      const dayNum = safeInt(d.day, 1, 60, 0);
+      if (!dayNum) return null;
+      const stops = (Array.isArray(d.stops) ? (d.stops as Array<Record<string, unknown>>) : [])
+        .slice(0, 8)
+        .map((s, idx) => {
+          const slotRaw = clampText(s.slot, 16);
+          const slot = (ALLOWED_SLOTS.has(slotRaw) ? slotRaw : 'Afternoon') as 'Morning' | 'Afternoon' | 'Evening' | 'Night';
+          const stTitle = clampText(s.title, 140) || 'Stop';
+          const q = clampText(s.mapQuery, 140) || `${stTitle} ${finalLocations[0] || ''}`.trim();
+          return {
+            id: `d${dayNum}_ai_${idx + 1}`,
+            slot,
+            time: clampText(s.time, 36) || 'Flexible',
+            title: stTitle,
+            desc: clampText(s.desc, 340),
+            highlights: (Array.isArray(s.highlights) ? s.highlights : []).map((h) => clampText(h, 120)).filter(Boolean).slice(0, 4),
+            maps: [{ label: 'Open in Maps', query: q }],
+            est: safeInt(s.est, 0, 5_000_000, 0),
+            tags: (Array.isArray(s.tags) ? s.tags : finalVibes.slice(0, 1)).map((t) => clampText(t, 24).toLowerCase()).filter(Boolean).slice(0, 3),
+          };
+        });
+      const checklist = (Array.isArray(d.checklist) ? d.checklist : []).map((c) => clampText(c, 160)).filter(Boolean).slice(0, 6);
+      return {
+        day: dayNum,
+        ...(clampText(d.title, 140) ? { title: clampText(d.title, 140) } : {}),
+        stops,
+        ...(checklist.length ? { checklist } : {}),
+      };
+    })
+    .filter((d): d is NonNullable<typeof d> => Boolean(d));
+
+  const missingSet = new Set<string>();
+  for (const mf of Array.isArray(parsed.missingFields) ? parsed.missingFields : []) {
+    const clean = clampText(mf, 24);
+    if (['title', 'locations', 'startDate', 'endDate', 'budgetCap', 'travelers', 'vibes'].includes(clean)) {
+      missingSet.add(clean);
+    }
+  }
+  if (!title) missingSet.add('title');
+  if (!finalLocations.length) missingSet.add('locations');
+  if (!startDate) missingSet.add('startDate');
+  if (!endDate) missingSet.add('endDate');
+  if (budgetCap < 1000) missingSet.add('budgetCap');
+  if (!travelers.length) missingSet.add('travelers');
+  if (!finalVibes.length) missingSet.add('vibes');
+
+  return {
+    status: 200,
+    body: {
+      parsed: {
+        kind: parsed.kind === 'structured_itinerary' ? 'structured_itinerary' : offlineFallback.kind,
+        title,
+        startDate,
+        endDate,
+        durationDays: Math.max(durationDays, importedDays.reduce((m, d) => Math.max(m, d.day), 0)),
+        locations: finalLocations,
+        bookings: bookings.length ? bookings : offlineFallback.bookings,
+        budgetCap,
+        travelers,
+        vibes: finalVibes,
+        ...(pace ? { pace } : {}),
+        mustDos: clampText(parsed.mustDos, 1200) || offlineFallback.mustDos,
+        constraints: clampText(parsed.constraints, 800) || offlineFallback.constraints,
+        perLegNotes: {},
+        importedDays: importedDays.length ? importedDays : offlineFallback.importedDays,
+        missingFields: Array.from(missingSet),
+        summary: clampText(parsed.summary, 280) || offlineFallback.summary,
+        source: 'ai',
+      },
+    },
   };
 }
 

@@ -52,6 +52,7 @@ import {
   isSafeVaultDataUrl,
   listVaultDocuments,
   saveVaultDocument,
+  validateVaultInput,
   type VaultDocument,
 } from './shared/docVault.ts';
 import { closeManagedModal, openManagedModal, syncTablistRoving, wireRovingTablist } from './shared/modalFocus.ts';
@@ -105,6 +106,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let deferredInstallPrompt: { prompt: () => Promise<void> } | null = null;
   let undoStack: Array<{ label: string; progress: TripProgress; expenses: Record<string, ExpenseEntry> }> = [];
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingDeleteTripId = '';
 
   let cloudSync: GroupCloudSync | null = null;
   let cloudLoadPromise: Promise<GroupCloudSync | null> | null = null;
@@ -145,6 +147,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
     expensesMap = entry.expenses;
     persistProgress();
     saveTripExpenses(storage, activeTrip.id, expensesMap);
+    if (cloudSync?.getCurrentTripCode()) {
+      for (const exp of Object.values(expensesMap)) {
+        void cloudSync.pushExpense(exp);
+      }
+    }
     renderAll();
     showToast(`Undid ${entry.label}.`);
   }
@@ -266,6 +273,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
   const wizard = new TripWizardController({
     storage,
     getCurrentUser: () => cloudSync?.getCurrentUser() || null,
+    isAuthResolved: () => (cloudSync ? cloudSync.isAuthResolved() : storage.get(CLOUD_HINT_KEY) !== '1'),
+    requestGoogleSignIn: async () => {
+      const s = await ensureCloudSync();
+      if (!s) return false;
+      return s.signIn();
+    },
+    requestGoogleSignOut: async () => {
+      await cloudSync?.signOutUser();
+    },
     onTripCreated: (trip, isAdapt) => {
       activeTrip = trip;
       saveTripPlan(storage, trip);
@@ -291,6 +307,24 @@ import { TripWizardController } from './ui/tripWizard.ts';
       renderAll();
       void fetchAllLegWeather();
       showToast(isAdapt ? 'Trip adapted to updated bookings!' : `Created "${trip.title}"!`);
+
+      // Automatically create a private Firestore Trip Space when online & signed in
+      if (!isAdapt && navigator.onLine !== false) {
+        void ensureCloudSync().then((s) => {
+          const u = s?.getCurrentUser();
+          if (!s || !u?.isGoogleVerified) return;
+          s.createTripSpace(trip)
+            .then((code) => {
+              updateTripCloudCode(storage, trip.id, code);
+              hubIndex = loadHubIndex(storage);
+              renderGroupUI();
+              showToast(`Created & synced "${trip.title}" (${code})!`);
+            })
+            .catch(() => {
+              showToast(`Saved "${trip.title}" locally — cloud sync paused.`);
+            });
+        });
+      }
     },
     showToast,
     refreshVaultList: () => refreshVaultList(),
@@ -310,6 +344,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     currentMapScope = 'all';
     openStopIds.clear();
     addingStopDay = null;
+    pendingDeleteTripId = '';
     closeManagedModal(document.getElementById('trip-switcher-modal'));
     renderAll();
     void refreshVaultList();
@@ -326,12 +361,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (!listEl) return;
     hubIndex = loadHubIndex(storage);
     if (!hubIndex.trips.length) {
-      listEl.innerHTML = '<p class="wizard-muted-note m-0">No trips saved yet. Start by planning your first trip.</p>';
+      listEl.innerHTML = '<p class="wizard-muted-note m-0">No trips saved yet. Sign in with Google to start planning your first trip.</p>';
       return;
     }
     listEl.innerHTML = hubIndex.trips
       .map((t) => {
         const isActive = activeTrip?.id === t.id;
+        const confirming = pendingDeleteTripId === t.id;
         return (
           `<div class="trip-switcher-card${isActive ? ' is-active' : ''}">` +
             `<button type="button" class="trip-switcher-main" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">` +
@@ -343,8 +379,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
               `<div class="trip-switcher-meta">${t.totalDays}D · ${t.travelerCount} ${t.travelerCount === 1 ? 'traveler' : 'travelers'}</div>` +
             '</button>' +
             '<div class="trip-switcher-actions">' +
-              `<button type="button" class="btn btn-sm" data-app-action="adapt-trip" data-trip-id="${escapeHtml(t.id)}">Adapt</button>` +
-              `<button type="button" class="btn btn-sm" data-app-action="delete-trip" data-trip-id="${escapeHtml(t.id)}" aria-label="Delete ${escapeHtml(t.title)}">×</button>` +
+              (confirming
+                ? '<div class="wizard-delete-confirm">' +
+                    `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-trip" data-trip-id="${escapeHtml(t.id)}">Remove</button>` +
+                    '<button type="button" class="btn btn-sm" data-app-action="cancel-delete-trip">Cancel</button>' +
+                  '</div>'
+                : `<button type="button" class="btn btn-sm" data-app-action="adapt-trip" data-trip-id="${escapeHtml(t.id)}">Adapt</button>` +
+                  `<button type="button" class="btn btn-sm" data-app-action="delete-trip" data-trip-id="${escapeHtml(t.id)}" aria-label="Remove ${escapeHtml(t.title)}">×</button>`) +
             '</div>' +
           '</div>'
         );
@@ -412,8 +453,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
   async function fetchAllLegWeather(): Promise<void> {
     if (!activeTrip) return;
-    const first = activeTrip.legs[0];
-    if (first) await fetchLegWeather(first.id);
+    await Promise.allSettled(activeTrip.legs.slice(0, 6).map((leg) => fetchLegWeather(leg.id)));
   }
 
   function renderHeaderWeather(): void {
@@ -444,6 +484,27 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const tabsEl = document.getElementById('main-tabs-nav');
     const mainEl = document.getElementById('main-content');
     const mobileNav = document.getElementById('mobile-bottom-nav');
+    const planCta = document.getElementById('welcome-plan-cta');
+    const signedBar = document.getElementById('welcome-signed-in-bar');
+    const exportJsonBtn = document.getElementById('btn-export-json-backup') as HTMLButtonElement | null;
+
+    if (exportJsonBtn) {
+      exportJsonBtn.disabled = !activeTrip;
+    }
+
+    const isSignedIn = Boolean(latestCloudStatus?.signedIn && latestCloudStatus?.isGoogleVerified);
+    if (planCta) {
+      planCta.textContent = isSignedIn ? '+ Plan a New Trip' : 'Sign in with Google & Plan Trip';
+    }
+    if (signedBar) {
+      if (isSignedIn && latestCloudStatus?.displayName) {
+        signedBar.textContent = `Signed in as ${latestCloudStatus.displayName}`;
+        signedBar.classList.remove('is-hidden');
+      } else {
+        signedBar.textContent = '';
+        signedBar.classList.add('is-hidden');
+      }
+    }
 
     if (!activeTrip) {
       document.title = 'Trip Pocket Guide';
@@ -587,6 +648,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       if (q && !stops.length) continue;
 
+      const dayStopsAll = getStopsForDay(d.day);
+      const dayDone = dayStopsAll.filter((s) => progress!.checkedStops[s.id]).length;
+      const daySpent = Object.values(expensesMap)
+        .filter((ex) => ex.day === d.day)
+        .reduce((sum, ex) => sum + (ex.amount || 0), 0);
+
       const stopsHtml = stops
         .map((st, idx) => renderStopRow(st, d.day, idx, stops.length))
         .join('');
@@ -595,7 +662,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
         `<article class="day-card" data-day="${d.day}">` +
           '<div class="day-card-head">' +
             '<div>' +
-              `<div class="day-region-tag" style="color:${leg?.accentColor || 'var(--teal)'}">${escapeHtml(d.region)}${d.isTransitDay ? ' · Transit Day' : ''}</div>` +
+              '<div class="day-card-meta-row">' +
+                `<div class="day-region-tag" style="color:${leg?.accentColor || 'var(--teal)'}">${escapeHtml(d.region)}${d.isTransitDay ? ' · Transit Day' : ''}</div>` +
+                `<span class="day-progress-pill tabular">${dayDone}/${dayStopsAll.length} done</span>` +
+                (daySpent > 0 ? `<span class="day-progress-pill tabular">${escapeHtml(formatINR(daySpent))}</span>` : '') +
+              '</div>' +
               `<h2 class="day-card-title">${escapeHtml(d.title)}</h2>` +
             '</div>' +
             `<button type="button" class="btn btn-sm no-print" data-app-action="toggle-add-stop" data-day="${d.day}">+ Stop</button>` +
@@ -605,7 +676,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
         '</article>';
     }
 
-    daysRoot.innerHTML = html || '<div class="section-card"><p class="map-list-empty m-0">No stops match your search or filter.</p></div>';
+    daysRoot.innerHTML =
+      html ||
+      '<div class="section-card" style="text-align:center;">' +
+        '<p class="map-list-empty m-0">No stops match your search or filter.</p>' +
+        '<button type="button" class="btn btn-sm mt-sm" data-app-action="clear-filters">Clear Search &amp; Filter</button>' +
+      '</div>';
   }
 
   function renderStopRow(st: TripStop, dayNum: number, idx: number, total: number): string {
@@ -664,6 +740,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           '<input name="est" type="number" min="0" step="50" class="text-input tabular" placeholder="Est. cost ₹ (optional)" />' +
           '<input name="desc" type="text" class="text-input" placeholder="Brief note (optional)" maxlength="240" />' +
         '</div>' +
+        '<p class="wizard-field-error is-hidden" id="add-stop-error" role="alert"></p>' +
         '<div class="add-stop-actions mt-sm">' +
           '<button type="button" class="btn btn-sm" data-app-action="cancel-add-stop">Cancel</button>' +
           '<button type="submit" class="btn btn-sm btn-teal">Save Stop</button>' +
@@ -1288,6 +1365,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
             if (activeTrip && status.tripCode) {
               updateTripCloudCode(storage, activeTrip.id, status.tripCode);
             }
+            wizard.handleAuthChanged(
+              status.signedIn
+                ? {
+                    uid: status.uid,
+                    displayName: status.displayName,
+                    email: status.email,
+                    photoURL: status.photoURL,
+                    isGoogleVerified: status.isGoogleVerified,
+                  }
+                : null
+            );
+            renderHeader();
             renderGroupUI();
             void refreshQrDisplay();
           },
@@ -1310,7 +1399,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const statusText = document.getElementById('cloud-status-text');
     const codeDisplay = document.getElementById('cloud-trip-code-display');
     const codeWrap = document.getElementById('cloud-code-box');
-    const publishBtn = document.getElementById('btn-cloud-publish');
+    const publishBtn = document.getElementById('btn-cloud-publish') as HTMLButtonElement | null;
     const membersRoot = document.getElementById('cloud-members-list');
     const travelersRoot = document.getElementById('cloud-travelers-root');
     const leaveBtn = document.getElementById('btn-cloud-leave-space');
@@ -1328,7 +1417,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
       headerLabel.textContent =
         status?.signedIn && status.tripCode
           ? `Live (${status.memberCount})`
-          : 'Group';
+          : status?.signedIn
+            ? 'Signed in'
+            : 'Group';
     }
     if (signedOutPane) signedOutPane.classList.toggle('is-hidden', Boolean(status?.signedIn));
     if (signedInPane) signedInPane.classList.toggle('is-hidden', !status?.signedIn);
@@ -1339,7 +1430,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     if (codeDisplay) codeDisplay.textContent = status?.tripCode || '—';
     if (codeWrap) codeWrap.classList.toggle('is-hidden', !status?.tripCode);
-    if (publishBtn) publishBtn.classList.toggle('is-hidden', Boolean(!activeTrip || status?.tripCode));
+    if (publishBtn) {
+      publishBtn.classList.toggle('is-hidden', Boolean(!activeTrip || status?.tripCode));
+      publishBtn.disabled = navigator.onLine === false || status?.syncState === 'connecting' || status?.syncState === 'saving';
+    }
     if (leaveBtn) {
       leaveBtn.classList.toggle('is-hidden', !status?.tripCode);
       leaveBtn.textContent = status?.isOwner && (status.memberCount || 0) <= 1 ? 'Delete Space' : 'Leave';
@@ -1602,17 +1696,39 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (!btn) return;
     const action = btn.getAttribute('data-app-action');
 
+    const closeToolsMenu = () => {
+      document.getElementById('header-tools-popover')?.classList.remove('is-open');
+      document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
+      document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
+    };
+
     if (action === 'open-wizard') {
+      closeToolsMenu();
       closeManagedModal(document.getElementById('trip-switcher-modal'));
-      wizard.openNew(true);
+      void ensureCloudSync();
+      wizard.openNew(false);
+      return;
+    }
+    if (action === 'open-wizard-text') {
+      closeToolsMenu();
+      closeManagedModal(document.getElementById('trip-switcher-modal'));
+      void ensureCloudSync();
+      wizard.openNew(false, 'text');
+      return;
+    }
+    if (action === 'close-wizard') {
+      wizard.close();
       return;
     }
     if (action === 'open-trip-switcher') {
+      closeToolsMenu();
+      pendingDeleteTripId = '';
       renderTripSwitcher();
       openManagedModal(document.getElementById('trip-switcher-modal'));
       return;
     }
     if (action === 'close-trip-switcher') {
+      pendingDeleteTripId = '';
       closeManagedModal(document.getElementById('trip-switcher-modal'));
       return;
     }
@@ -1622,17 +1738,37 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'adapt-trip') {
+      closeToolsMenu();
       const id = btn.getAttribute('data-trip-id') || activeTrip?.id || '';
       const plan = id ? loadTripPlan(storage, id) : null;
       if (plan) {
         closeManagedModal(document.getElementById('trip-switcher-modal'));
+        void ensureCloudSync();
         wizard.openAdapt(plan);
       }
       return;
     }
     if (action === 'delete-trip') {
       const id = btn.getAttribute('data-trip-id') || '';
+      if (id) {
+        pendingDeleteTripId = id;
+        renderTripSwitcher();
+      }
+      return;
+    }
+    if (action === 'cancel-delete-trip') {
+      pendingDeleteTripId = '';
+      renderTripSwitcher();
+      return;
+    }
+    if (action === 'confirm-delete-trip') {
+      const id = btn.getAttribute('data-trip-id') || '';
       if (!id) return;
+      const meta = hubIndex.trips.find((t) => t.id === id);
+      if (meta?.cloudCode && cloudSync && cloudSync.getCurrentTripCode() === meta.cloudCode) {
+        cloudSync.detachLocalActiveTrip();
+      }
+      pendingDeleteTripId = '';
       const idx = deleteTripData(storage, id);
       hubIndex = idx;
       if (activeTrip?.id === id) {
@@ -1643,7 +1779,16 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       renderTripSwitcher();
       renderAll();
+      void refreshVaultList();
       showToast('Trip removed from this device.');
+      return;
+    }
+    if (action === 'clear-filters' && progress) {
+      searchQuery = '';
+      progress.activeFilter = 'all';
+      const searchEl = document.getElementById('itinerary-search-input') as HTMLInputElement | null;
+      if (searchEl) searchEl.value = '';
+      renderItinerary();
       return;
     }
     if (action === 'switch-tab') {
@@ -1927,6 +2072,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'open-sync-sheet') {
+      closeToolsMenu();
       openManagedModal(document.getElementById('sync-sheet-modal'));
       void ensureCloudSync().then(() => {
         renderGroupUI();
@@ -2010,16 +2156,37 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (uid) void cloudSync?.removeMember(uid);
       return;
     }
-    if (action === 'claim-traveler') {
+    if (action === 'claim-traveler' && activeTrip) {
       const tid = btn.getAttribute('data-id') || '';
-      if (tid && activeTrip) {
+      const uid = latestCloudStatus?.uid || '';
+      if (tid && uid) {
+        activeTrip.travelers = activeTrip.travelers.map((t) => {
+          if (t.id === tid) return { ...t, uid, isGuest: false };
+          if (t.uid === uid) return { ...t, uid: undefined, isGuest: true };
+          return t;
+        });
+        persistPlan(false);
         if (cloudSync?.getCurrentTripCode()) void cloudSync.claimTraveler(tid);
-        showToast('Linked your account to that traveler.');
+        renderGroupUI();
+        renderBudgetTab();
+        showToast('Linked your Google account to that traveler.');
+      } else {
+        showToast('Sign in with Google first to claim a traveler.');
       }
       return;
     }
     if (action === 'remove-trip-traveler' && activeTrip) {
       const tid = btn.getAttribute('data-id') || '';
+      const inExpenses = Object.values(expensesMap).some(
+        (ex) => ex.payers.some((p) => p.travelerId === tid) || ex.participants.some((p) => p.travelerId === tid)
+      );
+      const inSettlements = Object.values(settlementsMap).some(
+        (st) => st.fromTravelerId === tid || st.toTravelerId === tid
+      );
+      if (inExpenses || inSettlements) {
+        showToast('Cannot remove a traveler referenced in logged expenses or settlements.');
+        return;
+      }
       activeTrip.travelers = activeTrip.travelers.filter((t) => t.id !== tid);
       persistPlan();
       if (cloudSync?.getCurrentTripCode()) void cloudSync.pushTravelers(activeTrip.travelers);
@@ -2066,6 +2233,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'open-print-modal') {
+      closeToolsMenu();
       openManagedModal(document.getElementById('print-keepsake-modal'));
       return;
     }
@@ -2082,18 +2250,41 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'open-reset-modal') {
+      closeToolsMenu();
+      const errEl = document.getElementById('reset-data-error');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('is-hidden');
+      }
       openManagedModal(document.getElementById('reset-data-modal'));
       return;
     }
     if (action === 'close-reset-modal') {
+      const errEl = document.getElementById('reset-data-error');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('is-hidden');
+      }
       closeManagedModal(document.getElementById('reset-data-modal'));
       return;
     }
     if (action === 'apply-reset-selection' && progress && activeTrip) {
-      pushUndo('reset');
       const checks = (document.getElementById('reset-opt-checks') as HTMLInputElement | null)?.checked;
       const amounts = (document.getElementById('reset-opt-amounts') as HTMLInputElement | null)?.checked;
       const notes = (document.getElementById('reset-opt-notes') as HTMLInputElement | null)?.checked;
+      const errEl = document.getElementById('reset-data-error');
+      if (!checks && !amounts && !notes) {
+        if (errEl) {
+          errEl.textContent = 'Select at least one item to reset.';
+          errEl.classList.remove('is-hidden');
+        }
+        return;
+      }
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('is-hidden');
+      }
+      pushUndo('reset');
       if (checks) {
         progress.checkedStops = {};
         progress.checkedDayItems = {};
@@ -2105,6 +2296,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
         settlementsMap = {};
         saveTripExpenses(storage, activeTrip.id, expensesMap);
         saveTripSettlements(storage, activeTrip.id, settlementsMap);
+        if (cloudSync?.getCurrentTripCode()) {
+          void cloudSync.clearTripExpensesAndSettlements();
+        }
       }
       if (notes) {
         progress.stopNotes = {};
@@ -2153,30 +2347,45 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (el.id === 'vault-file-input' && activeTrip) {
       const file = (el as HTMLInputElement).files?.[0];
       if (!file) return;
-      void fileToDataUrl(file).then(async (dataUrl) => {
-        const docObj: VaultDocument = {
-          id: makeSafeId('doc'),
-          tripId: activeTrip!.id,
-          name: file.name,
-          category: inferVaultCategoryFromFilename(file.name),
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-          dataUrl,
-          addedAt: Date.now(),
-        };
-        await saveVaultDocument(docObj);
-        await refreshVaultList();
-        showToast(`Saved "${file.name}" offline on this phone.`);
-        await extractWalletFromDoc(docObj);
-        if (pendingWalletScan) {
-          const refined = inferVaultCategoryFromScan(pendingWalletScan, docObj.category);
-          if (refined !== docObj.category) {
-            docObj.category = refined;
-            await saveVaultDocument(docObj);
-            await refreshVaultList();
-          }
-        }
+      const preCheck = validateVaultInput({
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
       });
+      if (preCheck) {
+        showToast(preCheck);
+        (el as HTMLInputElement).value = '';
+        return;
+      }
+      void (async () => {
+        try {
+          const dataUrl = await fileToDataUrl(file);
+          const docObj: VaultDocument = {
+            id: makeSafeId('doc'),
+            tripId: activeTrip!.id,
+            name: file.name,
+            category: inferVaultCategoryFromFilename(file.name),
+            mimeType: file.type || 'application/octet-stream',
+            sizeBytes: file.size,
+            dataUrl,
+            addedAt: Date.now(),
+          };
+          await saveVaultDocument(docObj);
+          await refreshVaultList();
+          showToast(`Saved "${file.name}" offline on this phone.`);
+          await extractWalletFromDoc(docObj);
+          if (pendingWalletScan) {
+            const refined = inferVaultCategoryFromScan(pendingWalletScan, docObj.category);
+            if (refined !== docObj.category) {
+              docObj.category = refined;
+              await saveVaultDocument(docObj);
+              await refreshVaultList();
+            }
+          }
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Could not save document offline.');
+        }
+      })();
       (el as HTMLInputElement).value = '';
       return;
     }
@@ -2211,6 +2420,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         hubIndex = loadHubIndex(storage);
         closeManagedModal(document.getElementById('sync-sheet-modal'));
         renderAll();
+        void refreshVaultList();
         showToast(`Restored "${activeTrip.title}".`);
       });
       (el as HTMLInputElement).value = '';
@@ -2254,26 +2464,59 @@ import { TripWizardController } from './ui/tripWizard.ts';
       void handleQuickExpenseSubmit();
       return;
     }
-    if (form.hasAttribute('data-add-packing-form') && progress) {
+    if (form.hasAttribute('data-add-packing-form') && progress && activeTrip) {
       e.preventDefault();
       const inp = document.getElementById('packing-add-input') as HTMLInputElement | null;
+      const errEl = document.getElementById('packing-add-error');
+      const setErr = (msg: string) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.toggle('is-hidden', !msg);
+        }
+        inp?.classList.toggle('is-invalid', Boolean(msg));
+      };
       const text = inp?.value.trim() || '';
-      if (!text) return;
+      if (!text) {
+        setErr('Enter a checklist item before adding.');
+        inp?.focus();
+        return;
+      }
+      const dupInCustom = progress.customPacking.some(
+        (c) => (c.phase || 'pre') === activeChecklistPhase && c.text.trim().toLowerCase() === text.toLowerCase()
+      );
+      if (dupInCustom) {
+        setErr(`"${text}" is already in this phase.`);
+        inp?.focus();
+        return;
+      }
+      setErr('');
       progress.customPacking.push({ id: makeSafeId('cp'), text, phase: activeChecklistPhase });
       if (inp) inp.value = '';
       persistProgress();
       renderPhaseChecklist();
       return;
     }
-    if (form.hasAttribute('data-add-stop-form') && progress) {
+    if (form.hasAttribute('data-add-stop-form') && progress && activeTrip) {
       e.preventDefault();
       const dayNum = Number(form.getAttribute('data-day')) || 1;
       const fd = new FormData(form);
       const title = String(fd.get('title') || '').trim();
-      if (!title) return;
+      const errEl = document.getElementById('add-stop-error');
+      const titleInp = form.querySelector<HTMLInputElement>('input[name="title"]');
+      if (!title) {
+        if (errEl) {
+          errEl.textContent = 'Enter a place or activity name.';
+          errEl.classList.remove('is-hidden');
+        }
+        titleInp?.classList.add('is-invalid');
+        titleInp?.focus();
+        return;
+      }
+      const dayObj = activeTrip.days.find((d) => d.day === dayNum);
       const newStop: TripStop = {
         id: makeSafeId('cs'),
         day: dayNum,
+        legId: dayObj?.legId,
         slot: String(fd.get('slot') || 'Afternoon') as TripStop['slot'],
         time: String(fd.get('time') || 'Flexible').trim(),
         title,
@@ -2378,8 +2621,30 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (form.hasAttribute('data-add-traveler-form') && activeTrip) {
       e.preventDefault();
       const inp = document.getElementById('group-new-traveler-name') as HTMLInputElement | null;
+      const errEl = document.getElementById('group-traveler-error');
+      const setErr = (msg: string) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.toggle('is-hidden', !msg);
+        }
+        inp?.classList.toggle('is-invalid', Boolean(msg));
+      };
       const name = inp?.value.trim() || '';
-      if (!name) return;
+      if (!name) {
+        setErr('Enter a traveler name.');
+        inp?.focus();
+        return;
+      }
+      if (activeTrip.travelers.length >= 20) {
+        setErr('Maximum 20 travelers allowed per trip.');
+        return;
+      }
+      if (activeTrip.travelers.some((t) => t.name.trim().toLowerCase() === name.toLowerCase())) {
+        setErr(`"${name}" is already in this trip.`);
+        inp?.focus();
+        return;
+      }
+      setErr('');
       activeTrip.travelers.push(createTraveler(name, activeTrip.travelers.length));
       if (inp) inp.value = '';
       persistPlan();
@@ -2415,6 +2680,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
       ['trip-switcher-modal', 'trip-wizard-modal', 'expense-editor-modal', 'sync-sheet-modal', 'print-keepsake-modal', 'calendar-export-modal', 'reset-data-modal', 'vault-viewer-modal', 'ios-install-modal'].forEach((id) => {
         const el = document.getElementById(id);
         if (el?.classList.contains('is-open')) {
+          if (id === 'trip-wizard-modal') {
+            wizard.close();
+            return;
+          }
           if (id === 'sync-sheet-modal') {
             lastPhoneInviteUrl = '';
             lastPhoneInviteHint = '';
@@ -2431,10 +2700,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (e.key === '[' && progress.activeDay > 1) {
         progress.activeDay -= 1;
         progress.showAllDays = false;
+        persistProgress(false);
         renderItinerary();
       } else if (e.key === ']' && progress.activeDay < activeTrip.totalDays) {
         progress.activeDay += 1;
         progress.showAllDays = false;
+        persistProgress(false);
         renderItinerary();
       }
     }

@@ -147,11 +147,22 @@ export interface MemberProfile {
   color: string;
 }
 
+export interface AuthenticatedUserInfo {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+  isGoogleVerified: boolean;
+}
+
 export interface CloudSyncStatus {
+  authResolved: boolean;
   signedIn: boolean;
   uid: string;
   displayName: string;
   email: string;
+  photoURL: string;
+  isGoogleVerified: boolean;
   tripCode: string;
   memberCount: number;
   members: MemberProfile[];
@@ -208,12 +219,14 @@ export class GroupCloudSync {
   private lastPlanDigest = '';
   private applyingRemote = false;
   private pendingInvite: PendingInvitePayload | null = null;
+  private authResolved = false;
 
   constructor(callbacks: GroupCloudCallbacks) {
     this.cb = callbacks;
     this.detectPendingJoinFromUrl();
 
     onAuthStateChanged(auth, (u) => {
+      this.authResolved = true;
       void this.handleAuthChanged(u);
     });
 
@@ -260,6 +273,10 @@ export class GroupCloudSync {
     return u.providerData.some((p) => p.providerId === 'google.com');
   }
 
+  public isAuthResolved(): boolean {
+    return this.authResolved;
+  }
+
   public getPendingJoinCode(): string {
     return this.pendingInvite?.tripCode || '';
   }
@@ -268,11 +285,14 @@ export class GroupCloudSync {
     return this.activeTripCode;
   }
 
-  public getCurrentUser(): { uid: string; displayName: string } | null {
+  public getCurrentUser(): AuthenticatedUserInfo | null {
     if (!this.user) return null;
     return {
       uid: this.user.uid,
       displayName: (this.user.displayName || this.user.email || 'Traveler').slice(0, 80),
+      email: this.user.email || '',
+      photoURL: this.user.photoURL || '',
+      isGoogleVerified: this.isGoogleVerifiedUser(this.user),
     };
   }
 
@@ -284,10 +304,13 @@ export class GroupCloudSync {
     }));
 
     this.cb.onStatus({
+      authResolved: this.authResolved,
       signedIn: Boolean(this.user),
       uid: this.user?.uid || '',
       displayName: (this.user?.displayName || this.user?.email || '').slice(0, 80),
       email: this.user?.email || '',
+      photoURL: this.user?.photoURL || '',
+      isGoogleVerified: this.isGoogleVerifiedUser(this.user),
       tripCode: this.activeTripCode,
       memberCount: this.memberUids.length,
       members,
@@ -443,24 +466,26 @@ export class GroupCloudSync {
     }
   }
 
-  public async signIn(): Promise<void> {
+  public async signIn(): Promise<boolean> {
     try {
       this.emit('connecting', 'Opening Google Sign-In…');
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      return Boolean(cred?.user && this.isGoogleVerifiedUser(cred.user));
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        this.emit('idle', 'Sign-in cancelled. Your trips still work offline on this device.');
-        return;
+        this.emit('idle', 'Sign-in cancelled. Google Sign-In is required to plan or sync trips.');
+        return false;
       }
       if (code === 'auth/unauthorized-domain') {
         this.emit(
           'error',
           'Add this domain to Firebase Console → Authentication → Settings → Authorized domains.'
         );
-        return;
+        return false;
       }
       this.emit('error', this.friendlyError(err));
+      return false;
     }
   }
 
@@ -526,25 +551,32 @@ export class GroupCloudSync {
       this.lastProgressState = progressPayload;
       this.lastProgressDigest = JSON.stringify(progressPayload);
 
-      // 4. Push existing local expenses & settlements into subcollections
-      const expenses = this.cb.getLocalExpenses();
-      for (const exp of Object.values(expenses)) {
+      // 4. Batch-push existing local expenses & settlements into subcollections
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      for (const exp of Object.values(this.cb.getLocalExpenses())) {
         const clean = sanitizeExpenseForFirestore(exp, plan.totalDays);
         if (!clean) continue;
-        await setDoc(doc(db, 'trips', code, 'expenses', clean.id), {
-          ...clean,
-          createdByUid: uid,
-        });
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'expenses', clean.id), {
+            ...clean,
+            createdByUid: uid,
+          })
+        );
       }
-
-      const settlements = this.cb.getLocalSettlements();
-      for (const st of Object.values(settlements)) {
+      for (const st of Object.values(this.cb.getLocalSettlements())) {
         const clean = sanitizeSettlementForFirestore(st);
         if (!clean) continue;
-        await setDoc(doc(db, 'trips', code, 'settlements', clean.id), {
-          ...clean,
-          createdByUid: uid,
-        });
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'settlements', clean.id), {
+            ...clean,
+            createdByUid: uid,
+          })
+        );
+      }
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const fn of ops.slice(i, i + 400)) fn(batch);
+        await batch.commit();
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `trips/${code}`);
@@ -970,6 +1002,32 @@ export class GroupCloudSync {
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
+  }
+
+  public async clearTripExpensesAndSettlements(): Promise<void> {
+    if (!this.user || !this.activeTripCode) return;
+    const code = this.activeTripCode;
+    try {
+      for (const sub of ['expenses', 'settlements'] as const) {
+        const snap = await getDocs(collection(db, 'trips', code, sub));
+        const refs = snap.docs.map((d) => d.ref);
+        for (let i = 0; i < refs.length; i += 400) {
+          const batch = writeBatch(db);
+          for (const ref of refs.slice(i, i + 400)) batch.delete(ref);
+          await batch.commit();
+        }
+      }
+    } catch (err) {
+      this.emit('error', this.friendlyError(err));
+    }
+  }
+
+  public detachLocalActiveTrip(): void {
+    this.cleanupListeners();
+    this.activeTripCode = '';
+    this.ownerUid = '';
+    this.memberUids = [];
+    this.emit('idle', 'Signed in — ready to plan or sync a trip.');
   }
 
   private attachTripListeners(code: string): void {

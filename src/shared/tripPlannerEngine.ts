@@ -715,12 +715,37 @@ export function buildOfflineTripDefinition(draft: TripWizardDraft, tripIdOverrid
     const isTransitDay = d === 1 || d === totalDays || Boolean(prevLeg && prevLeg.id !== leg.id);
     const dayBookings = nonStayBookings.filter((b) => b.date === iso);
     const dayStays = stays.filter((s) => s.checkIn === iso);
-    const stops = buildStopsForDayOffline(d, iso, leg, dayBookings, dayStays, prevLeg, draft.preferences, totalDays);
-    const checklist = isTransitDay
+    const baseStops = buildStopsForDayOffline(d, iso, leg, dayBookings, dayStays, prevLeg, draft.preferences, totalDays);
+    const importedDay = draft.importedDays?.find((imp) => imp.day === d);
+    let stops = baseStops;
+    let dayTitle = `Day ${d} — ${formatShortDate(iso)} · ${leg.name}`;
+    let checklist = isTransitDay
       ? [
           { id: `d${d}_c1`, text: d === totalDays ? 'Double-check luggage & room before check-out' : `Confirm transfer & ID for ${leg.name}` },
         ]
       : [];
+
+    if (importedDay) {
+      if (importedDay.title && importedDay.title.trim()) {
+        dayTitle = importedDay.title.trim().slice(0, 140);
+      }
+      if (Array.isArray(importedDay.stops) && importedDay.stops.length > 0) {
+        const fixedBookingStops = baseStops.filter((s) => Boolean(s.bookingId) || s.id.includes('_st_'));
+        const importedStops = importedDay.stops.map((st, idx) => ({
+          ...st,
+          id: st.id || `d${d}_imp_${idx + 1}`,
+          legId: st.legId || leg.id,
+        }));
+        const order = { Morning: 0, Afternoon: 1, Evening: 2, Night: 3 };
+        stops = [...fixedBookingStops, ...importedStops].sort((a, b) => order[a.slot] - order[b.slot]);
+      }
+      if (Array.isArray(importedDay.checklist) && importedDay.checklist.length > 0) {
+        checklist = importedDay.checklist
+          .filter(Boolean)
+          .slice(0, 6)
+          .map((text, idx) => ({ id: `d${d}_ic${idx + 1}`, text: text.slice(0, 160) }));
+      }
+    }
 
     days.push({
       day: d,
@@ -729,7 +754,7 @@ export function buildOfflineTripDefinition(draft: TripWizardDraft, tripIdOverrid
       fullDate: formatFullDate(iso),
       legId: leg.id,
       region: isTransitDay && prevLeg && prevLeg.id !== leg.id ? `${prevLeg.name} → ${leg.name}` : leg.name,
-      title: `Day ${d} — ${formatShortDate(iso)} · ${leg.name}`,
+      title: dayTitle,
       isTransitDay,
       stops,
       checklist,
@@ -803,12 +828,25 @@ export function adaptTripToUpdatedBookings(
   existing: TripDefinition,
   updatedBookings: BookingItem[],
   updatedPrefs?: TripPreferences,
-  updatedMeta?: { title?: string; startDate?: string; endDate?: string; budgetCap?: number; cashBuffer?: string; hasCashHeavyLeg?: boolean; travelers?: TripDefinition['travelers'] }
+  updatedMeta?: {
+    title?: string;
+    startDate?: string;
+    endDate?: string;
+    manualLocations?: string[];
+    budgetCap?: number;
+    cashBuffer?: string;
+    hasCashHeavyLeg?: boolean;
+    travelers?: TripDefinition['travelers'];
+  }
 ): TripDefinition {
   const prefs = updatedPrefs || existing.preferences;
+  const effectiveLocations =
+    Array.isArray(updatedMeta?.manualLocations) && updatedMeta.manualLocations.length > 0
+      ? updatedMeta.manualLocations
+      : existing.legs.map((l) => l.name);
   const inferred = inferDateRangeAndLegs(
     updatedBookings,
-    existing.legs.map((l) => l.name),
+    effectiveLocations,
     updatedMeta?.startDate,
     updatedMeta?.endDate,
     updatedMeta?.hasCashHeavyLeg ?? existing.legs.some((l) => l.cashHeavy)
@@ -816,11 +854,11 @@ export function adaptTripToUpdatedBookings(
 
   // Build fresh baseline for updated dates/bookings/stays
   const freshDraft: TripWizardDraft = {
-    step: 4,
+    step: 5,
     title: updatedMeta?.title || existing.title,
     startDate: inferred.startDate,
     endDate: inferred.endDate,
-    manualLocations: existing.legs.map((l) => l.name),
+    manualLocations: effectiveLocations,
     bookings: updatedBookings,
     budgetCap: updatedMeta?.budgetCap ?? existing.defaultBudgetCap,
     cashBuffer: updatedMeta?.cashBuffer ?? existing.defaultCashBuffer,

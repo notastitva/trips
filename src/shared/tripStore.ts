@@ -243,9 +243,19 @@ export function loadWizardDraft(store: StorageAdapter): TripWizardDraft | null {
   try {
     const raw = store.get(WIZARD_DRAFT_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as TripWizardDraft;
+    const parsed = JSON.parse(raw) as Partial<TripWizardDraft>;
     if (!parsed || typeof parsed !== 'object') return null;
-    return parsed;
+    const rawStep = Math.round(Number(parsed.step) || 1);
+    const step = (Math.max(1, Math.min(5, rawStep)) as 1 | 2 | 3 | 4 | 5);
+    return {
+      ...(parsed as TripWizardDraft),
+      step,
+      inputMode: parsed.inputMode === 'text' ? 'text' : 'bookings',
+      manualLocations: Array.isArray(parsed.manualLocations) ? parsed.manualLocations : [],
+      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
+      travelers: Array.isArray(parsed.travelers) ? parsed.travelers : [],
+      uploadedDocIds: Array.isArray(parsed.uploadedDocIds) ? parsed.uploadedDocIds : [],
+    };
   } catch {
     return null;
   }

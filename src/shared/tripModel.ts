@@ -355,9 +355,23 @@ export interface TripHubIndex {
   trips: TripSummaryMeta[];
 }
 
+export interface ImportedDayDraft {
+  day: number;
+  title?: string;
+  stops: TripStop[];
+  checklist?: string[];
+}
+
 export interface TripWizardDraft {
-  step: 1 | 2 | 3 | 4;
+  step: 1 | 2 | 3 | 4 | 5;
   adaptTripId?: string;
+  ownerUid?: string;
+  inputMode?: 'bookings' | 'text';
+  sourceText?: string;
+  textParseSource?: 'ai' | 'offline';
+  textParseSummary?: string;
+  textMissingFields?: string[];
+  importedDays?: ImportedDayDraft[];
   title: string;
   startDate: string;
   endDate: string;

@@ -34,6 +34,7 @@ export class BalancesViewController {
   private editingDraft: ExpenseEntry | null = null;
   private multiPayerOpen = false;
   private settledDrawerOpen = false;
+  private editorErrors: Record<string, string> = {};
 
   constructor(opts: BalancesViewOptions) {
     this.opts = opts;
@@ -229,12 +230,14 @@ export class BalancesViewController {
       this.multiPayerOpen = payers.length > 1;
     }
 
+    this.editorErrors = {};
     this.renderEditorModal();
     openManagedModal(this.modal);
   }
 
   public closeEditor(): void {
     this.editingDraft = null;
+    this.editorErrors = {};
     closeManagedModal(this.modal);
   }
 
@@ -250,6 +253,8 @@ export class BalancesViewController {
     const selectedSet = new Set(draft.participants.map((p) => p.travelerId));
     const validation = validateExpenseSplit(draft, trip.travelers);
 
+    const payerSum = draft.payers.reduce((s, p) => s + (p.amount || 0), 0);
+    const payerRem = draft.amount - payerSum;
     const payerSection = this.multiPayerOpen
       ? '<div class="split-rows">' +
         trip.travelers
@@ -261,6 +266,9 @@ export class BalancesViewController {
               '</label>'
           )
           .join('') +
+        (payerRem !== 0 && draft.amount > 0
+          ? `<div class="wizard-subhead mt-xs"><span class="wizard-muted-note" style="font-size:12px;">Remaining to assign: <strong class="tabular">${escapeHtml(formatINR(payerRem))}</strong></span><button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-payers">Fill Remaining</button></div>`
+          : '') +
         '</div>'
       : '<div class="wizard-chip-row">' +
         trip.travelers
@@ -275,7 +283,7 @@ export class BalancesViewController {
 
     let splitSection = '';
     if (draft.splitMode === 'equal') {
-      splitSection = `<p class="wizard-muted-note m-0">Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, trip.travelers.length)))) : '₹0'} each approx.).</p>`;
+      splitSection = `<p class="wizard-muted-note m-0" id="exp-equal-preview">Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, trip.travelers.length)))) : '₹0'} each approx.).</p>`;
     } else if (draft.splitMode === 'selected') {
       splitSection =
         '<p class="wizard-muted-note m-0" style="margin-bottom:8px;">Uncheck yourself if you paid for someone else without involving yourself.</p>' +
@@ -290,6 +298,8 @@ export class BalancesViewController {
             .join('') +
         '</div>';
     } else if (draft.splitMode === 'exact') {
+      const exactSum = draft.participants.reduce((s, p) => s + (p.amount || 0), 0);
+      const exactRem = draft.amount - exactSum;
       splitSection =
         '<div class="split-rows">' +
         trip.travelers
@@ -301,6 +311,9 @@ export class BalancesViewController {
               '</label>'
           )
           .join('') +
+        (exactRem !== 0 && draft.amount > 0
+          ? `<div class="wizard-subhead mt-xs"><span class="wizard-muted-note" style="font-size:12px;">Remaining to split: <strong class="tabular">${escapeHtml(formatINR(exactRem))}</strong></span><button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-exact">Fill Remaining</button></div>`
+          : '') +
         '</div>';
     } else {
       splitSection =
@@ -324,15 +337,20 @@ export class BalancesViewController {
       ),
     ].join('');
 
+    const titleErr = this.editorErrors['exp-ed-title'] || '';
+    const amtErr = this.editorErrors['exp-ed-amount'] || '';
+
     body.innerHTML =
       '<div class="wizard-grid-2">' +
         '<div class="form-field span-2">' +
-          '<label for="exp-ed-title">What was it for?</label>' +
-          `<input id="exp-ed-title" type="text" class="text-input" maxlength="120" placeholder="e.g., Dinner, Cab, Tickets" value="${escapeHtml(draft.title)}" />` +
+          '<label for="exp-ed-title">What was it for? <span class="req-star" aria-hidden="true">*</span></label>' +
+          `<input id="exp-ed-title" type="text" class="text-input${titleErr ? ' is-invalid' : ''}" maxlength="120" placeholder="e.g., Dinner, Cab, Tickets" value="${escapeHtml(draft.title)}" aria-invalid="${titleErr ? 'true' : 'false'}" />` +
+          (titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(titleErr)}</p>` : '') +
         '</div>' +
         '<div class="form-field">' +
-          '<label for="exp-ed-amount">Amount (₹)</label>' +
-          `<input id="exp-ed-amount" type="number" min="0" step="1" class="text-input tabular" value="${draft.amount || ''}" placeholder="0" />` +
+          '<label for="exp-ed-amount">Amount (₹) <span class="req-star" aria-hidden="true">*</span></label>' +
+          `<input id="exp-ed-amount" type="number" min="0" step="1" class="text-input tabular${amtErr ? ' is-invalid' : ''}" value="${draft.amount || ''}" placeholder="0" aria-invalid="${amtErr ? 'true' : 'false'}" />` +
+          (amtErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(amtErr)}</p>` : '') +
         '</div>' +
         '<div class="form-field">' +
           '<label for="exp-ed-mode">Payment Method</label>' +
@@ -390,8 +408,8 @@ export class BalancesViewController {
       '</div>' +
 
       (!validation.valid && validation.error
-        ? `<div class="wizard-error-bar mt-sm" role="alert">${escapeHtml(validation.error)}</div>`
-        : '') +
+        ? `<div class="wizard-error-bar mt-sm" id="exp-live-error" role="alert">${escapeHtml(validation.error)}</div>`
+        : '<div class="wizard-error-bar mt-sm is-hidden" id="exp-live-error" role="alert"></div>') +
 
       '<div class="wizard-footer mt-md">' +
         '<button type="button" class="btn btn-sm" data-exp-action="close">Cancel</button>' +
@@ -506,7 +524,6 @@ export class BalancesViewController {
           const id = balBtn.getAttribute('data-id') || '';
           if (id) {
             this.opts.deleteExpense(id);
-            this.opts.showToast('Expense removed.');
           }
           return;
         }
@@ -538,6 +555,33 @@ export class BalancesViewController {
             this.editingDraft.payers = [{ travelerId: first, amount: this.editingDraft.amount }];
           } else if (this.editingDraft.payers.length === 0) {
             this.editingDraft.payers = [{ travelerId: trip.travelers[0]?.id || 'tr_me', amount: this.editingDraft.amount }];
+          }
+          this.renderEditorModal();
+          return;
+        }
+        if (action === 'balance-payers') {
+          const assigned = this.editingDraft.payers.reduce((s, p) => s + (p.amount || 0), 0);
+          const rem = this.editingDraft.amount - assigned;
+          if (rem !== 0 && trip.travelers.length) {
+            const zeroTraveler = trip.travelers.find((t) => !this.editingDraft!.payers.some((p) => p.travelerId === t.id && p.amount > 0)) || trip.travelers[0];
+            const existing = this.editingDraft.payers.find((p) => p.travelerId === zeroTraveler.id);
+            if (existing) existing.amount = Math.max(0, existing.amount + rem);
+            else if (rem > 0) this.editingDraft.payers.push({ travelerId: zeroTraveler.id, amount: rem });
+          }
+          this.renderEditorModal();
+          return;
+        }
+        if (action === 'balance-exact') {
+          const assigned = this.editingDraft.participants.reduce((s, p) => s + (p.amount || 0), 0);
+          const rem = this.editingDraft.amount - assigned;
+          if (rem !== 0 && trip.travelers.length) {
+            const targetTr = trip.travelers.find((t) => {
+              const p = this.editingDraft!.participants.find((x) => x.travelerId === t.id);
+              return !p || !p.amount;
+            }) || trip.travelers[0];
+            const existing = this.editingDraft.participants.find((p) => p.travelerId === targetTr.id);
+            if (existing) existing.amount = Math.max(0, (existing.amount || 0) + rem);
+            else if (rem > 0) this.editingDraft.participants.push({ travelerId: targetTr.id, amount: rem });
           }
           this.renderEditorModal();
           return;
@@ -574,9 +618,17 @@ export class BalancesViewController {
           return;
         }
         if (action === 'save-expense') {
-          if (!this.editingDraft.title) this.editingDraft.title = 'Trip Expense';
+          this.editorErrors = {};
+          if (!this.editingDraft.title.trim()) {
+            this.editorErrors['exp-ed-title'] = 'Enter what this expense was for.';
+          }
           if (this.editingDraft.amount <= 0) {
-            this.opts.showToast('Enter an amount greater than ₹0.');
+            this.editorErrors['exp-ed-amount'] = 'Enter an amount greater than ₹0.';
+          }
+          if (Object.keys(this.editorErrors).length > 0) {
+            this.renderEditorModal();
+            const firstId = Object.keys(this.editorErrors)[0];
+            document.getElementById(firstId)?.focus();
             return;
           }
           if (!this.multiPayerOpen) {
@@ -595,6 +647,26 @@ export class BalancesViewController {
           this.closeEditor();
           this.opts.showToast('Expense saved.');
         }
+      }
+    });
+
+    document.addEventListener('input', (e) => {
+      const target = e.target as HTMLInputElement | null;
+      if (!target || !this.modal?.contains(target) || !this.editingDraft) return;
+      const trip = this.opts.getTrip();
+      if (!trip) return;
+      this.syncEditorFields();
+
+      const eqEl = document.getElementById('exp-equal-preview');
+      if (eqEl && this.editingDraft.splitMode === 'equal') {
+        const each = this.editingDraft.amount > 0 ? Math.round(this.editingDraft.amount / Math.max(1, trip.travelers.length)) : 0;
+        eqEl.textContent = `Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${formatINR(each)} each approx.).`;
+      }
+      const errEl = document.getElementById('exp-live-error');
+      if (errEl) {
+        const validation = validateExpenseSplit(this.editingDraft, trip.travelers);
+        errEl.textContent = validation.valid ? '' : validation.error || '';
+        errEl.classList.toggle('is-hidden', validation.valid || !validation.error);
       }
     });
   }
