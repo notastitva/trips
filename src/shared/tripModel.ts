@@ -317,7 +317,7 @@ export interface CustomPackingItem {
 
 export interface TripProgress {
   version: 3;
-  activeTab: 'itinerary' | 'logistics' | 'budget';
+  activeTab: 'itinerary' | 'logistics' | 'budget' | 'group';
   activeDay: number;
   showAllDays: boolean;
   activeFilter: string;

@@ -6,6 +6,8 @@ import {
   type RedirectResumeTarget,
 } from './shared/authHelpers.ts';
 import type { CloudSyncStatus, GroupCloudSync } from './firebaseCloud.ts';
+import { safeParseJsonRecord, type ChangeRequestRecord } from './shared/syncMerge.ts';
+import { parseOfflineUpdateBundle, type OfflineUpdateBundle } from './shared/syncOutbox.ts';
 import {
   CURRENCY_SYMBOL,
   TRAVELER_COLORS,
@@ -154,6 +156,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let latestCloudStatus: CloudSyncStatus | null = null;
   let pendingRemoveMemberUid = '';
   let pendingTransferOwnerUid = '';
+  let groupSubTab: 'members' | 'conflicts' | 'offline' = 'members';
+  let groupPanelOpenWithoutTrip = false;
+  let pendingOfflineImportBundle: OfflineUpdateBundle | null = null;
   let cloudTripSummaries: CloudTripSummary[] = [];
   let cloudTripSummariesUid = '';
 
@@ -178,6 +183,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     pendingDeleteTripId = '';
     pendingRemoveMemberUid = '';
     pendingTransferOwnerUid = '';
+    pendingOfflineImportBundle = null;
+    groupPanelOpenWithoutTrip = false;
+    groupSubTab = 'members';
     cloudTripSummaries = [];
     cloudTripSummariesUid = '';
     closeVaultViewer();
@@ -433,21 +441,45 @@ import { TripWizardController } from './ui/tripWizard.ts';
     return combined.slice().sort((a, b) => (pos.get(a.id) ?? 9999) - (pos.get(b.id) ?? 9999));
   }
 
-  function openManageMembersModal(): void {
+  function switchGroupSubTab(subtab: 'members' | 'conflicts' | 'offline'): void {
+    groupSubTab = subtab;
+    document.querySelectorAll('.group-subtab-panel').forEach((p) => p.classList.remove('is-active'));
+    document.getElementById(`group-subtab-${subtab}`)?.classList.add('is-active');
+    document.querySelectorAll('[data-app-action="switch-group-subtab"]').forEach((btn) => {
+      const isAct = btn.getAttribute('data-subtab') === subtab;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+  }
+
+  function openGroupTab(subtab: 'members' | 'conflicts' | 'offline' = 'members'): void {
     document.getElementById('header-tools-popover')?.classList.remove('is-open');
     document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
     document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
-    openManagedModal(document.getElementById('sync-sheet-modal'));
+    switchGroupSubTab(subtab);
+    if (activeTrip && progress) {
+      groupPanelOpenWithoutTrip = false;
+      switchTab('group');
+    } else {
+      groupPanelOpenWithoutTrip = true;
+      renderHeader();
+    }
     void ensureCloudSync().then(() => {
       renderGroupUI();
       void refreshQrDisplay();
+    });
+  }
+
+  function openManageMembersModal(): void {
+    openGroupTab('members');
+    window.setTimeout(() => {
       const target =
         document.getElementById('cloud-invites-section') &&
         !document.getElementById('cloud-invites-section')?.classList.contains('is-hidden')
           ? document.getElementById('cloud-invites-section')
           : document.getElementById('cloud-incoming-invites-section');
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    }, 60);
   }
 
   /* ---------- Sub-Controllers ---------- */
@@ -571,7 +603,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         renderGroupUI();
         renderBudgetTab();
         if (createdCount > 0 || failedReasons.length > 0) {
-          openManagedModal(document.getElementById('sync-sheet-modal'));
+          openGroupTab('members');
           if (failedReasons.length > 0) {
             showToast(
               `Sent ${createdCount} invite${createdCount === 1 ? '' : 's'}; ${failedReasons.length} failed: ${failedReasons[0]}`,
@@ -890,16 +922,44 @@ import { TripWizardController } from './ui/tripWizard.ts';
       welcomeIncomingBox.classList.toggle('is-hidden', !inboxHtml);
     }
 
+    const pendingConflictCount =
+      isSignedIn && latestCloudStatus?.isOwner ? latestCloudStatus.pendingChangeRequestCount || 0 : 0;
+    const conflictsBanner = document.getElementById('global-conflicts-banner');
+    const conflictsBannerText = document.getElementById('global-conflicts-banner-text');
+    if (conflictsBanner && conflictsBannerText) {
+      if (activeTrip && pendingConflictCount > 0) {
+        conflictsBannerText.textContent = `${pendingConflictCount} offline/protected change${pendingConflictCount === 1 ? '' : 's'} awaiting your review as trip owner.`;
+        conflictsBanner.classList.remove('is-hidden');
+      } else {
+        conflictsBanner.classList.add('is-hidden');
+      }
+    }
+
+    const backWelcomeBtn = document.getElementById('btn-group-back-welcome');
+    if (backWelcomeBtn) {
+      backWelcomeBtn.classList.toggle('is-hidden', Boolean(activeTrip));
+    }
+
     if (!activeTrip) {
       document.title = 'Trip Pocket Guide';
       if (titleEl) titleEl.textContent = 'Trip Pocket Guide';
       if (dateEl) dateEl.textContent = 'Collaborative, offline-first planner';
       if (countdownEl) countdownEl.textContent = '';
       if (switcherLabel) switcherLabel.textContent = 'Trips';
-      if (emptyEl) emptyEl.classList.remove('is-hidden');
-      if (tabsEl) tabsEl.classList.add('is-hidden');
-      if (mainEl) mainEl.classList.add('is-hidden');
-      if (mobileNav) mobileNav.classList.add('is-hidden');
+      if (groupPanelOpenWithoutTrip) {
+        if (emptyEl) emptyEl.classList.add('is-hidden');
+        if (tabsEl) tabsEl.classList.add('is-hidden');
+        if (mobileNav) mobileNav.classList.add('is-hidden');
+        if (mainEl) mainEl.classList.remove('is-hidden');
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
+        document.getElementById('panel-group')?.classList.add('is-active');
+        switchGroupSubTab(groupSubTab);
+      } else {
+        if (emptyEl) emptyEl.classList.remove('is-hidden');
+        if (tabsEl) tabsEl.classList.add('is-hidden');
+        if (mainEl) mainEl.classList.add('is-hidden');
+        if (mobileNav) mobileNav.classList.add('is-hidden');
+      }
       renderHeaderWeather();
       return;
     }
@@ -928,8 +988,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
   }
 
   /* ---------- Tab Switching ---------- */
-  function switchTab(tab: 'itinerary' | 'logistics' | 'budget'): void {
-    if (!progress) return;
+  function switchTab(tab: 'itinerary' | 'logistics' | 'budget' | 'group'): void {
+    if (!progress) {
+      if (tab === 'group') {
+        groupPanelOpenWithoutTrip = true;
+        renderHeader();
+      }
+      return;
+    }
+    groupPanelOpenWithoutTrip = false;
     progress.activeTab = tab;
     persistProgress(false);
 
@@ -941,6 +1008,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
       btn.classList.toggle('is-active', isAct);
       btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
     });
+    if (tab === 'group') {
+      switchGroupSubTab(groupSubTab);
+      void ensureCloudSync().then(() => {
+        renderGroupUI();
+        void refreshQrDisplay();
+      });
+    }
     syncTablistRoving(document.getElementById('main-tabs-nav'));
     syncTablistRoving(document.getElementById('mobile-bottom-nav'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1862,13 +1936,28 @@ import { TripWizardController } from './ui/tripWizard.ts';
       (i) => i.status === 'pending' && i.expiresAtMs > nowMs
     ).length;
 
+    const pendingConflictCount = status?.signedIn ? status.pendingChangeRequestCount || 0 : 0;
+    const pendingSyncCount = status?.signedIn ? status.pendingSyncCount || 0 : 0;
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
     if (headerLabel) {
-      if (incomingPendingCount > 0 && !status?.tripCode) {
+      if (status?.signedIn && status.isOwner && pendingConflictCount > 0) {
+        headerLabel.textContent = `Review (${pendingConflictCount})`;
+      } else if (isOfflineNow && pendingSyncCount > 0) {
+        headerLabel.textContent = `Offline (${pendingSyncCount})`;
+      } else if (incomingPendingCount > 0 && !status?.tripCode) {
         headerLabel.textContent = `Invites (${incomingPendingCount})`;
       } else if (status?.signedIn && status.tripCode) {
-        const suffix = incomingPendingCount > 0 ? ` · ${incomingPendingCount} invite` : activePendingCount > 0 ? ` · ${activePendingCount} pending` : '';
+        const suffix =
+          incomingPendingCount > 0
+            ? ` · ${incomingPendingCount} invite`
+            : pendingSyncCount > 0
+              ? ` · ${pendingSyncCount} queued`
+              : activePendingCount > 0
+                ? ` · ${activePendingCount} pending`
+                : '';
         headerLabel.textContent =
-          activePendingCount > 0 && status.memberCount <= 1 && !incomingPendingCount
+          activePendingCount > 0 && status.memberCount <= 1 && !incomingPendingCount && !pendingSyncCount
             ? `Pending (${activePendingCount})`
             : `Live (${status.memberCount})${suffix}`;
       } else if (status?.signedIn) {
@@ -1876,6 +1965,29 @@ import { TripWizardController } from './ui/tripWizard.ts';
       } else {
         headerLabel.textContent = 'Group';
       }
+    }
+
+    const totalGroupBadge =
+      (status?.isOwner ? pendingConflictCount : 0) + incomingPendingCount + pendingSyncCount;
+    const updateBadge = (id: string, count: number, isOfflineTone = false) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = count > 99 ? '99+' : String(count);
+      el.classList.toggle('is-hidden', count <= 0);
+      el.classList.toggle('is-offline', isOfflineTone && count > 0);
+    };
+    updateBadge('tab-badge-group', totalGroupBadge, !(status?.isOwner && pendingConflictCount > 0) && pendingSyncCount > 0);
+    updateBadge('mobile-tab-badge-group', totalGroupBadge, !(status?.isOwner && pendingConflictCount > 0) && pendingSyncCount > 0);
+    updateBadge('group-badge-conflicts', pendingConflictCount);
+    updateBadge('group-badge-offline', pendingSyncCount, true);
+
+    const offlineBar = document.getElementById('offline-status-bar');
+    if (offlineBar) {
+      offlineBar.classList.toggle('is-visible', isOfflineNow || pendingSyncCount > 0);
+      offlineBar.innerHTML =
+        pendingSyncCount > 0
+          ? `<div><span class="status-notice-lead">${isOfflineNow ? 'Offline' : 'Syncing'}</span>${pendingSyncCount} queued change${pendingSyncCount === 1 ? '' : 's'} saved locally${isOfflineNow ? ' — will auto-sync when online or export in Group → Offline & Sync.' : ' — merging automatically.'}</div>`
+          : '<div><span class="status-notice-lead">Offline</span>Your trips, saved tickets, and budgets work without signal.</div>';
     }
     if (signedOutPane) signedOutPane.classList.toggle('is-hidden', Boolean(status?.signedIn));
     if (signedInPane) signedInPane.classList.toggle('is-hidden', !status?.signedIn);
@@ -2175,6 +2287,192 @@ import { TripWizardController } from './ui/tripWizard.ts';
         }
       }
     }
+
+    renderConflictsUI(status);
+    renderOfflineSyncUI(status);
+  }
+
+  function formatRecordDiffSummary(jsonStr: string): string {
+    const rec = safeParseJsonRecord(jsonStr);
+    if (!rec) return '(deleted or empty)';
+    const parts: string[] = [];
+    const pick = (label: string, val: unknown) => {
+      if (val === undefined || val === null || val === '') return;
+      parts.push(`${label}: ${String(val).slice(0, 80)}`);
+    };
+    pick('Title', rec.title || rec.label);
+    if (typeof rec.amount === 'number') parts.push(`Amount: ${formatINR(rec.amount)}`);
+    if (typeof rec.budgetCap === 'number') parts.push(`Budget Cap: ${formatINR(rec.budgetCap)}`);
+    pick('Cash Buffer', rec.cashBuffer);
+    pick('Note', rec.note);
+    pick('Day', rec.day);
+    pick('Paid by', rec.paidBy);
+    pick('Status', rec.value);
+    if (!parts.length) {
+      return Object.entries(rec)
+        .filter(([k]) => !['updatedAt', 'updatedBy', 'updatedByUid', 'serverCreatedAt', 'serverUpdatedAt'].includes(k))
+        .slice(0, 5)
+        .map(([k, v]) => `${k}: ${String(v).slice(0, 50)}`)
+        .join(' · ') || '(empty)';
+    }
+    return parts.join(' · ');
+  }
+
+  function renderConflictsUI(status: CloudSyncStatus | null): void {
+    const listEl = document.getElementById('cloud-conflicts-list');
+    const roleHint = document.getElementById('conflicts-role-hint');
+    const historyCard = document.getElementById('cloud-conflicts-history-card');
+    const historyList = document.getElementById('cloud-conflicts-history-list');
+    if (!listEl) return;
+
+    const isOwner = Boolean(status?.signedIn && status.isOwner);
+    const myUid = status?.uid || '';
+    const allReqs: ChangeRequestRecord[] = status?.changeRequests || [];
+    const pending = allReqs.filter((r) => r.status === 'pending');
+    const resolved = allReqs.filter((r) => r.status !== 'pending');
+
+    if (roleHint) {
+      roleHint.textContent = isOwner
+        ? 'You are the trip owner. Review overlapping offline edits and protected budget/plan changes below.'
+        : 'Protected budget/plan changes and overlapping edits are reviewed by the trip owner. You can track or withdraw your proposals below.';
+    }
+
+    if (!status?.signedIn || !status.tripCode) {
+      listEl.innerHTML = '<p class="cloud-helper-note m-0">Open a synced trip to view conflict reviews and proposals.</p>';
+      if (historyCard) historyCard.classList.add('is-hidden');
+      return;
+    }
+
+    if (!pending.length) {
+      listEl.innerHTML = '<p class="cloud-helper-note m-0">No pending conflicts or change requests. Everything merged cleanly.</p>';
+    } else {
+      listEl.innerHTML = pending
+        .map((r) => {
+          const canKeepBoth = r.targetCollection === 'expenses' || r.targetCollection === 'stopNotes';
+          const canWithdraw = myUid && r.proposedByUid === myUid;
+          const kindLabel =
+            r.kind === 'budget_change'
+              ? 'Budget Change'
+              : r.kind === 'plan_change'
+                ? 'Plan Change'
+                : r.kind === 'coverage_change'
+                  ? 'Stop Status Conflict'
+                  : 'Edit Conflict';
+          const fieldsLine = r.conflictFields.length
+            ? ` · Fields: ${escapeHtml(r.conflictFields.join(', '))}`
+            : '';
+          return (
+            `<div class="conflict-card" data-req-id="${escapeHtml(r.id)}">` +
+              '<div class="conflict-card-head">' +
+                '<div class="invite-meta-col">' +
+                  `<span class="invite-hint-line">${escapeHtml(r.summary)}</span>` +
+                  `<span class="invite-sub-line"><span class="invite-status-pill is-pending">${kindLabel}</span><span>by ${escapeHtml(r.proposedByName)}${fieldsLine}</span></span>` +
+                '</div>' +
+              '</div>' +
+              '<div class="conflict-diff-grid">' +
+                `<div class="conflict-diff-box"><div class="conflict-diff-label">Current (Live)</div><div>${escapeHtml(formatRecordDiffSummary(r.currentJson))}</div></div>` +
+                `<div class="conflict-diff-box"><div class="conflict-diff-label">Proposed</div><div>${escapeHtml(formatRecordDiffSummary(r.proposedJson))}</div></div>` +
+              '</div>' +
+              (isOwner
+                ? `<input type="text" class="text-input conflict-note-input" id="conflict-note-${escapeHtml(r.id)}" placeholder="Optional owner note (e.g. reason)" maxlength="240" autocomplete="off" />` +
+                  '<div class="conflict-actions">' +
+                    `<button type="button" class="btn btn-sm btn-teal" data-app-action="conflict-accept" data-id="${escapeHtml(r.id)}">Accept</button>` +
+                    `<button type="button" class="btn btn-sm btn-danger" data-app-action="conflict-reject" data-id="${escapeHtml(r.id)}">Reject</button>` +
+                    (canKeepBoth
+                      ? `<button type="button" class="btn btn-sm" data-app-action="conflict-keep-both" data-id="${escapeHtml(r.id)}">Keep Both</button>`
+                      : '') +
+                  '</div>'
+                : canWithdraw
+                  ? `<div class="conflict-actions"><button type="button" class="btn btn-sm" data-app-action="conflict-withdraw" data-id="${escapeHtml(r.id)}">Withdraw Proposal</button></div>`
+                  : '') +
+            '</div>'
+          );
+        })
+        .join('');
+    }
+
+    if (historyCard && historyList) {
+      if (resolved.length) {
+        historyCard.classList.remove('is-hidden');
+        historyList.innerHTML = resolved
+          .slice(0, 20)
+          .map((r) => {
+            const label =
+              r.status === 'accepted' ? 'Accepted' : r.status === 'kept_both' ? 'Kept Both' : 'Rejected';
+            return (
+              '<div class="conflict-card is-resolved">' +
+                '<div class="invite-meta-col">' +
+                  `<span class="invite-hint-line">${escapeHtml(r.summary)}</span>` +
+                  `<span class="invite-sub-line"><span class="invite-status-pill">${label}</span><span>by ${escapeHtml(r.proposedByName)}${r.resolutionNote ? ` · ${escapeHtml(r.resolutionNote)}` : ''}</span></span>` +
+                '</div>' +
+              '</div>'
+            );
+          })
+          .join('');
+      } else {
+        historyCard.classList.add('is-hidden');
+        historyList.innerHTML = '';
+      }
+    }
+  }
+
+  function renderOfflineSyncUI(status: CloudSyncStatus | null): void {
+    const summaryEl = document.getElementById('offline-queue-summary');
+    const outboxListEl = document.getElementById('cloud-outbox-list');
+    const exportBtn = document.getElementById('btn-export-offline-updates') as HTMLButtonElement | null;
+    const syncBtn = document.getElementById('btn-sync-now') as HTMLButtonElement | null;
+    const previewBox = document.getElementById('offline-import-preview');
+    const previewMeta = document.getElementById('offline-import-preview-meta');
+    const previewList = document.getElementById('offline-import-preview-list');
+
+    const ops = status?.outboxOps || [];
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (exportBtn) exportBtn.disabled = !ops.length || !status?.tripCode;
+    if (syncBtn) syncBtn.disabled = !status?.signedIn || !status.tripCode || isOfflineNow;
+
+    if (summaryEl) {
+      if (!status?.signedIn || !status.tripCode) {
+        summaryEl.textContent = 'Open a synced trip to queue offline edits and auto-merge on reconnect.';
+      } else if (ops.length > 0) {
+        summaryEl.textContent = `${ops.length} queued change${ops.length === 1 ? '' : 's'} waiting to sync${isOfflineNow ? ' (currently offline)' : ''}.`;
+      } else {
+        summaryEl.textContent = isOfflineNow
+          ? 'Offline — no queued changes yet. Edits you make now will queue automatically.'
+          : 'All changes are synced live.';
+      }
+    }
+
+    if (outboxListEl) {
+      outboxListEl.innerHTML = ops
+        .map((op) => {
+          const when = new Date(op.updatedAtMs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+          return (
+            '<div class="member-row">' +
+              '<div class="invite-meta-col">' +
+                `<span class="invite-hint-line">${escapeHtml(op.summary)}</span>` +
+                `<span class="invite-sub-line"><span>${escapeHtml(op.opType)} · ${escapeHtml(op.targetCollection)} · ${escapeHtml(when)}</span></span>` +
+              '</div>' +
+            '</div>'
+          );
+        })
+        .join('');
+    }
+
+    if (previewBox && previewMeta && previewList) {
+      if (pendingOfflineImportBundle) {
+        const b = pendingOfflineImportBundle;
+        previewMeta.textContent = `From ${b.exportedByName} · Trip ${b.tripCode} · ${b.ops.length} update${b.ops.length === 1 ? '' : 's'}. Non-conflicting updates merge automatically; conflicts go to Group → Conflicts.`;
+        previewList.innerHTML = b.ops
+          .slice(0, 25)
+          .map((op) => `<li><strong>${escapeHtml(op.opType)}</strong>: ${escapeHtml(op.summary)}</li>`)
+          .join('');
+        previewBox.classList.remove('is-hidden');
+      } else {
+        previewBox.classList.add('is-hidden');
+        previewList.innerHTML = '';
+      }
+    }
   }
 
   async function refreshQrDisplay(): Promise<void> {
@@ -2421,8 +2719,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'switch-tab') {
-      const tab = btn.getAttribute('data-tab') as 'itinerary' | 'logistics' | 'budget';
+      const tab = btn.getAttribute('data-tab') as 'itinerary' | 'logistics' | 'budget' | 'group';
       if (tab) switchTab(tab);
+      return;
+    }
+    if (action === 'switch-group-subtab') {
+      const sub = btn.getAttribute('data-subtab') as 'members' | 'conflicts' | 'offline' | null;
+      if (sub) switchGroupSubTab(sub);
       return;
     }
     if (action === 'toggle-climate' && activeTrip && progress) {
@@ -2704,22 +3007,19 @@ import { TripWizardController } from './ui/tripWizard.ts';
       openManageMembersModal();
       return;
     }
+    if (action === 'open-conflicts') {
+      openGroupTab('conflicts');
+      return;
+    }
     if (action === 'open-incoming-invites') {
-      closeToolsMenu();
-      openManagedModal(document.getElementById('sync-sheet-modal'));
-      void ensureCloudSync().then(() => {
-        renderGroupUI();
+      openGroupTab('members');
+      window.setTimeout(() => {
         document.getElementById('cloud-incoming-invites-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      }, 60);
       return;
     }
     if (action === 'open-sync-sheet') {
-      closeToolsMenu();
-      openManagedModal(document.getElementById('sync-sheet-modal'));
-      void ensureCloudSync().then(() => {
-        renderGroupUI();
-        void refreshQrDisplay();
-      });
+      openGroupTab('members');
       return;
     }
     if (action === 'close-sync-sheet') {
@@ -2733,7 +3033,100 @@ import { TripWizardController } from './ui/tripWizard.ts';
         joinErrEl.textContent = '';
         joinErrEl.classList.add('is-hidden');
       }
-      closeManagedModal(document.getElementById('sync-sheet-modal'));
+      groupPanelOpenWithoutTrip = false;
+      renderHeader();
+      return;
+    }
+    if (action === 'cloud-sync-now') {
+      if (!cloudSync) return;
+      void cloudSync.flushOutboxNow().then((res) => {
+        if (res.merged === 0 && res.queuedForReview === 0 && res.remaining === 0) {
+          showToast('Everything is already synced.');
+        } else {
+          const parts: string[] = [];
+          if (res.merged > 0) parts.push(`${res.merged} merged`);
+          if (res.queuedForReview > 0) parts.push(`${res.queuedForReview} sent for review`);
+          if (res.remaining > 0) parts.push(`${res.remaining} still queued`);
+          showToast(`Sync: ${parts.join(' · ')}`);
+        }
+        renderGroupUI();
+      });
+      return;
+    }
+    if (action === 'conflict-accept' || action === 'conflict-reject' || action === 'conflict-keep-both') {
+      const reqId = btn.getAttribute('data-id') || '';
+      if (!reqId || !cloudSync) return;
+      const noteEl = document.getElementById(`conflict-note-${reqId}`) as HTMLInputElement | null;
+      const note = noteEl?.value || '';
+      const run =
+        action === 'conflict-accept'
+          ? cloudSync.acceptChangeRequest(reqId, note)
+          : action === 'conflict-reject'
+            ? cloudSync.rejectChangeRequest(reqId, note)
+            : cloudSync.resolveConflictKeepBoth(reqId, note);
+      void run.then((res) => {
+        if (res.ok) {
+          showToast(
+            action === 'conflict-accept'
+              ? 'Change accepted and applied.'
+              : action === 'conflict-reject'
+                ? 'Change rejected.'
+                : 'Kept both versions.'
+          );
+        } else {
+          showToast(res.error || 'Could not resolve conflict.');
+        }
+      });
+      return;
+    }
+    if (action === 'conflict-withdraw') {
+      const reqId = btn.getAttribute('data-id') || '';
+      if (!reqId || !cloudSync) return;
+      void cloudSync.cancelChangeRequest(reqId).then((res) => {
+        showToast(res.ok ? 'Proposal withdrawn.' : res.error || 'Could not withdraw proposal.');
+      });
+      return;
+    }
+    if (action === 'export-offline-updates') {
+      const bundle = cloudSync?.exportOfflineUpdatesBundle();
+      if (!bundle) {
+        showToast('No queued offline updates to export.');
+        return;
+      }
+      downloadFile(
+        JSON.stringify(bundle, null, 2),
+        `${bundle.tripCode.toLowerCase()}-updates.tpg-updates.json`,
+        'application/json;charset=utf-8'
+      );
+      showToast(`Exported ${bundle.ops.length} offline update${bundle.ops.length === 1 ? '' : 's'}. Send to the trip owner.`);
+      return;
+    }
+    if (action === 'confirm-offline-import') {
+      if (!pendingOfflineImportBundle || !cloudSync) return;
+      const bundle = pendingOfflineImportBundle;
+      pendingOfflineImportBundle = null;
+      renderOfflineSyncUI(latestCloudStatus);
+      void cloudSync
+        .importOfflineUpdatesBundle(bundle)
+        .then((res) => {
+          showToast(
+            `Imported: ${res.merged} merged · ${res.conflicts} awaiting review${res.skippedDuplicates ? ` · ${res.skippedDuplicates} duplicates skipped` : ''}`
+          );
+          renderGroupUI();
+          if (res.conflicts > 0) switchGroupSubTab('conflicts');
+        })
+        .catch((err: unknown) => {
+          const errEl = document.getElementById('offline-import-error');
+          if (errEl) {
+            errEl.textContent = err instanceof Error ? err.message : 'Failed to import updates.';
+            errEl.classList.remove('is-hidden');
+          }
+        });
+      return;
+    }
+    if (action === 'cancel-offline-import') {
+      pendingOfflineImportBundle = null;
+      renderOfflineSyncUI(latestCloudStatus);
       return;
     }
     if (action === 'cloud-sign-in' || action === 'cloud-switch-account') {
@@ -2750,7 +3143,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (action === 'cloud-sign-out') {
       closeToolsMenu();
       lockLocalStateForSignOut();
-      closeManagedModal(document.getElementById('sync-sheet-modal'));
       void cloudSync?.signOutUser().then(() => {
         showToast('Signed out — your trips are locked on this device.');
       });
@@ -3245,6 +3637,33 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       return;
     }
+    if (el.id === 'offline-updates-import-input') {
+      const file = (el as HTMLInputElement).files?.[0];
+      if (!file) return;
+      const errEl = document.getElementById('offline-import-error');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('is-hidden');
+      }
+      const currentCode = latestCloudStatus?.tripCode || '';
+      void file.text().then((raw) => {
+        const res = parseOfflineUpdateBundle(raw, currentCode);
+        if (!res.ok) {
+          pendingOfflineImportBundle = null;
+          if (errEl) {
+            errEl.textContent = res.error;
+            errEl.classList.remove('is-hidden');
+          }
+          renderOfflineSyncUI(latestCloudStatus);
+          return;
+        }
+        pendingOfflineImportBundle = res.bundle;
+        renderOfflineSyncUI(latestCloudStatus);
+        showToast(`Loaded ${res.bundle.ops.length} update${res.bundle.ops.length === 1 ? '' : 's'} — review before applying.`);
+      });
+      (el as HTMLInputElement).value = '';
+      return;
+    }
     if (el.id === 'json-backup-input') {
       const file = (el as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -3277,7 +3696,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         saveTripSettlements(storage, activeTrip.id, settlementsMap);
         setActiveTripId(storage, activeTrip.id);
         hubIndex = loadHubIndex(storage);
-        closeManagedModal(document.getElementById('sync-sheet-modal'));
+        groupPanelOpenWithoutTrip = false;
         renderAll();
         void refreshVaultList();
         showToast(
@@ -3513,10 +3932,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
   window.addEventListener('online', () => {
     document.getElementById('offline-status-bar')?.classList.remove('is-visible');
+    renderGroupUI();
+    cloudSync?.flushPendingSync();
     void fetchAllLegWeather();
   });
   window.addEventListener('offline', () => {
     document.getElementById('offline-status-bar')?.classList.add('is-visible');
+    renderGroupUI();
   });
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -3529,7 +3951,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       document.getElementById('header-tools-popover')?.classList.remove('is-open');
       document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
       document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
-      ['trip-switcher-modal', 'trip-wizard-modal', 'expense-editor-modal', 'sync-sheet-modal', 'print-keepsake-modal', 'calendar-export-modal', 'reset-data-modal', 'vault-viewer-modal', 'ios-install-modal'].forEach((id) => {
+      ['trip-switcher-modal', 'trip-wizard-modal', 'expense-editor-modal', 'print-keepsake-modal', 'calendar-export-modal', 'reset-data-modal', 'vault-viewer-modal', 'ios-install-modal'].forEach((id) => {
         const el = document.getElementById(id);
         if (el?.classList.contains('is-open')) {
           if (id === 'trip-wizard-modal') {
@@ -3565,6 +3987,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   applyTheme(savedTheme);
   wireRovingTablist(document.getElementById('main-tabs-nav'));
   wireRovingTablist(document.getElementById('mobile-bottom-nav'));
+  wireRovingTablist(document.querySelector('.group-subtabs') as HTMLElement | null);
 
   renderAll();
   void refreshVaultList();
@@ -3585,12 +4008,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (redirectResume.target === 'wizard') {
       wizard.openNew(false);
     } else {
-      openManagedModal(document.getElementById('sync-sheet-modal'));
+      openGroupTab('members');
     }
     void ensureCloudSync();
   } else if (params.get('join')) {
-    void ensureCloudSync();
-    openManagedModal(document.getElementById('sync-sheet-modal'));
+    openGroupTab('members');
   } else if (storage.get(CLOUD_HINT_KEY) === '1') {
     void ensureCloudSync();
   } else if (navigator.onLine !== false) {

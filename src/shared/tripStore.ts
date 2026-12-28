@@ -193,7 +193,10 @@ export function loadTripProgress(store: StorageAdapter, trip: TripDefinition): T
       ...parsed,
       version: 3,
       activeTab:
-        parsed.activeTab === 'itinerary' || parsed.activeTab === 'logistics' || parsed.activeTab === 'budget'
+        parsed.activeTab === 'itinerary' ||
+        parsed.activeTab === 'logistics' ||
+        parsed.activeTab === 'budget' ||
+        parsed.activeTab === 'group'
           ? parsed.activeTab
           : base.activeTab,
       activeDay:

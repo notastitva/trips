@@ -107,7 +107,7 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /data\.updatedAt >= data\.createdAt/);
     assert.ok(rules.includes("data.payloadJson.matches('^[{].*[}]$')"));
     assert.match(rules, /existing\(\)\.acceptedByUid == request\.auth\.uid[\s\S]*?memberUids/);
-    assert.match(rules, /match \/meta\/\{docId\}[\s\S]*?existsAfter\(\/databases\/\$\(database\)\/documents\/trips\/\$\(tripId\)\)/);
+    assert.match(rules, /match \/meta\/\{docId\}[\s\S]*?isCreatorInitTrip\(tripId\)/);
     assert.ok(rules.includes("data.cashBuffer.matches('^[0-9]*$')"));
     assert.ok(rules.includes("data.defaultCashBuffer.matches('^[0-9]*$')"));
     assert.ok(rules.includes("data.startDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')"));
@@ -115,7 +115,7 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /function isValidExpenseDoc[\s\S]*?data\.updatedAt >= data\.createdAt/);
     assert.match(rules, /function isValidUserProfile[\s\S]*?data\.displayName\.trim\(\)\.size\(\) >= 1/);
     assert.match(rules, /match \/planEntries\/\{entryId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind'\]\)/);
-    assert.match(rules, /match \/progressFlags\/\{flagId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind'\]\)/);
+    assert.match(rules, /match \/progressFlags\/\{flagId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind', 'key'\]\)/);
   });
 
   it('protects /emailInboxes with trip-bound metadata, two-sided revoke/accept/decline, and email-only re-invite', () => {
@@ -130,12 +130,12 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /existing\(\)\.kind == 'email'[\s\S]*?existing\(\)\.status in \['declined', 'revoked'\]/);
   });
 
-  it('supports owner-only ownership transfer and unforgeable optional updatedByUid attribution', () => {
+  it('supports owner-only ownership transfer and mandatory unforgeable updatedByUid attribution', () => {
     assert.match(rules, /incoming\(\)\.ownerUid != existing\(\)\.ownerUid/);
     assert.match(rules, /incoming\(\)\.ownerUid in existing\(\)\.memberUids/);
     assert.match(rules, /incoming\(\)\.memberUids == existing\(\)\.memberUids/);
     assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['ownerUid', 'updatedBy', 'updatedAt'\]\)/);
-    assert.match(rules, /!?\('updatedByUid' in incoming\(\)\) \|\| incoming\(\)\.updatedByUid == request\.auth\.uid/);
+    assert.match(rules, /'updatedByUid' in incoming\(\)[\s\S]*?incoming\(\)\.updatedByUid == request\.auth\.uid/);
     const updatedByChecks = rules.match(/updatedByUid/g) || [];
     assert.ok(updatedByChecks.length >= 6);
   });
@@ -146,5 +146,17 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.equal(/'phone'/.test(rules), false, 'firestore.rules must not allow phone invite kind');
     assert.match(rules, /allow create:[\s\S]*?incoming\(\)\.kind == 'email'/);
     assert.match(rules, /existing\(\)\.kind == 'email'[\s\S]*?emailInviteTargetHash/);
+  });
+
+  it('enforces owner-only plan/budget control and /changeRequests workflow', () => {
+    assert.match(rules, /match \/changeRequests\/\{reqId\}/);
+    assert.match(rules, /function isValidChangeRequestDoc/);
+    assert.match(rules, /function isCreatorInitTrip\(tripId\)/);
+    assert.match(rules, /status == 'pending'/);
+    assert.match(rules, /in \['accepted', 'rejected', 'kept_both'\]/);
+    assert.match(rules, /match \/planEntries\/\{entryId\}[\s\S]*?isTripOwner\(tripId\)/);
+    assert.match(rules, /match \/planStops\/\{stopId\}[\s\S]*?isTripOwner\(tripId\)/);
+    assert.match(rules, /budgetCap/);
+    assert.match(rules, /cashBuffer/);
   });
 });

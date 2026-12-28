@@ -24,6 +24,7 @@ export const TRIP_DATA_SUBCOLLECTIONS = [
   'expenses',
   'settlements',
   'invites',
+  'changeRequests',
   'planEntries',
   'planStops',
   'stopNotes',

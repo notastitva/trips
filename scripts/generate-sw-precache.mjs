@@ -30,8 +30,8 @@ const hash = crypto
 
 let sw = fs.readFileSync(swPath, 'utf8');
 sw = sw.replace(
-  /const CACHE_NAME = 'honeymoon-guide-shell-[^']+';/,
-  `const CACHE_NAME = 'honeymoon-guide-shell-${hash}';`
+  /const CACHE_NAME = 'trip-pocket-guide-shell-[^']+';/,
+  `const CACHE_NAME = 'trip-pocket-guide-shell-${hash}';`
 );
 sw = sw.replace(
   /\/\* __PRECACHE_MANIFEST_START__ \*\/[\s\S]*?\/\* __PRECACHE_MANIFEST_END__ \*\//,

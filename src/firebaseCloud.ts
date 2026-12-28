@@ -103,10 +103,32 @@ import {
   type TripDefinition,
   type TripProgress,
 } from './shared/tripModel.ts';
-import { CLOUD_HINT_KEY } from './shared/tripStore.ts';
+import {
+  buildChangeRequestId,
+  clampJsonPayload,
+  classifyMutation,
+  safeParseJsonRecord,
+  sanitizeChangeRequestDoc,
+  threeWayMergeRecord,
+  type ChangeRequestKind,
+  type ChangeRequestRecord,
+  type SyncTargetCollection,
+} from './shared/syncMerge.ts';
+import {
+  buildOfflineUpdateBundle,
+  dequeueOutboxOp,
+  enqueueOutboxOp,
+  hasAppliedOpId,
+  loadOutbox,
+  makeOutboxOpId,
+  recordAppliedOpId,
+  type OfflineUpdateBundle,
+  type OutboxOp,
+} from './shared/syncOutbox.ts';
+import { CLOUD_HINT_KEY, createBrowserStorageAdapter } from './shared/tripStore.ts';
 
 export { normalizeTripCode, sanitizeProgressForFirestore };
-export type { AuthErrorInfo, AuthSignInResult };
+export type { AuthErrorInfo, AuthSignInResult, ChangeRequestRecord, OfflineUpdateBundle, OutboxOp };
 
 const PENDING_INVITE_SESSION_KEY = 'tpg_pending_invite_redirect_v1';
 const PENDING_INVITE_SESSION_TTL_MS = 10 * 60 * 1000;
@@ -243,6 +265,10 @@ export interface CloudSyncStatus {
   members: MemberProfile[];
   invites: TripInviteRecord[];
   incomingInvites: InboxInviteRecord[];
+  changeRequests: ChangeRequestRecord[];
+  pendingChangeRequestCount: number;
+  pendingSyncCount: number;
+  outboxOps: OutboxOp[];
   hasPendingInviteLink: boolean;
   pendingInviteKind: '' | 'email';
   pendingInviteCode: string;
@@ -290,6 +316,11 @@ export class GroupCloudSync {
   private incomingInvites: InboxInviteRecord[] = [];
   private inboxLoaded = false;
   private inboxUnsub: Unsubscribe | null = null;
+  private changeRequests: ChangeRequestRecord[] = [];
+  private changeRequestsLoaded = false;
+  private changeRequestsUnsub: Unsubscribe | null = null;
+  private outboxStorage = createBrowserStorageAdapter();
+  private flushingOutbox = false;
   private tripIds: string[] = [];
   private unsubs: Unsubscribe[] = [];
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -305,7 +336,9 @@ export class GroupCloudSync {
   private lastPlanEntries: Record<string, PlanEntryDoc> = {};
   private lastPlanStops: Record<string, PlanStopDoc> = {};
   private knownExpenseUpdatedAt = new Map<string, number>();
+  private knownExpenseDocs = new Map<string, Record<string, unknown>>();
   private knownSettlementIds = new Set<string>();
+  private knownSettlementDocs = new Map<string, Record<string, unknown>>();
   private hasSubcollectionPlan = false;
   private applyingRemote = false;
   private pendingInvite: PendingInvitePayload | null = null;
@@ -325,7 +358,9 @@ export class GroupCloudSync {
     this.lastPlanEntries = {};
     this.lastPlanStops = {};
     this.knownExpenseUpdatedAt.clear();
+    this.knownExpenseDocs.clear();
     this.knownSettlementIds.clear();
+    this.knownSettlementDocs.clear();
     this.hasSubcollectionPlan = false;
   }
 
@@ -543,6 +578,12 @@ export class GroupCloudSync {
       color: this.memberProfiles[uid]?.color || TRAVELER_COLORS[idx % TRAVELER_COLORS.length],
     }));
 
+    const outboxOps =
+      this.user && this.activeTripCode
+        ? loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode)
+        : [];
+    const pendingChangeRequestCount = this.changeRequests.filter((r) => r.status === 'pending').length;
+
     this.cb.onStatus({
       authResolved: this.authResolved,
       signedIn: Boolean(this.user),
@@ -556,6 +597,10 @@ export class GroupCloudSync {
       members,
       invites: this.invites,
       incomingInvites: this.incomingInvites,
+      changeRequests: this.changeRequests,
+      pendingChangeRequestCount,
+      pendingSyncCount: outboxOps.length,
+      outboxOps,
       hasPendingInviteLink: Boolean(this.pendingInvite?.tripCode),
       pendingInviteKind: this.pendingInvite ? 'email' : '',
       pendingInviteCode: this.pendingInvite?.tripCode || '',
@@ -640,8 +685,22 @@ export class GroupCloudSync {
     this.invitesLoaded = false;
   }
 
+  private cleanupChangeRequestsListener(): void {
+    if (this.changeRequestsUnsub) {
+      try {
+        this.changeRequestsUnsub();
+      } catch {
+        /* ignore */
+      }
+      this.changeRequestsUnsub = null;
+    }
+    this.changeRequests = [];
+    this.changeRequestsLoaded = false;
+  }
+
   private cleanupListeners(): void {
     this.cleanupInvitesListener();
+    this.cleanupChangeRequestsListener();
     for (const unsub of this.unsubs) {
       try {
         unsub();
@@ -960,6 +1019,7 @@ export class GroupCloudSync {
           b.set(doc(db, 'trips', code, 'expenses', clean.id), {
             ...clean,
             createdByUid: uid,
+            updatedByUid: uid,
             serverCreatedAt: serverTimestamp(),
             serverUpdatedAt: serverTimestamp(),
           })
@@ -975,6 +1035,7 @@ export class GroupCloudSync {
           b.set(doc(db, 'trips', code, 'settlements', clean.id), {
             ...clean,
             createdByUid: uid,
+            updatedByUid: uid,
             serverCreatedAt: serverTimestamp(),
             serverUpdatedAt: serverTimestamp(),
           })
@@ -1448,9 +1509,11 @@ export class GroupCloudSync {
       }
     }
 
-    // Only once verified & joined do we add the collaborator as a trip traveler
-    if (!alreadyMember) {
-      await this.ensureVerifiedTravelerEntry(normalized, uid, displayName, assignedColor);
+    // Verified member is already added to trips/{code}.memberUids & memberProfiles.
+    // Because planEntries is owner-controlled, the owner client automatically adds the
+    // verified traveler entry upon receiving the membership snapshot (or owner can run it now).
+    if (!alreadyMember && this.ownerUid === uid) {
+      void this.syncMissingMemberTravelers(normalized);
     }
 
     await this.upsertUserProfile(normalized, normalized);
@@ -1458,55 +1521,72 @@ export class GroupCloudSync {
     return { ok: true };
   }
 
-  private async ensureVerifiedTravelerEntry(
-    tripCode: string,
-    uid: string,
-    displayName: string,
-    color: string
-  ): Promise<void> {
-    try {
-      const entriesSnap = await getDocs(query(collection(db, 'trips', tripCode, 'planEntries'), limit(500)));
-      let travelerCount = 0;
-      let alreadyListed = false;
-      entriesSnap.forEach((d) => {
-        const raw = d.data() as { kind?: unknown; payloadJson?: unknown };
-        if (raw.kind !== 'traveler' || typeof raw.payloadJson !== 'string') return;
-        travelerCount += 1;
+  private syncingMemberTravelers = false;
+
+  private async syncMissingMemberTravelers(tripCode: string): Promise<void> {
+    if (!this.user || this.ownerUid !== this.user.uid || this.syncingMemberTravelers) return;
+    if (!this.hasSubcollectionPlan || !this.memberUids.length) return;
+    const missing = this.memberUids.filter((mUid) => {
+      if (!mUid) return false;
+      for (const entry of Object.values(this.lastPlanEntries)) {
+        if (entry.kind !== 'traveler') continue;
         try {
-          const parsed = JSON.parse(raw.payloadJson) as { uid?: unknown };
-          if (parsed && parsed.uid === uid) alreadyListed = true;
+          const parsed = JSON.parse(entry.payloadJson) as { uid?: unknown };
+          if (parsed && parsed.uid === mUid) return false;
         } catch {
           /* skip malformed legacy JSON */
         }
-      });
-      if (alreadyListed || travelerCount >= 20) return;
-      const id = toSafeDocId('tr', uid);
-      const traveler: Traveler = {
-        id,
-        name: displayName.trim().slice(0, 40) || 'Traveler',
-        uid,
-        color,
-        isGuest: false,
-      };
-      const json = JSON.stringify(traveler);
-      if (json.length > 8000) return;
+      }
+      return true;
+    });
+    if (!missing.length) return;
+
+    this.syncingMemberTravelers = true;
+    try {
+      let travelerCount = Object.values(this.lastPlanEntries).filter((e) => e.kind === 'traveler').length;
+      if (travelerCount >= 20) return;
       const batch = writeBatch(db);
-      batch.set(doc(db, 'trips', tripCode, 'planEntries', id), {
-        id,
-        kind: 'traveler',
-        sortOrder: travelerCount,
-        payloadJson: json,
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'trips', tripCode), {
-        travelerCount: Math.max(1, Math.min(20, travelerCount + 1)),
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
-      await batch.commit();
+      let added = 0;
+      for (const mUid of missing) {
+        if (travelerCount >= 20) break;
+        const prof = this.memberProfiles[mUid];
+        const id = toSafeDocId('tr', mUid);
+        const traveler: Traveler = {
+          id,
+          name: (prof?.displayName || 'Traveler').trim().slice(0, 40) || 'Traveler',
+          uid: mUid,
+          color: prof?.color || TRAVELER_COLORS[travelerCount % TRAVELER_COLORS.length],
+          isGuest: false,
+        };
+        const json = JSON.stringify(traveler);
+        if (json.length > 8000) continue;
+        const entry: PlanEntryDoc = {
+          id,
+          kind: 'traveler',
+          sortOrder: travelerCount,
+          payloadJson: json,
+        };
+        batch.set(doc(db, 'trips', tripCode, 'planEntries', id), {
+          ...entry,
+          updatedBy: this.user.uid,
+          updatedAt: serverTimestamp(),
+        });
+        this.lastPlanEntries[id] = entry;
+        travelerCount += 1;
+        added += 1;
+      }
+      if (added > 0) {
+        batch.update(doc(db, 'trips', tripCode), {
+          travelerCount: Math.max(1, Math.min(20, travelerCount)),
+          updatedBy: this.user.uid,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      }
     } catch {
-      /* Non-fatal: collaborator is already a verified member; traveler entry syncs on next update */
+      /* Non-fatal: owner client will retry on next snapshot */
+    } finally {
+      this.syncingMemberTravelers = false;
     }
   }
 
@@ -1678,6 +1758,10 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode) return;
     const uid = this.user.uid;
     const code = this.activeTripCode;
+    if (this.ownerUid && this.ownerUid !== uid) {
+      this.emit('error', 'Only the trip owner can edit the trip roster.');
+      return;
+    }
     const cleanList = travelers.slice(0, 20);
     const nextTravelerEntries: Record<string, PlanEntryDoc> = {};
     cleanList.forEach((t, i) => {
@@ -1726,9 +1810,37 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || this.applyingRemote) return;
     const digest = JSON.stringify(plan);
     if (digest === this.lastPlanDigest) return;
-    this.lastPlanDigest = digest;
     const uid = this.user.uid;
     const code = this.activeTripCode;
+    const isOwner = Boolean(this.ownerUid && this.ownerUid === uid);
+    const splitPreview = splitPlanForSubcollections(plan);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (!isOwner || isOffline) {
+      const op: OutboxOp = {
+        opId: makeOutboxOpId(),
+        opType: 'upsert',
+        targetCollection: 'meta/plan',
+        targetDocId: 'plan',
+        summary: `Update trip plan "${splitPreview.core.title}"`,
+        baseValue: this.lastPlanCore ? { ...this.lastPlanCore } : null,
+        proposedValue: { ...splitPreview.core } as unknown as Record<string, unknown>,
+        authorUid: uid,
+        authorName: (this.user.displayName || this.user.email || 'Member').slice(0, 80),
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+      enqueueOutboxOp(this.outboxStorage, uid, code, op);
+      if (isOffline) {
+        const count = loadOutbox(this.outboxStorage, uid, code).length;
+        this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued.`);
+      } else {
+        await this.flushOutboxNow();
+      }
+      return;
+    }
+
+    this.lastPlanDigest = digest;
 
     try {
       if (!this.lastPlanCore) {
@@ -1820,49 +1932,55 @@ export class GroupCloudSync {
       plan?.totalDays || 60
     );
     if (!clean) return;
-    const ref = doc(db, 'trips', this.activeTripCode, 'expenses', clean.id);
-    let prevUpdatedAt = this.knownExpenseUpdatedAt.get(clean.id);
-    try {
-      if (prevUpdatedAt === undefined) {
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          const remoteUpdatedAt = snap.data().updatedAt;
-          prevUpdatedAt = typeof remoteUpdatedAt === 'number' ? remoteUpdatedAt : clean.createdAt;
-        }
-      }
-      if (prevUpdatedAt !== undefined) {
-        const nextUpdatedAt = Math.max(clean.updatedAt, prevUpdatedAt);
-        const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
-        await updateDoc(ref, {
-          ...mutable,
-          updatedByUid: this.user.uid,
-          updatedAt: nextUpdatedAt,
-          serverUpdatedAt: serverTimestamp(),
-        });
-        this.knownExpenseUpdatedAt.set(clean.id, nextUpdatedAt);
-      } else {
-        await setDoc(ref, {
-          ...clean,
-          createdByUid: clean.createdByUid || this.user.uid,
-          updatedByUid: this.user.uid,
-          serverCreatedAt: serverTimestamp(),
-          serverUpdatedAt: serverTimestamp(),
-        });
-        this.knownExpenseUpdatedAt.set(clean.id, clean.updatedAt);
-      }
-    } catch (err) {
-      this.emit('error', this.friendlyError(err));
+    const baseValue = this.knownExpenseDocs.get(clean.id) || null;
+    const op: OutboxOp = {
+      opId: makeOutboxOpId(),
+      opType: 'upsert',
+      targetCollection: 'expenses',
+      targetDocId: clean.id,
+      summary: `${baseValue ? 'Edit' : 'Add'} expense "${clean.title}" (₹${clean.amount})`,
+      baseValue,
+      proposedValue: { ...clean } as unknown as Record<string, unknown>,
+      authorUid: this.user.uid,
+      authorName: (this.user.displayName || this.user.email || 'Member').slice(0, 80),
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
+      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      return;
     }
+    await this.flushOutboxNow();
   }
 
   public async deleteExpense(expenseId: string): Promise<void> {
     if (!this.user || !this.activeTripCode || !expenseId) return;
-    try {
-      await deleteDoc(doc(db, 'trips', this.activeTripCode, 'expenses', expenseId));
-      this.knownExpenseUpdatedAt.delete(expenseId);
-    } catch (err) {
-      this.emit('error', this.friendlyError(err));
+    const baseValue = this.knownExpenseDocs.get(expenseId) || null;
+    const label = typeof baseValue?.title === 'string' && baseValue.title ? baseValue.title : expenseId;
+    const op: OutboxOp = {
+      opId: makeOutboxOpId(),
+      opType: 'delete',
+      targetCollection: 'expenses',
+      targetDocId: expenseId,
+      summary: `Delete expense "${label}"`,
+      baseValue,
+      proposedValue: null,
+      authorUid: this.user.uid,
+      authorName: (this.user.displayName || this.user.email || 'Member').slice(0, 80),
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
+      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      return;
     }
+    await this.flushOutboxNow();
   }
 
   public async pushSettlement(settlement: SettlementEntry): Promise<void> {
@@ -1873,44 +1991,54 @@ export class GroupCloudSync {
       updatedByUid: this.user.uid,
     });
     if (!clean) return;
-    const ref = doc(db, 'trips', this.activeTripCode, 'settlements', clean.id);
-    try {
-      if (!this.knownSettlementIds.has(clean.id)) {
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          this.knownSettlementIds.add(clean.id);
-        }
-      }
-      if (this.knownSettlementIds.has(clean.id)) {
-        const { id: _id, createdByUid: _cby, settledAt: _sat, ...mutable } = clean;
-        await updateDoc(ref, {
-          ...mutable,
-          updatedByUid: this.user.uid,
-          serverUpdatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(ref, {
-          ...clean,
-          createdByUid: clean.createdByUid || this.user.uid,
-          updatedByUid: this.user.uid,
-          serverCreatedAt: serverTimestamp(),
-          serverUpdatedAt: serverTimestamp(),
-        });
-        this.knownSettlementIds.add(clean.id);
-      }
-    } catch (err) {
-      this.emit('error', this.friendlyError(err));
+    const baseValue = this.knownSettlementDocs.get(clean.id) || null;
+    const op: OutboxOp = {
+      opId: makeOutboxOpId(),
+      opType: 'upsert',
+      targetCollection: 'settlements',
+      targetDocId: clean.id,
+      summary: `${baseValue ? 'Edit' : 'Record'} settlement (₹${clean.amount})`,
+      baseValue,
+      proposedValue: { ...clean } as unknown as Record<string, unknown>,
+      authorUid: this.user.uid,
+      authorName: (this.user.displayName || this.user.email || 'Member').slice(0, 80),
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
+      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      return;
     }
+    await this.flushOutboxNow();
   }
 
   public async deleteSettlement(settlementId: string): Promise<void> {
     if (!this.user || !this.activeTripCode || !settlementId) return;
-    try {
-      await deleteDoc(doc(db, 'trips', this.activeTripCode, 'settlements', settlementId));
-      this.knownSettlementIds.delete(settlementId);
-    } catch (err) {
-      this.emit('error', this.friendlyError(err));
+    const baseValue = this.knownSettlementDocs.get(settlementId) || null;
+    const op: OutboxOp = {
+      opId: makeOutboxOpId(),
+      opType: 'delete',
+      targetCollection: 'settlements',
+      targetDocId: settlementId,
+      summary: `Undo settlement`,
+      baseValue,
+      proposedValue: null,
+      authorUid: this.user.uid,
+      authorName: (this.user.displayName || this.user.email || 'Member').slice(0, 80),
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
+      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      return;
     }
+    await this.flushOutboxNow();
   }
 
   public async clearTripExpensesAndSettlements(): Promise<void> {
@@ -2029,6 +2157,7 @@ export class GroupCloudSync {
           }
           if (this.user && this.ownerUid === this.user.uid) {
             if (!this.invitesUnsub) this.attachInvitesListener(code);
+            void this.syncMissingMemberTravelers(code);
           } else {
             this.cleanupInvitesListener();
           }
@@ -2101,6 +2230,9 @@ export class GroupCloudSync {
           if (Object.keys(next).length) this.hasSubcollectionPlan = true;
           this.lastPlanEntries = next;
           this.emitAssembledPlan(code);
+          if (this.user && this.ownerUid === this.user.uid) {
+            void this.syncMissingMemberTravelers(code);
+          }
         },
         onSubError
       )
@@ -2304,14 +2436,17 @@ export class GroupCloudSync {
         (snap) => {
           const map: Record<string, ExpenseEntry> = {};
           const seen = new Map<string, number>();
+          const docMap = new Map<string, Record<string, unknown>>();
           snap.forEach((d) => {
             const clean = sanitizeExpenseForFirestore({ ...d.data(), id: d.id });
             if (clean) {
               map[clean.id] = clean;
               seen.set(clean.id, clean.updatedAt);
+              docMap.set(clean.id, { ...clean } as unknown as Record<string, unknown>);
             }
           });
           this.knownExpenseUpdatedAt = seen;
+          this.knownExpenseDocs = docMap;
           this.applyingRemote = true;
           try {
             this.cb.applyRemoteExpenses(map);
@@ -2330,14 +2465,17 @@ export class GroupCloudSync {
         (snap) => {
           const map: Record<string, SettlementEntry> = {};
           const seen = new Set<string>();
+          const docMap = new Map<string, Record<string, unknown>>();
           snap.forEach((d) => {
             const clean = sanitizeSettlementForFirestore({ ...d.data(), id: d.id });
             if (clean) {
               map[clean.id] = clean;
               seen.add(clean.id);
+              docMap.set(clean.id, { ...clean } as unknown as Record<string, unknown>);
             }
           });
           this.knownSettlementIds = seen;
+          this.knownSettlementDocs = docMap;
           this.applyingRemote = true;
           try {
             this.cb.applyRemoteSettlements(map);
@@ -2347,6 +2485,48 @@ export class GroupCloudSync {
         },
         onSubError
       )
+    );
+
+    // 6. Change Requests & Conflict Queue (all verified members read; owner resolves)
+    this.attachChangeRequestsListener(code);
+  }
+
+  private attachChangeRequestsListener(code: string): void {
+    this.cleanupChangeRequestsListener();
+    this.changeRequestsUnsub = onSnapshot(
+      query(collection(db, 'trips', code, 'changeRequests'), limit(50)),
+      (snap) => {
+        const prevPendingIds = new Set(
+          this.changeRequests.filter((r) => r.status === 'pending').map((r) => r.id)
+        );
+        const list: ChangeRequestRecord[] = [];
+        snap.forEach((d) => {
+          const clean = sanitizeChangeRequestDoc(d.id, d.data());
+          if (clean) list.push(clean);
+        });
+        list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        if (this.changeRequestsLoaded && this.user && this.ownerUid === this.user.uid) {
+          const added = list.find(
+            (r) => r.status === 'pending' && r.proposedByUid !== this.user?.uid && !prevPendingIds.has(r.id)
+          );
+          if (added) {
+            this.cb.onNotice?.(`${added.proposedByName}: ${added.summary} (Review in Group → Conflicts)`);
+          }
+        }
+        this.changeRequestsLoaded = true;
+        this.changeRequests = list;
+        const pending = list.filter((r) => r.status === 'pending').length;
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        this.emit(
+          isOffline ? 'offline' : 'synced',
+          pending > 0
+            ? `Synced · ${pending} item${pending === 1 ? '' : 's'} awaiting owner review`
+            : `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
+        );
+      },
+      () => {
+        this.cleanupChangeRequestsListener();
+      }
     );
   }
 
@@ -2384,6 +2564,575 @@ export class GroupCloudSync {
     );
   }
 
+  public getPendingOutboxOps(): OutboxOp[] {
+    if (!this.user || !this.activeTripCode) return [];
+    return loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode);
+  }
+
+  public exportOfflineUpdatesBundle(): OfflineUpdateBundle | null {
+    if (!this.user || !this.activeTripCode) return null;
+    const ops = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode);
+    if (!ops.length) return null;
+    return buildOfflineUpdateBundle(
+      this.activeTripCode,
+      this.user.uid,
+      (this.user.displayName || this.user.email || 'Collaborator').slice(0, 80),
+      ops
+    );
+  }
+
+  public async importOfflineUpdatesBundle(
+    bundle: OfflineUpdateBundle
+  ): Promise<{ merged: number; conflicts: number; skippedDuplicates: number }> {
+    if (!this.user || !this.activeTripCode) {
+      throw new Error('Open your synced trip first before importing collaborator updates.');
+    }
+    const code = this.activeTripCode;
+    if (bundle.tripCode !== code) {
+      throw new Error(`Update file belongs to ${bundle.tripCode}, not ${code}.`);
+    }
+    let merged = 0;
+    let conflicts = 0;
+    let skippedDuplicates = 0;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    for (const op of bundle.ops) {
+      if (hasAppliedOpId(this.outboxStorage, code, op.opId)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      const outcome = await this.processSingleOutboxOp(op, {
+        fromOfflineImport: true,
+        offlineMode: isOffline,
+      });
+      if (outcome === 'merged') {
+        if (isOffline) {
+          // Keep queued in the owner's outbox so it auto-syncs to Firestore on reconnect.
+          enqueueOutboxOp(this.outboxStorage, this.user.uid, code, op);
+        } else {
+          recordAppliedOpId(this.outboxStorage, code, op.opId);
+        }
+        merged += 1;
+      } else if (outcome === 'conflict_queued') {
+        if (isOffline) {
+          enqueueOutboxOp(this.outboxStorage, this.user.uid, code, op);
+        } else {
+          recordAppliedOpId(this.outboxStorage, code, op.opId);
+        }
+        conflicts += 1;
+      }
+    }
+    this.emit(
+      isOffline ? 'offline' : 'synced',
+      `Imported ${merged} merged · ${conflicts} awaiting review${skippedDuplicates ? ` · ${skippedDuplicates} duplicates skipped` : ''}`
+    );
+    return { merged, conflicts, skippedDuplicates };
+  }
+
+  private getTargetDocRef(code: string, targetCollection: SyncTargetCollection, targetDocId: string) {
+    if (targetCollection === 'meta/plan') return doc(db, 'trips', code, 'meta', 'plan');
+    if (targetCollection === 'meta/progress') return doc(db, 'trips', code, 'meta', 'progress');
+    return doc(db, 'trips', code, targetCollection, targetDocId);
+  }
+
+  private getLocalKnownDoc(
+    targetCollection: SyncTargetCollection,
+    targetDocId: string
+  ): Record<string, unknown> | null {
+    if (targetCollection === 'expenses') return this.knownExpenseDocs.get(targetDocId) || null;
+    if (targetCollection === 'settlements') return this.knownSettlementDocs.get(targetDocId) || null;
+    if (targetCollection === 'meta/plan') return this.lastPlanCore;
+    if (targetCollection === 'meta/progress') {
+      return this.lastProgressCore as unknown as Record<string, unknown> | null;
+    }
+    if (targetCollection === 'stopNotes') return (this.lastStopNotes[targetDocId] as unknown as Record<string, unknown>) || null;
+    if (targetCollection === 'wallet') return (this.lastWallet[targetDocId] as unknown as Record<string, unknown>) || null;
+    if (targetCollection === 'customStops') return (this.lastCustomStops[targetDocId] as unknown as Record<string, unknown>) || null;
+    if (targetCollection === 'customPacking') return (this.lastCustomPacking[targetDocId] as unknown as Record<string, unknown>) || null;
+    if (targetCollection === 'progressFlags') return (this.lastProgressFlags[targetDocId] as unknown as Record<string, unknown>) || null;
+    return null;
+  }
+
+  private async submitChangeRequestDoc(params: {
+    op: OutboxOp;
+    kind: ChangeRequestKind;
+    current: Record<string, unknown> | null;
+    conflictFields: string[];
+  }): Promise<void> {
+    if (!this.user || !this.activeTripCode) return;
+    const code = this.activeTripCode;
+    const reqId = buildChangeRequestId(params.op.opId);
+    const record: ChangeRequestRecord = {
+      id: reqId,
+      kind: params.kind,
+      targetCollection: params.op.targetCollection,
+      targetDocId: params.op.targetDocId,
+      summary: params.op.summary.slice(0, 160),
+      baseJson: clampJsonPayload(params.op.baseValue),
+      currentJson: clampJsonPayload(params.current),
+      proposedJson: clampJsonPayload(params.op.opType === 'delete' ? null : params.op.proposedValue),
+      conflictFields: params.conflictFields.slice(0, 20),
+      status: 'pending',
+      proposedByUid: this.user.uid,
+      proposedByName: (params.op.authorName || this.user.displayName || this.user.email || 'Collaborator').slice(0, 80),
+      resolvedByUid: '',
+      resolutionNote: '',
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    await setDoc(doc(db, 'trips', code, 'changeRequests', reqId), {
+      id: record.id,
+      kind: record.kind,
+      targetCollection: record.targetCollection,
+      targetDocId: record.targetDocId,
+      summary: record.summary,
+      baseJson: record.baseJson,
+      currentJson: record.currentJson,
+      proposedJson: record.proposedJson,
+      conflictFields: record.conflictFields,
+      status: 'pending',
+      proposedByUid: record.proposedByUid,
+      proposedByName: record.proposedByName,
+      resolvedByUid: '',
+      resolutionNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  private async processSingleOutboxOp(
+    op: OutboxOp,
+    opts?: { fromOfflineImport?: boolean; offlineMode?: boolean }
+  ): Promise<'merged' | 'conflict_queued' | 'skipped' | 'retry_later'> {
+    if (!this.user || !this.activeTripCode) return 'retry_later';
+    const uid = this.user.uid;
+    const code = this.activeTripCode;
+    const isOwner = Boolean(this.ownerUid && this.ownerUid === uid);
+    const offlineMode = Boolean(opts?.offlineMode);
+
+    let remote: Record<string, unknown> | null = this.getLocalKnownDoc(op.targetCollection, op.targetDocId);
+    if (!offlineMode) {
+      try {
+        const snap = await getDoc(this.getTargetDocRef(code, op.targetCollection, op.targetDocId));
+        remote = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+      } catch {
+        return 'retry_later';
+      }
+    }
+
+    const mergeResult = threeWayMergeRecord(
+      op.baseValue,
+      remote,
+      op.opType === 'delete' ? null : op.proposedValue
+    );
+
+    if (mergeResult.kind === 'auto' && mergeResult.noOp) {
+      return 'skipped';
+    }
+
+    const classified = classifyMutation({
+      targetCollection: op.targetCollection,
+      isOwner,
+      base: op.baseValue,
+      remote,
+      local: op.opType === 'delete' ? null : op.proposedValue,
+      mergeResult,
+    });
+
+    if (classified.decision !== 'auto_apply') {
+      if (offlineMode) {
+        // Queue locally on owner device so they can inspect in Conflicts tab even offline
+        const reqId = buildChangeRequestId(op.opId);
+        if (!this.changeRequests.some((r) => r.id === reqId)) {
+          this.changeRequests = [
+            {
+              id: reqId,
+              kind: classified.requestKind || 'conflict',
+              targetCollection: op.targetCollection,
+              targetDocId: op.targetDocId,
+              summary: op.summary.slice(0, 160),
+              baseJson: clampJsonPayload(op.baseValue),
+              currentJson: clampJsonPayload(remote),
+              proposedJson: clampJsonPayload(op.opType === 'delete' ? null : op.proposedValue),
+              conflictFields: mergeResult.kind === 'conflict' ? mergeResult.conflictingFields : [],
+              status: 'pending',
+              proposedByUid: op.authorUid || uid,
+              proposedByName: op.authorName || 'Collaborator',
+              resolvedByUid: '',
+              resolutionNote: opts?.fromOfflineImport ? 'Imported offline — review & sync online.' : '',
+              createdAtMs: Date.now(),
+              updatedAtMs: Date.now(),
+            },
+            ...this.changeRequests,
+          ];
+        }
+        return 'conflict_queued';
+      }
+      try {
+        await this.submitChangeRequestDoc({
+          op,
+          kind: classified.requestKind || 'conflict',
+          current: remote,
+          conflictFields: mergeResult.kind === 'conflict' ? mergeResult.conflictingFields : [],
+        });
+        return 'conflict_queued';
+      } catch {
+        return 'retry_later';
+      }
+    }
+
+    // Safe auto-merge path
+    const ref = this.getTargetDocRef(code, op.targetCollection, op.targetDocId);
+    if (offlineMode) {
+      // Keep queued in outbox until online; merge optimistically into local UI maps if imported
+      if (opts?.fromOfflineImport && op.targetCollection === 'expenses' && mergeResult.kind === 'auto' && mergeResult.merged) {
+        const cleanExp = sanitizeExpenseForFirestore(mergeResult.merged, this.cb.getLocalPlan()?.totalDays || 60);
+        if (cleanExp) {
+          this.knownExpenseDocs.set(cleanExp.id, { ...cleanExp } as unknown as Record<string, unknown>);
+          this.cb.applyRemoteExpenses({ ...this.cb.getLocalExpenses(), [cleanExp.id]: cleanExp });
+        }
+      }
+      return 'merged';
+    }
+
+    try {
+      if (mergeResult.kind === 'auto' && mergeResult.merged === null) {
+        await deleteDoc(ref);
+        if (op.targetCollection === 'expenses') {
+          this.knownExpenseUpdatedAt.delete(op.targetDocId);
+          this.knownExpenseDocs.delete(op.targetDocId);
+        }
+        if (op.targetCollection === 'settlements') {
+          this.knownSettlementIds.delete(op.targetDocId);
+          this.knownSettlementDocs.delete(op.targetDocId);
+        }
+        return 'merged';
+      }
+
+      const payload = mergeResult.kind === 'auto' ? mergeResult.merged : op.proposedValue;
+      if (!payload) return 'skipped';
+
+      if (op.targetCollection === 'expenses') {
+        const clean = sanitizeExpenseForFirestore(
+          { ...payload, id: op.targetDocId, updatedByUid: uid },
+          this.cb.getLocalPlan()?.totalDays || 60
+        );
+        if (!clean) return 'skipped';
+        if (remote) {
+          const prevUpdatedAt = typeof remote.updatedAt === 'number' ? remote.updatedAt : clean.createdAt;
+          const nextUpdatedAt = Math.max(clean.updatedAt, prevUpdatedAt);
+          const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
+          await updateDoc(ref, {
+            ...mutable,
+            updatedByUid: uid,
+            updatedAt: nextUpdatedAt,
+            serverUpdatedAt: serverTimestamp(),
+          });
+          this.knownExpenseUpdatedAt.set(clean.id, nextUpdatedAt);
+          this.knownExpenseDocs.set(clean.id, { ...clean, updatedAt: nextUpdatedAt } as unknown as Record<string, unknown>);
+        } else {
+          await setDoc(ref, {
+            ...clean,
+            createdByUid: uid,
+            updatedByUid: uid,
+            serverCreatedAt: serverTimestamp(),
+            serverUpdatedAt: serverTimestamp(),
+          });
+          this.knownExpenseUpdatedAt.set(clean.id, clean.updatedAt);
+          this.knownExpenseDocs.set(clean.id, { ...clean, createdByUid: uid } as unknown as Record<string, unknown>);
+        }
+      } else if (op.targetCollection === 'settlements') {
+        const clean = sanitizeSettlementForFirestore({ ...payload, id: op.targetDocId, updatedByUid: uid });
+        if (!clean) return 'skipped';
+        if (remote) {
+          const { id: _id, createdByUid: _cby, settledAt: _sat, ...mutable } = clean;
+          await updateDoc(ref, { ...mutable, updatedByUid: uid, serverUpdatedAt: serverTimestamp() });
+          this.knownSettlementDocs.set(clean.id, { ...remote, ...mutable, id: clean.id, updatedByUid: uid } as unknown as Record<string, unknown>);
+        } else {
+          await setDoc(ref, {
+            ...clean,
+            createdByUid: uid,
+            updatedByUid: uid,
+            serverCreatedAt: serverTimestamp(),
+            serverUpdatedAt: serverTimestamp(),
+          });
+          this.knownSettlementIds.add(clean.id);
+          this.knownSettlementDocs.set(clean.id, { ...clean, createdByUid: uid, updatedByUid: uid } as unknown as Record<string, unknown>);
+        }
+      } else if (op.targetCollection === 'meta/plan') {
+        const prevUpdatedAt = typeof remote?.updatedAt === 'number' ? remote.updatedAt : 0;
+        const createdAt = typeof remote?.createdAt === 'number' ? remote.createdAt : Number(payload.createdAt || Date.now());
+        await setDoc(ref, {
+          ...payload,
+          createdAt,
+          updatedAt: Math.max(createdAt, Number(payload.updatedAt || Date.now()), prevUpdatedAt),
+          updatedBy: uid,
+          updatedAtServer: serverTimestamp(),
+        });
+      } else if (op.targetCollection === 'meta/progress') {
+        const baseCore = {
+          version: typeof remote?.version === 'number' ? remote.version : this.lastProgressCore?.version ?? 3,
+          activeDay: typeof remote?.activeDay === 'number' ? remote.activeDay : this.lastProgressCore?.activeDay ?? 1,
+          budgetCap: typeof remote?.budgetCap === 'number' ? remote.budgetCap : this.lastProgressCore?.budgetCap ?? 50000,
+          cashBuffer: typeof remote?.cashBuffer === 'string' ? remote.cashBuffer : this.lastProgressCore?.cashBuffer ?? '',
+        };
+        const mergedCore = {
+          version: typeof payload.version === 'number' ? payload.version : baseCore.version,
+          activeDay: typeof payload.activeDay === 'number' ? payload.activeDay : baseCore.activeDay,
+          budgetCap: typeof payload.budgetCap === 'number' ? payload.budgetCap : baseCore.budgetCap,
+          cashBuffer: typeof payload.cashBuffer === 'string' ? payload.cashBuffer : baseCore.cashBuffer,
+        };
+        await setDoc(ref, {
+          ...mergedCore,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        this.lastProgressCore = mergedCore;
+      } else {
+        await setDoc(ref, { ...payload, updatedBy: uid, updatedAt: serverTimestamp() });
+      }
+      return 'merged';
+    } catch {
+      return 'retry_later';
+    }
+  }
+
+  public async flushOutboxNow(): Promise<{ merged: number; queuedForReview: number; remaining: number }> {
+    if (!this.user || !this.activeTripCode || this.flushingOutbox) {
+      return { merged: 0, queuedForReview: 0, remaining: this.getPendingOutboxOps().length };
+    }
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const remaining = this.getPendingOutboxOps().length;
+      if (remaining > 0) {
+        this.emit('offline', `Offline — ${remaining} change${remaining === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      }
+      return { merged: 0, queuedForReview: 0, remaining };
+    }
+
+    this.flushingOutbox = true;
+    const uid = this.user.uid;
+    const code = this.activeTripCode;
+    let merged = 0;
+    let queuedForReview = 0;
+    try {
+      const ops = loadOutbox(this.outboxStorage, uid, code);
+      for (const op of ops) {
+        if (hasAppliedOpId(this.outboxStorage, code, op.opId)) {
+          dequeueOutboxOp(this.outboxStorage, uid, code, op.opId);
+          continue;
+        }
+        const outcome = await this.processSingleOutboxOp(op, { offlineMode: false });
+        if (outcome === 'merged' || outcome === 'skipped') {
+          recordAppliedOpId(this.outboxStorage, code, op.opId);
+          dequeueOutboxOp(this.outboxStorage, uid, code, op.opId);
+          if (outcome === 'merged') merged += 1;
+        } else if (outcome === 'conflict_queued') {
+          recordAppliedOpId(this.outboxStorage, code, op.opId);
+          dequeueOutboxOp(this.outboxStorage, uid, code, op.opId);
+          queuedForReview += 1;
+        }
+      }
+      const remaining = loadOutbox(this.outboxStorage, uid, code).length;
+      if (merged > 0 || queuedForReview > 0) {
+        const parts: string[] = [];
+        if (merged > 0) parts.push(`${merged} merged`);
+        if (queuedForReview > 0) parts.push(`${queuedForReview} sent for owner review`);
+        this.cb.onNotice?.(`Synced: ${parts.join(' · ')}.`);
+      }
+      this.emit(
+        remaining > 0 ? 'offline' : 'synced',
+        remaining > 0
+          ? `${remaining} change${remaining === 1 ? '' : 's'} still waiting to sync.`
+          : `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
+      );
+      return { merged, queuedForReview, remaining };
+    } finally {
+      this.flushingOutbox = false;
+    }
+  }
+
+  public async acceptChangeRequest(reqId: string, resolutionNote = ''): Promise<{ ok: boolean; error?: string }> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      return { ok: false, error: 'Only the trip owner can accept change requests.' };
+    }
+    const req = this.changeRequests.find((r) => r.id === reqId);
+    if (!req || req.status !== 'pending') return { ok: false, error: 'Change request is no longer pending.' };
+    const code = this.activeTripCode;
+    const uid = this.user.uid;
+    const note = resolutionNote.trim().slice(0, 240);
+    const proposed = safeParseJsonRecord(req.proposedJson);
+    const batch = writeBatch(db);
+    const reqRef = doc(db, 'trips', code, 'changeRequests', reqId);
+    const targetRef = this.getTargetDocRef(code, req.targetCollection, req.targetDocId);
+
+    try {
+      if (!proposed) {
+        batch.delete(targetRef);
+      } else if (req.targetCollection === 'expenses') {
+        const clean = sanitizeExpenseForFirestore(
+          { ...proposed, id: req.targetDocId, updatedByUid: uid },
+          this.cb.getLocalPlan()?.totalDays || 60
+        );
+        if (!clean) return { ok: false, error: 'Invalid expense proposal payload.' };
+        const existing = this.knownExpenseDocs.get(req.targetDocId);
+        if (existing) {
+          const prevAt = typeof existing.updatedAt === 'number' ? existing.updatedAt : clean.createdAt;
+          const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
+          batch.update(targetRef, {
+            ...mutable,
+            updatedByUid: uid,
+            updatedAt: Math.max(clean.updatedAt, prevAt),
+            serverUpdatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(targetRef, {
+            ...clean,
+            createdByUid: uid,
+            updatedByUid: uid,
+            serverCreatedAt: serverTimestamp(),
+            serverUpdatedAt: serverTimestamp(),
+          });
+        }
+      } else if (req.targetCollection === 'settlements') {
+        const clean = sanitizeSettlementForFirestore({ ...proposed, id: req.targetDocId, updatedByUid: uid });
+        if (!clean) return { ok: false, error: 'Invalid settlement proposal payload.' };
+        if (this.knownSettlementIds.has(req.targetDocId)) {
+          const { id: _id, createdByUid: _cby, settledAt: _sat, ...mutable } = clean;
+          batch.update(targetRef, { ...mutable, updatedByUid: uid, serverUpdatedAt: serverTimestamp() });
+        } else {
+          batch.set(targetRef, {
+            ...clean,
+            createdByUid: uid,
+            updatedByUid: uid,
+            serverCreatedAt: serverTimestamp(),
+            serverUpdatedAt: serverTimestamp(),
+          });
+        }
+      } else if (req.targetCollection === 'meta/plan') {
+        const prev = this.lastPlanCore;
+        const createdAt = typeof prev?.createdAt === 'number' ? prev.createdAt : Number(proposed.createdAt || Date.now());
+        const prevAt = typeof prev?.updatedAt === 'number' ? prev.updatedAt : 0;
+        batch.set(targetRef, {
+          ...proposed,
+          createdAt,
+          updatedAt: Math.max(createdAt, Number(proposed.updatedAt || Date.now()), prevAt),
+          updatedBy: uid,
+          updatedAtServer: serverTimestamp(),
+        });
+      } else if (req.targetCollection === 'meta/progress') {
+        const prev = this.lastProgressCore;
+        const mergedCore = {
+          version: typeof proposed.version === 'number' ? proposed.version : typeof prev?.version === 'number' ? prev.version : 3,
+          activeDay: typeof proposed.activeDay === 'number' ? proposed.activeDay : typeof prev?.activeDay === 'number' ? prev.activeDay : 1,
+          budgetCap: typeof proposed.budgetCap === 'number' ? proposed.budgetCap : typeof prev?.budgetCap === 'number' ? prev.budgetCap : 50000,
+          cashBuffer: typeof proposed.cashBuffer === 'string' ? proposed.cashBuffer : typeof prev?.cashBuffer === 'string' ? prev.cashBuffer : '',
+        };
+        batch.set(targetRef, {
+          ...mergedCore,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(targetRef, { ...proposed, updatedBy: uid, updatedAt: serverTimestamp() });
+      }
+      batch.update(reqRef, {
+        status: 'accepted',
+        resolvedByUid: uid,
+        resolutionNote: note,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: this.friendlyError(err) };
+    }
+  }
+
+  public async rejectChangeRequest(reqId: string, resolutionNote = ''): Promise<{ ok: boolean; error?: string }> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      return { ok: false, error: 'Only the trip owner can reject change requests.' };
+    }
+    const req = this.changeRequests.find((r) => r.id === reqId);
+    if (!req || req.status !== 'pending') return { ok: false, error: 'Change request is no longer pending.' };
+    try {
+      await updateDoc(doc(db, 'trips', this.activeTripCode, 'changeRequests', reqId), {
+        status: 'rejected',
+        resolvedByUid: this.user.uid,
+        resolutionNote: resolutionNote.trim().slice(0, 240),
+        updatedAt: serverTimestamp(),
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: this.friendlyError(err) };
+    }
+  }
+
+  public async resolveConflictKeepBoth(reqId: string, resolutionNote = ''): Promise<{ ok: boolean; error?: string }> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      return { ok: false, error: 'Only the trip owner can resolve conflicts.' };
+    }
+    const req = this.changeRequests.find((r) => r.id === reqId);
+    if (!req || req.status !== 'pending') return { ok: false, error: 'Change request is no longer pending.' };
+    const proposed = safeParseJsonRecord(req.proposedJson);
+    if (!proposed) return this.rejectChangeRequest(reqId, resolutionNote || 'Kept existing version.');
+    const code = this.activeTripCode;
+    const uid = this.user.uid;
+    const copyId = `${req.targetDocId.slice(0, 80)}_copy_${Date.now().toString(36)}`.slice(0, 128);
+    const batch = writeBatch(db);
+    try {
+      if (req.targetCollection === 'expenses') {
+        const clean = sanitizeExpenseForFirestore(
+          {
+            ...proposed,
+            id: copyId,
+            title: `${String(proposed.title || 'Expense').slice(0, 108)} (copy)`,
+            createdByUid: uid,
+            updatedByUid: uid,
+          },
+          this.cb.getLocalPlan()?.totalDays || 60
+        );
+        if (!clean) return { ok: false, error: 'Invalid expense payload.' };
+        batch.set(doc(db, 'trips', code, 'expenses', copyId), {
+          ...clean,
+          createdByUid: uid,
+          updatedByUid: uid,
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        });
+      } else if (req.targetCollection === 'stopNotes') {
+        batch.set(doc(db, 'trips', code, 'stopNotes', copyId), {
+          ...proposed,
+          note: `${String(proposed.note || '').slice(0, 960)}`.trim(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        return { ok: false, error: 'Keep Both is supported for expenses and notes.' };
+      }
+      batch.update(doc(db, 'trips', code, 'changeRequests', reqId), {
+        status: 'kept_both',
+        resolvedByUid: uid,
+        resolutionNote: resolutionNote.trim().slice(0, 240),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: this.friendlyError(err) };
+    }
+  }
+
+  public async cancelChangeRequest(reqId: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.user || !this.activeTripCode) return { ok: false, error: 'Not signed in.' };
+    try {
+      await deleteDoc(doc(db, 'trips', this.activeTripCode, 'changeRequests', reqId));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: this.friendlyError(err) };
+    }
+  }
+
   public notifyProgressChange(): void {
     if (!this.user || !this.activeTripCode || this.applyingRemote) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
@@ -2400,6 +3149,7 @@ export class GroupCloudSync {
       this.debounceTimer = null;
       void this.pushProgressNow();
     }
+    void this.flushOutboxNow();
   }
 
   private async pushProgressNow(): Promise<void> {
@@ -2412,10 +3162,71 @@ export class GroupCloudSync {
 
     const uid = this.user.uid;
     const code = this.activeTripCode;
+    const isOwner = Boolean(this.ownerUid && this.ownerUid === uid);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const authorName = (this.user.displayName || this.user.email || 'Collaborator').slice(0, 80);
+
+    const prevCore = this.lastProgressCore;
+    const budgetChanged =
+      prevCore != null &&
+      (prevCore.budgetCap !== split.core.budgetCap || prevCore.cashBuffer !== split.core.cashBuffer);
+
+    const queuedOutboxOps: OutboxOp[] = [];
+    const queueOp = (
+      targetCollection: SyncTargetCollection,
+      targetDocId: string,
+      opType: 'upsert' | 'delete',
+      baseValue: Record<string, unknown> | null,
+      proposedValue: Record<string, unknown> | null,
+      summary: string
+    ) => {
+      const now = Date.now();
+      queuedOutboxOps.push({
+        opId: makeOutboxOpId(),
+        opType,
+        targetCollection,
+        targetDocId,
+        summary: summary.slice(0, 140),
+        baseValue,
+        proposedValue,
+        authorUid: uid,
+        authorName,
+        createdAtMs: now,
+        updatedAtMs: now,
+      });
+    };
 
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
-    if (!this.lastProgressCore || JSON.stringify(this.lastProgressCore) !== JSON.stringify(split.core)) {
+    if (prevCore && (budgetChanged || (!isOffline && prevCore.version !== split.core.version))) {
+      if (budgetChanged && !isOwner) {
+        // Protected budget fields require owner approval via changeRequests.
+        queueOp(
+          'meta/progress',
+          'progress',
+          'upsert',
+          { ...prevCore } as unknown as Record<string, unknown>,
+          { ...split.core } as unknown as Record<string, unknown>,
+          `Budget cap / cash buffer update (₹${split.core.budgetCap.toLocaleString('en-IN')})`
+        );
+      } else if (isOffline) {
+        queueOp(
+          'meta/progress',
+          'progress',
+          'upsert',
+          { ...prevCore } as unknown as Record<string, unknown>,
+          { ...split.core } as unknown as Record<string, unknown>,
+          `Budget update (₹${split.core.budgetCap.toLocaleString('en-IN')})`
+        );
+      } else {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'meta', 'progress'), {
+            ...split.core,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } else if (!prevCore && isOwner && !isOffline) {
       ops.push((b) =>
         b.set(doc(db, 'trips', code, 'meta', 'progress'), {
           ...split.core,
@@ -2426,32 +3237,69 @@ export class GroupCloudSync {
     }
 
     const pushDiff = <T extends Record<string, unknown>>(
-      sub: string,
+      sub: SyncTargetCollection,
       prev: Record<string, T>,
-      next: Record<string, T>
+      next: Record<string, T>,
+      labelFor: (id: string, val: T | undefined) => string
     ) => {
       const { upserts, deletes } = diffRecordMap(prev, next);
       for (const [id, val] of upserts) {
-        ops.push((b) =>
-          b.set(doc(db, 'trips', code, sub, id), {
-            ...val,
-            updatedBy: uid,
-            updatedAt: serverTimestamp(),
-          })
-        );
+        if (isOffline) {
+          queueOp(sub, id, 'upsert', prev[id] ? { ...prev[id] } : null, { ...val }, labelFor(id, val));
+        } else {
+          ops.push((b) =>
+            b.set(doc(db, 'trips', code, sub, id), {
+              ...val,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
       }
       for (const id of deletes) {
-        ops.push((b) => b.delete(doc(db, 'trips', code, sub, id)));
+        if (isOffline) {
+          queueOp(sub, id, 'delete', prev[id] ? { ...prev[id] } : null, null, labelFor(id, prev[id]));
+        } else {
+          ops.push((b) => b.delete(doc(db, 'trips', code, sub, id)));
+        }
       }
     };
 
-    pushDiff('stopNotes', this.lastStopNotes as unknown as Record<string, Record<string, unknown>>, split.stopNotes as unknown as Record<string, Record<string, unknown>>);
-    pushDiff('wallet', this.lastWallet as unknown as Record<string, Record<string, unknown>>, split.wallet as unknown as Record<string, Record<string, unknown>>);
-    pushDiff('customStops', this.lastCustomStops as unknown as Record<string, Record<string, unknown>>, split.customStops as unknown as Record<string, Record<string, unknown>>);
-    pushDiff('customPacking', this.lastCustomPacking as unknown as Record<string, Record<string, unknown>>, split.customPacking as unknown as Record<string, Record<string, unknown>>);
-    pushDiff('progressFlags', this.lastProgressFlags as unknown as Record<string, Record<string, unknown>>, split.flags as unknown as Record<string, Record<string, unknown>>);
+    pushDiff(
+      'stopNotes',
+      this.lastStopNotes as unknown as Record<string, Record<string, unknown>>,
+      split.stopNotes as unknown as Record<string, Record<string, unknown>>,
+      (id, val) => `Stop note${val?.stopId ? ` (${String(val.stopId)})` : ` (${id})`}`
+    );
+    pushDiff(
+      'wallet',
+      this.lastWallet as unknown as Record<string, Record<string, unknown>>,
+      split.wallet as unknown as Record<string, Record<string, unknown>>,
+      (id, val) => `Wallet entry${val?.fieldKey ? ` (${String(val.fieldKey)})` : ` (${id})`}`
+    );
+    pushDiff(
+      'customStops',
+      this.lastCustomStops as unknown as Record<string, Record<string, unknown>>,
+      split.customStops as unknown as Record<string, Record<string, unknown>>,
+      (_id, val) => `Custom stop: ${String(val?.title || 'Stop')}`
+    );
+    pushDiff(
+      'customPacking',
+      this.lastCustomPacking as unknown as Record<string, Record<string, unknown>>,
+      split.customPacking as unknown as Record<string, Record<string, unknown>>,
+      (_id, val) => `Packing item: ${String(val?.label || 'Item')}`
+    );
+    pushDiff(
+      'progressFlags',
+      this.lastProgressFlags as unknown as Record<string, Record<string, unknown>>,
+      split.flags as unknown as Record<string, Record<string, unknown>>,
+      (_id, val) => `${String(val?.flagKind || 'Flag')}: ${String(val?.key || '')}`
+    );
 
-    if (!ops.length) return;
+    if (!ops.length && !queuedOutboxOps.length) {
+      this.lastProgressDigest = digest;
+      return;
+    }
 
     const prevSnapshot = {
       core: this.lastProgressCore,
@@ -2463,7 +3311,10 @@ export class GroupCloudSync {
       digest: this.lastProgressDigest,
     };
 
-    this.lastProgressCore = split.core;
+    // Preserve remote protected budget fields locally when non-owner proposed a budget change.
+    const nextCore = budgetChanged && !isOwner && prevCore ? { ...split.core, budgetCap: prevCore.budgetCap, cashBuffer: prevCore.cashBuffer } : split.core;
+
+    this.lastProgressCore = nextCore;
     this.lastStopNotes = split.stopNotes;
     this.lastWallet = split.wallet;
     this.lastCustomStops = split.customStops;
@@ -2471,13 +3322,23 @@ export class GroupCloudSync {
     this.lastProgressFlags = split.flags;
     this.lastProgressDigest = digest;
 
+    for (const qop of queuedOutboxOps) {
+      enqueueOutboxOp(this.outboxStorage, uid, code, qop);
+    }
+
     try {
       for (let i = 0; i < ops.length; i += 400) {
         const batch = writeBatch(db);
         for (const fn of ops.slice(i, i + 400)) fn(batch);
         await batch.commit();
       }
-      if (!isOffline) {
+      if (queuedOutboxOps.length > 0 && !isOffline) {
+        void this.flushOutboxNow();
+        this.cb.onNotice?.('Budget change sent to the trip owner for approval.');
+      } else if (isOffline && queuedOutboxOps.length > 0) {
+        const count = loadOutbox(this.outboxStorage, uid, code).length;
+        this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      } else if (!isOffline) {
         this.emit('synced', `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`);
       }
     } catch (err) {

@@ -121,7 +121,7 @@ rules_version = '2';
 // Subcollection: /trips/{tripId}/stopNotes/{noteId}
 // Document ID: ^[a-zA-Z0-9_-]{1,128}$
 // Fields:
-//   - stopId: string (required, 1..80)
+//   - stopId: string (required, immutable, 1..80)
 //   - note: string (required, 1..1000)
 //   - updatedBy: string (required, == request.auth.uid)
 //   - updatedAt: timestamp (required, == request.time)
@@ -129,7 +129,7 @@ rules_version = '2';
 // Subcollection: /trips/{tripId}/wallet/{fieldDocId}
 // Document ID: ^[a-zA-Z0-9_-]{1,128}$
 // Fields:
-//   - fieldKey: string (required, 1..60)
+//   - fieldKey: string (required, immutable, 1..60)
 //   - value: string (required, 1..240)
 //   - updatedBy: string (required, == request.auth.uid)
 //   - updatedAt: timestamp (required, == request.time)
@@ -166,8 +166,8 @@ rules_version = '2';
 // Document ID: ^[a-zA-Z0-9_-]{1,128}$
 // Fields:
 //   - id: string (required, == flagId)
-//   - kind: string (required, enum of 8 progress flag kinds)
-//   - key: string (required, 1..80)
+//   - kind: string (required, immutable, enum of 8 progress flag kinds)
+//   - key: string (required, immutable, 1..80)
 //   - boolVal: bool (required)
 //   - strVal: string (required, <= 64)
 //   - orderCsv: string (required, <= 1200)
@@ -190,7 +190,7 @@ rules_version = '2';
 //   - participants: list<map> (required, <= 20 items; every entry 0..19 validated: {travelerId, amount: optional int, shares: optional number})
 //   - note: string (optional, <= 260 chars)
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
-//   - updatedByUid: string (optional, valid ID, == request.auth.uid on create/update when present)
+//   - updatedByUid: string (required on create/update, valid ID, == request.auth.uid)
 //   - createdAt: int (required, immutable, epoch ms 2020-2100)
 //   - updatedAt: int (required, epoch ms 2020-2100, monotonic on update)
 //   - serverCreatedAt: timestamp (required, immutable, == request.time on create)
@@ -207,9 +207,29 @@ rules_version = '2';
 //   - note: string (optional, <= 180 chars)
 //   - settledAt: int (required, immutable, epoch ms 2020-2100)
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
-//   - updatedByUid: string (optional, valid ID, == request.auth.uid on create/update when present)
+//   - updatedByUid: string (required on create/update, valid ID, == request.auth.uid)
 //   - serverCreatedAt: timestamp (required, immutable, == request.time on create)
 //   - serverUpdatedAt: timestamp (required, == request.time on create/update)
+//
+// Subcollection: /trips/{tripId}/changeRequests/{reqId}
+// Document ID: ^[a-zA-Z0-9_-]{4,128}$
+// Fields:
+//   - id: string (required, immutable, == reqId)
+//   - kind: string (required, immutable, 'conflict' | 'budget_change' | 'plan_change' | 'coverage_change' | 'expense_conflict' | 'note_conflict')
+//   - targetCollection: string (required, immutable, enum of 11 trip subcollections / meta docs)
+//   - targetDocId: string (required, immutable, 1..128 chars, ^[a-zA-Z0-9_-]+$)
+//   - summary: string (required, immutable, 1..160 chars)
+//   - baseJson: string (required, immutable, 0..8000 chars, empty or JSON object)
+//   - currentJson: string (required, immutable, 0..8000 chars, empty or JSON object)
+//   - proposedJson: string (required, immutable, 0..8000 chars, empty or JSON object)
+//   - conflictFields: list<string> (required, immutable, <= 20 entries; every entry 0..19 bounded 1..40)
+//   - status: string (required, 'pending' on create; owner transitions 'pending' -> 'accepted' | 'rejected' | 'kept_both')
+//   - proposedByUid: string (required, immutable, == request.auth.uid on create)
+//   - proposedByName: string (required, immutable, 1..80 chars)
+//   - resolvedByUid: string (required, '' on create; == request.auth.uid on owner update)
+//   - resolutionNote: string (required, '' on create; 0..240 chars on owner update)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create/update)
 //
 // ===============================================================
 // Access Matrix
@@ -225,15 +245,18 @@ rules_version = '2';
 // /emailInboxes/{emailHash}                | deny  | deny         | deny         | deny                   | deny
 // /emailInboxes/{emailHash}/invites/{code} | email | email        | owner        | owner (revoke/reinvite)| email /
 //                                          | match | match        | (atomic)     | / email (accept/decline| owner
-// /trips/{tripId}                          | deny  | member       | auth owner   | member / invite join / | solo owner
-//                                          |       | (not null)   | (not deleted)| leave / owner remove / | (atomic)
-//                                          |       |              |              | owner transfer         |
+// /trips/{tripId}                          | deny  | member       | auth owner   | owner meta / mem prof /| solo owner
+//                                          |       | (not null)   | (not deleted)| invite join / leave /  | (atomic)
+//                                          |       |              |              | remove / owner transfer|
 // /trips/{tripId}/invites/{inviteId}       | owner | owner /      | owner        | owner (revoke/label/   | owner
 //                                          |       | email match/ | (pending)    | reinvite) / atomic     |
 //                                          |       | acceptor     |              | redeem / email decline |
-// /trips/{tripId}/meta/{docId}             | deny  | member       | member       | member                 | owner
-// /trips/{tripId}/planEntries/{entryId}    | mem   | member       | member       | member                 | member
-// /trips/{tripId}/planStops/{stopId}       | mem   | member       | member       | member                 | member
+// /trips/{tripId}/meta/{docId}             | deny  | member       | owner /      | plan: owner; progress: | owner
+//                                          |       |              | creator init | mem (budget/cash: own) |
+// /trips/{tripId}/planEntries/{entryId}    | mem   | member       | owner / init | owner                  | owner
+// /trips/{tripId}/planStops/{stopId}       | mem   | member       | owner / init | owner                  | owner
+// /trips/{tripId}/changeRequests/{reqId}   | mem   | member       | member       | owner (pending->res.)  | owner /
+//                                          |       |              | (pending)    |                        | prop.pend
 // /trips/{tripId}/stopNotes/{noteId}       | mem   | member       | member       | member                 | member
 // /trips/{tripId}/wallet/{fieldDocId}      | mem   | member       | member       | member                 | member
 // /trips/{tripId}/customStops/{stopId}     | mem   | member       | member       | member                 | member
@@ -410,6 +433,45 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && exists(/databases/$(database)/documents/trips/$(tripId))
         && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isCreatorInitTrip(tripId) {
+      return isVerifiedGoogleUser()
+        && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+        && !exists(/databases/$(database)/documents/trips/$(tripId))
+        && existsAfter(/databases/$(database)/documents/trips/$(tripId))
+        && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid
+        && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids;
+    }
+
+    function isValidChangeRequestId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]{4,128}$');
+    }
+
+    function isValidStrList20(list, minLen, maxLen) {
+      return list is list
+        && list.size() <= 20
+        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
+        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
+        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
+        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen))
+        && (list.size() < 5 || isBoundedStr(list[4], minLen, maxLen))
+        && (list.size() < 6 || isBoundedStr(list[5], minLen, maxLen))
+        && (list.size() < 7 || isBoundedStr(list[6], minLen, maxLen))
+        && (list.size() < 8 || isBoundedStr(list[7], minLen, maxLen))
+        && (list.size() < 9 || isBoundedStr(list[8], minLen, maxLen))
+        && (list.size() < 10 || isBoundedStr(list[9], minLen, maxLen))
+        && (list.size() < 11 || isBoundedStr(list[10], minLen, maxLen))
+        && (list.size() < 12 || isBoundedStr(list[11], minLen, maxLen))
+        && (list.size() < 13 || isBoundedStr(list[12], minLen, maxLen))
+        && (list.size() < 14 || isBoundedStr(list[13], minLen, maxLen))
+        && (list.size() < 15 || isBoundedStr(list[14], minLen, maxLen))
+        && (list.size() < 16 || isBoundedStr(list[15], minLen, maxLen))
+        && (list.size() < 17 || isBoundedStr(list[16], minLen, maxLen))
+        && (list.size() < 18 || isBoundedStr(list[17], minLen, maxLen))
+        && (list.size() < 19 || isBoundedStr(list[18], minLen, maxLen))
+        && (list.size() < 20 || isBoundedStr(list[19], minLen, maxLen));
     }
 
     function isValidUserProfile(data, userId) {
@@ -1073,6 +1135,97 @@ service cloud.firestore {
         && data.serverUpdatedAt is timestamp;
     }
 
+    function isValidChangeRequestDoc(data, reqId) {
+      return isValidChangeRequestId(reqId)
+        && data.keys().hasAll([
+          'id',
+          'kind',
+          'targetCollection',
+          'targetDocId',
+          'summary',
+          'baseJson',
+          'currentJson',
+          'proposedJson',
+          'conflictFields',
+          'status',
+          'proposedByUid',
+          'proposedByName',
+          'resolvedByUid',
+          'resolutionNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'kind',
+          'targetCollection',
+          'targetDocId',
+          'summary',
+          'baseJson',
+          'currentJson',
+          'proposedJson',
+          'conflictFields',
+          'status',
+          'proposedByUid',
+          'proposedByName',
+          'resolvedByUid',
+          'resolutionNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == reqId
+        && data.kind is string
+        && data.kind in [
+          'conflict',
+          'budget_change',
+          'plan_change',
+          'coverage_change',
+          'expense_conflict',
+          'note_conflict'
+        ]
+        && data.targetCollection is string
+        && data.targetCollection in [
+          'meta/plan',
+          'meta/progress',
+          'planEntries',
+          'planStops',
+          'expenses',
+          'settlements',
+          'stopNotes',
+          'wallet',
+          'customStops',
+          'customPacking',
+          'progressFlags'
+        ]
+        && isValidId(data.targetDocId)
+        && isBoundedStr(data.summary, 1, 160)
+        && isBoundedStr(data.baseJson, 0, 8000)
+        && data.baseJson.matches('^([{].*[}]|)$')
+        && isBoundedStr(data.currentJson, 0, 8000)
+        && data.currentJson.matches('^([{].*[}]|)$')
+        && isBoundedStr(data.proposedJson, 0, 8000)
+        && data.proposedJson.matches('^([{].*[}]|)$')
+        && isValidStrList20(data.conflictFields, 1, 40)
+        && data.status is string
+        && data.status in ['pending', 'accepted', 'rejected', 'kept_both']
+        && isValidId(data.proposedByUid)
+        && isBoundedStr(data.proposedByName, 1, 80)
+        && (data.resolvedByUid == '' || isValidId(data.resolvedByUid))
+        && isBoundedStr(data.resolutionNote, 0, 240)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChangeRequestCreate(data, reqId) {
+      return isValidChangeRequestDoc(data, reqId)
+        && data.status == 'pending'
+        && data.proposedByUid == request.auth.uid
+        && data.resolvedByUid == ''
+        && data.resolutionNote == ''
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
     // Private per-user profile pointer storing joined trips
     match /users/{userId} {
       allow list: if false;
@@ -1191,6 +1344,7 @@ service cloud.firestore {
             (
               emailHash == inboxEmailHash(request.auth.token.email)
               && existing().status == 'pending'
+              && existing().expiresAt > request.time
               && incoming().expiresAt == existing().expiresAt
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
               && (
@@ -1254,9 +1408,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          // Action 1: Existing member updates trip metadata, travelerCount, or own profile
+          // Action 1a: Owner updates trip metadata, travelerCount, or own profile
           (
-            request.auth.uid in existing().memberUids
+            existing().ownerUid == request.auth.uid
             && incoming().ownerUid == existing().ownerUid
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateLabel', 'legsSummary', 'totalDays', 'travelerCount', 'memberProfiles', 'updatedBy', 'updatedAt'])
             && (
@@ -1267,6 +1421,17 @@ service cloud.firestore {
                 && isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
               )
             )
+          )
+          ||
+          // Action 1b: Non-owner member updates strictly their own profile entry
+          (
+            existing().ownerUid != request.auth.uid
+            && request.auth.uid in existing().memberUids
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles', 'updatedBy', 'updatedAt'])
+            && incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
+            && request.auth.uid in incoming().memberProfiles
+            && isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
           )
           ||
           // Action 2: Strict Invite-Only Join (atomic two-sided verification with /invites/{lastInviteId})
@@ -1453,74 +1618,118 @@ service cloud.firestore {
         allow get: if isTripMember(tripId) && docId in ['plan', 'progress'];
         allow list: if false;
 
-        allow create: if (
-          isTripMember(tripId)
-          || (
-            isVerifiedGoogleUser()
-            && isValidTripCode(tripId)
-            && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
-            && !exists(/databases/$(database)/documents/trips/$(tripId))
-            && existsAfter(/databases/$(database)/documents/trips/$(tripId))
-            && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid
-            && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
-          )
-        )
+        allow create: if (isTripOwner(tripId) || isCreatorInitTrip(tripId))
           && (
             (docId == 'plan' && isValidPlanCoreDoc(incoming()))
             || (docId == 'progress' && isValidProgressCoreDoc(incoming()))
           );
 
-        allow update: if isTripMember(tripId)
-          && (
-            (
-              docId == 'plan'
-              && isValidPlanCoreDoc(incoming())
-              && (
-                'planPayload' in existing()
-                || (
-                  areImmutableFieldsUnchanged(['id', 'createdAt'])
-                  && incoming().updatedAt >= existing().updatedAt
-                )
+        allow update: if (
+            docId == 'plan'
+            && isTripOwner(tripId)
+            && isValidPlanCoreDoc(incoming())
+            && (
+              'planPayload' in existing()
+              || (
+                areImmutableFieldsUnchanged(['id', 'createdAt'])
+                && incoming().updatedAt >= existing().updatedAt
               )
             )
-            || (docId == 'progress' && isValidProgressCoreDoc(incoming()))
+          )
+          || (
+            docId == 'progress'
+            && isTripMember(tripId)
+            && isValidProgressCoreDoc(incoming())
+            && incoming().version >= existing().version
+            && (
+              isTripOwner(tripId)
+              || !incoming().diff(existing()).affectedKeys().hasAny(['budgetCap', 'cashBuffer'])
+            )
           );
 
         allow delete: if isTripOwner(tripId) && docId in ['plan', 'progress'];
       }
 
-      // Subcollection: Flat plan entries (travelers, legs, bookings, stays, days, rules, etc.)
+      // Subcollection: Flat plan entries (owner-managed; non-owners submit /changeRequests)
       match /planEntries/{entryId} {
         allow get, list: if isTripMember(tripId);
-        allow create: if isTripMember(tripId)
+        allow create: if (isTripOwner(tripId) || isCreatorInitTrip(tripId))
           && isValidPlanEntryDoc(incoming(), entryId);
-        allow update: if isTripMember(tripId)
+        allow update: if isTripOwner(tripId)
           && isValidPlanEntryDoc(incoming(), entryId)
           && areImmutableFieldsUnchanged(['kind']);
-        allow delete: if isTripMember(tripId);
+        allow delete: if isTripOwner(tripId);
       }
 
-      // Subcollection: Flat itinerary stops
+      // Subcollection: Flat itinerary stops (owner-managed; non-owners submit /changeRequests)
       match /planStops/{stopId} {
         allow get, list: if isTripMember(tripId);
-        allow create, update: if isTripMember(tripId)
+        allow create: if (isTripOwner(tripId) || isCreatorInitTrip(tripId))
           && isValidPlanStopDoc(incoming(), stopId);
-        allow delete: if isTripMember(tripId);
+        allow update: if isTripOwner(tripId)
+          && isValidPlanStopDoc(incoming(), stopId);
+        allow delete: if isTripOwner(tripId);
+      }
+
+      // Subcollection: Owner conflict-resolution & change-request queue
+      match /changeRequests/{reqId} {
+        allow get, list: if isTripMember(tripId);
+
+        allow create: if isTripMember(tripId)
+          && isValidChangeRequestCreate(incoming(), reqId);
+
+        allow update: if isTripOwner(tripId)
+          && isValidChangeRequestDoc(incoming(), reqId)
+          && existing().status == 'pending'
+          && incoming().status in ['accepted', 'rejected', 'kept_both']
+          && areImmutableFieldsUnchanged([
+            'id',
+            'kind',
+            'targetCollection',
+            'targetDocId',
+            'summary',
+            'baseJson',
+            'currentJson',
+            'proposedJson',
+            'conflictFields',
+            'proposedByUid',
+            'proposedByName',
+            'createdAt'
+          ])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolutionNote', 'updatedAt'])
+          && incoming().resolvedByUid == request.auth.uid
+          && incoming().resolutionNote is string
+          && incoming().resolutionNote.size() <= 240
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isTripOwner(tripId)
+          || (
+            isTripMember(tripId)
+            && resource != null
+            && existing().proposedByUid == request.auth.uid
+            && existing().status == 'pending'
+          );
       }
 
       // Subcollection: Per-stop user notes
       match /stopNotes/{noteId} {
         allow get, list: if isTripMember(tripId);
-        allow create, update: if isTripMember(tripId)
+        allow create: if isTripMember(tripId)
           && isValidStopNoteDoc(incoming(), noteId);
+        allow update: if isTripMember(tripId)
+          && isValidStopNoteDoc(incoming(), noteId)
+          && areImmutableFieldsUnchanged(['stopId']);
         allow delete: if isTripMember(tripId);
       }
 
       // Subcollection: Per-field wallet entries
       match /wallet/{fieldDocId} {
         allow get, list: if isTripMember(tripId);
-        allow create, update: if isTripMember(tripId)
+        allow create: if isTripMember(tripId)
           && isValidWalletEntryDoc(incoming(), fieldDocId);
+        allow update: if isTripMember(tripId)
+          && isValidWalletEntryDoc(incoming(), fieldDocId)
+          && areImmutableFieldsUnchanged(['fieldKey']);
         allow delete: if isTripMember(tripId);
       }
 
@@ -1547,7 +1756,7 @@ service cloud.firestore {
           && isValidProgressFlagDoc(incoming(), flagId);
         allow update: if isTripMember(tripId)
           && isValidProgressFlagDoc(incoming(), flagId)
-          && areImmutableFieldsUnchanged(['kind']);
+          && areImmutableFieldsUnchanged(['kind', 'key']);
         allow delete: if isTripMember(tripId);
       }
 
@@ -1557,13 +1766,15 @@ service cloud.firestore {
         allow create: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
           && incoming().createdByUid == request.auth.uid
-          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
+          && 'updatedByUid' in incoming()
+          && incoming().updatedByUid == request.auth.uid
           && incoming().serverCreatedAt == request.time
           && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
           && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'serverCreatedAt'])
-          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
+          && 'updatedByUid' in incoming()
+          && incoming().updatedByUid == request.auth.uid
           && incoming().updatedAt >= existing().updatedAt
           && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
@@ -1575,13 +1786,15 @@ service cloud.firestore {
         allow create: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
           && incoming().createdByUid == request.auth.uid
-          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
+          && 'updatedByUid' in incoming()
+          && incoming().updatedByUid == request.auth.uid
           && incoming().serverCreatedAt == request.time
           && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
           && areImmutableFieldsUnchanged(['id', 'createdByUid', 'settledAt', 'serverCreatedAt'])
-          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
+          && 'updatedByUid' in incoming()
+          && incoming().updatedByUid == request.auth.uid
           && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
       }

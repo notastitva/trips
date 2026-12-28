@@ -174,6 +174,12 @@
       <button type="button" class="btn btn-sm btn-teal" data-app-action="open-incoming-invites">View Invites</button>
     </div>
 
+    <!-- Owner Pending Conflicts / Review Banner -->
+    <div class="incoming-invite-banner conflicts-banner is-hidden no-print" id="global-conflicts-banner" role="status" aria-live="polite">
+      <div id="global-conflicts-banner-text"></div>
+      <button type="button" class="btn btn-sm btn-primary" data-app-action="open-conflicts">Review Changes</button>
+    </div>
+
     <!-- Empty-State Welcome Hero (shown when no trip is open or signed out / locked) -->
     <section id="empty-trip-welcome" class="welcome-hero is-hidden" aria-label="Welcome to Trip Pocket Guide">
       <div class="welcome-hero-badge">Google Sign-In · Email-Only Invites · Live Sync · ₹ Splits</div>
@@ -210,11 +216,12 @@
       </div>
     </section>
 
-    <!-- Clean 3-Tab Navigation -->
+    <!-- Clean 4-Tab Navigation -->
     <nav class="main-tabs no-print is-hidden" id="main-tabs-nav" role="tablist" aria-label="Trip sections">
       <button type="button" role="tab" id="tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="main-tab-btn is-active" data-app-action="switch-tab" data-tab="itinerary">Trip</button>
       <button type="button" role="tab" id="tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="main-tab-btn" data-app-action="switch-tab" data-tab="logistics">Bookings</button>
       <button type="button" role="tab" id="tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="main-tab-btn" data-app-action="switch-tab" data-tab="budget">Budget</button>
+      <button type="button" role="tab" id="tab-btn-group" aria-selected="false" aria-controls="panel-group" class="main-tab-btn" data-app-action="switch-tab" data-tab="group">Group <span class="tab-badge is-hidden" id="tab-badge-group">0</span></button>
     </nav>
 
     <main id="main-content" tabindex="-1" class="print-order-root is-hidden">
@@ -505,6 +512,199 @@
           </div>
         </article>
       </section>
+
+      <!-- ==================== TAB 4: GROUP (MEMBERS, ROLES, CONFLICTS, OFFLINE) ==================== -->
+      <section id="panel-group" class="tab-panel no-print" role="tabpanel" aria-labelledby="tab-btn-group">
+        <div class="group-tab-header">
+          <div>
+            <h2 class="section-heading m-0">Group, Roles &amp; Sync</h2>
+            <p class="section-sub m-0">Manage verified Google members, ownership, conflicts, and offline update sharing.</p>
+          </div>
+          <button type="button" class="btn btn-sm is-hidden" id="btn-group-back-welcome" data-app-action="close-sync-sheet">Back</button>
+        </div>
+
+        <div class="group-subtabs" role="tablist" aria-label="Group sections">
+          <button type="button" role="tab" id="group-subtab-btn-members" aria-selected="true" aria-controls="group-subtab-members" class="group-subtab-btn is-active" data-app-action="switch-group-subtab" data-subtab="members">Members &amp; Roles</button>
+          <button type="button" role="tab" id="group-subtab-btn-conflicts" aria-selected="false" aria-controls="group-subtab-conflicts" class="group-subtab-btn" data-app-action="switch-group-subtab" data-subtab="conflicts">Conflicts <span class="tab-badge is-hidden" id="group-badge-conflicts">0</span></button>
+          <button type="button" role="tab" id="group-subtab-btn-offline" aria-selected="false" aria-controls="group-subtab-offline" class="group-subtab-btn" data-app-action="switch-group-subtab" data-subtab="offline">Offline &amp; Sync <span class="tab-badge is-hidden" id="group-badge-offline">0</span></button>
+        </div>
+
+        <!-- Sub-Tab 1: Members & Roles -->
+        <div id="group-subtab-members" class="group-subtab-panel is-active" role="tabpanel" aria-labelledby="group-subtab-btn-members">
+          <div class="card group-card">
+            <div id="cloud-signed-out-pane">
+              <div class="wizard-info-box is-hidden" id="cloud-pending-invite-banner" role="status" aria-live="polite"></div>
+              <button type="button" class="btn btn-teal w-full" id="btn-cloud-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
+              <button type="button" class="btn w-full mt-xs is-hidden" id="btn-cloud-sign-in-redirect" data-app-action="cloud-sign-in-redirect">Use Redirect Sign-In Instead</button>
+              <p class="cloud-status-msg is-hidden" id="cloud-signed-out-status" role="alert" aria-live="polite"></p>
+              <p class="cloud-helper-note">Verified Google Sign-In only — only invited Google emails can join a trip. Once active, trips continue working offline and sync automatically.</p>
+            </div>
+
+            <div id="cloud-signed-in-pane" class="is-hidden">
+              <div class="cloud-account-row">
+                <span class="cloud-user-label" id="cloud-user-label">Signed in</span>
+                <button type="button" class="btn btn-sm" data-app-action="cloud-sign-out">Sign Out</button>
+              </div>
+              <p class="cloud-status-msg" id="cloud-status-text" role="status" aria-live="polite"></p>
+
+              <div class="cloud-invites-section is-hidden" id="cloud-incoming-invites-section">
+                <p class="cloud-code-label">Invitations for You</p>
+                <div id="cloud-incoming-invites-list" class="member-list mt-xs"></div>
+              </div>
+
+              <button type="button" class="btn btn-teal w-full mt-sm" id="btn-cloud-publish" data-app-action="cloud-publish-trip">Share Active Trip Live</button>
+
+              <div class="cloud-code-box is-hidden" id="cloud-code-box">
+                <div class="cloud-code-row">
+                  <div>
+                    <div class="cloud-code-label">Private Trip Code</div>
+                    <div class="cloud-code-val tabular" id="cloud-trip-code-display">—</div>
+                  </div>
+                  <div class="cloud-code-actions">
+                    <button type="button" class="btn btn-sm" data-app-action="cloud-copy-code">Copy Code</button>
+                    <button type="button" class="btn btn-sm btn-teal" data-app-action="cloud-copy-invite">Copy Link</button>
+                  </div>
+                </div>
+                <div id="sync-qr-svg-box" class="sync-qr-svg-box"></div>
+                <p class="sync-qr-caption" id="sync-qr-caption"></p>
+              </div>
+
+              <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
+                <p class="cloud-code-label">Manage Trip Members (Email-Only)</p>
+
+                <form class="cloud-invite-form" id="cloud-invite-email-form" data-cloud-invite-email-form novalidate>
+                  <label for="cloud-invite-email-input" class="sr-only">Google email address</label>
+                  <input type="email" id="cloud-invite-email-input" list="group-suggested-emails" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="email" aria-invalid="false" data-error="cloud-invite-error" required />
+                  <datalist id="group-suggested-emails"></datalist>
+                  <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
+                  <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Label (optional)" maxlength="40" autocomplete="off" />
+                  <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Send Invite</button>
+                </form>
+                <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
+
+                <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Must match the email they use with Sign in with Google. Sends an in-app inbox request (plus email when configured); raw emails are hashed before saving.</p>
+                <p class="cloud-invite-error is-hidden" id="cloud-invite-error" role="alert"></p>
+
+                <div id="cloud-invites-list" class="member-list mt-sm"></div>
+              </div>
+
+              <div id="cloud-members-list" class="member-list mt-sm"></div>
+
+              <form class="cloud-join-form" data-cloud-join-form novalidate>
+                <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
+                <input type="text" id="cloud-join-input" class="text-input" placeholder="Have a trip code or ?join= link?" maxlength="320" autocomplete="off" aria-invalid="false" />
+                <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
+              </form>
+              <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
+
+              <div class="cloud-space-actions">
+                <button type="button" class="btn btn-sm is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card group-card mt-md">
+            <p class="cloud-code-label m-0">Role Permissions</p>
+            <div class="role-matrix mt-xs">
+              <div class="role-matrix-col">
+                <div class="role-pill role-pill-owner">Owner</div>
+                <ul class="role-list">
+                  <li>Invite &amp; remove verified Google members</li>
+                  <li>Transfer ownership via <strong>Make Owner</strong></li>
+                  <li>Edit trip plan, budget cap &amp; cash buffer directly</li>
+                  <li>Review conflicts (<strong>Accept</strong>, <strong>Reject</strong>, or <strong>Keep Both</strong>)</li>
+                </ul>
+              </div>
+              <div class="role-matrix-col">
+                <div class="role-pill role-pill-member">Member</div>
+                <ul class="role-list">
+                  <li>Add &amp; edit expenses, notes, custom stops &amp; packing</li>
+                  <li>Non-conflicting offline updates auto-merge online</li>
+                  <li>Overlapping edits &amp; budget changes route to Owner</li>
+                  <li>Export offline updates to share directly with Owner</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="card group-card mt-md" id="cloud-travelers-section">
+            <p class="cloud-code-label m-0">Trip Expense Roster</p>
+            <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed or referenced legacy members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
+            <div id="cloud-travelers-root" class="member-list mt-sm"></div>
+          </div>
+        </div>
+
+        <!-- Sub-Tab 2: Conflicts & Proposals -->
+        <div id="group-subtab-conflicts" class="group-subtab-panel" role="tabpanel" aria-labelledby="group-subtab-btn-conflicts">
+          <div class="card group-card">
+            <div class="cloud-code-row">
+              <div>
+                <p class="cloud-code-label m-0">Pending Review &amp; Conflicts</p>
+                <p class="cloud-helper-note m-0 mt-xs" id="conflicts-role-hint">Overlapping offline edits and protected budget/plan changes appear here for the trip owner to accept, reject, or keep both.</p>
+              </div>
+            </div>
+            <div id="cloud-conflicts-list" class="member-list mt-sm"></div>
+          </div>
+
+          <div class="card group-card mt-md is-hidden" id="cloud-conflicts-history-card">
+            <details class="cloud-activity-details">
+              <summary class="cloud-code-label" style="cursor:pointer;">Resolved History</summary>
+              <div id="cloud-conflicts-history-list" class="member-list mt-xs"></div>
+            </details>
+          </div>
+        </div>
+
+        <!-- Sub-Tab 3: Offline & Sync -->
+        <div id="group-subtab-offline" class="group-subtab-panel" role="tabpanel" aria-labelledby="group-subtab-btn-offline">
+          <div class="card group-card">
+            <div class="cloud-code-row">
+              <div>
+                <p class="cloud-code-label m-0">Offline Sync Queue</p>
+                <p class="cloud-helper-note m-0 mt-xs" id="offline-queue-summary">All changes are synced.</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-teal" id="btn-sync-now" data-app-action="cloud-sync-now">Sync Now</button>
+            </div>
+            <div id="cloud-outbox-list" class="member-list mt-sm"></div>
+          </div>
+
+          <div class="card group-card mt-md">
+            <p class="cloud-code-label m-0">Share Offline Updates (AirDrop / Quick Share)</p>
+            <p class="cloud-helper-note m-0 mt-xs">No signal? Export your queued updates as a <code>.tpg-updates.json</code> file and send it to the trip owner. Duplicate ops are safely skipped when everyone reconnects.</p>
+            <div class="backup-json-row mt-sm">
+              <button type="button" class="btn btn-sm btn-teal" id="btn-export-offline-updates" data-app-action="export-offline-updates">Export Offline Updates</button>
+              <label class="btn btn-sm" for="offline-updates-import-input">Import Collaborator Updates</label>
+              <input type="file" id="offline-updates-import-input" accept="application/json,.json" class="sr-only" />
+            </div>
+            <p class="cloud-invite-error is-hidden mt-xs" id="offline-import-error" role="alert"></p>
+
+            <div class="offline-import-preview is-hidden mt-sm" id="offline-import-preview">
+              <p class="cloud-code-label m-0">Review Before Importing</p>
+              <p class="cloud-helper-note m-0 mt-xs" id="offline-import-preview-meta"></p>
+              <ul class="offline-preview-list" id="offline-import-preview-list"></ul>
+              <div class="backup-json-row mt-xs">
+                <button type="button" class="btn btn-sm btn-teal" data-app-action="confirm-offline-import">Apply Updates</button>
+                <button type="button" class="btn btn-sm" data-app-action="cancel-offline-import">Cancel</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card group-card mt-md is-hidden" id="cloud-activity-section">
+            <details class="cloud-activity-details">
+              <summary class="cloud-code-label" style="cursor:pointer;">Recent Activity</summary>
+              <div id="cloud-activity-list" class="member-list mt-xs"></div>
+            </details>
+          </div>
+
+          <div class="card group-card mt-md">
+            <p class="cloud-code-label m-0">Full Trip Backup File</p>
+            <div class="backup-json-row mt-xs">
+              <button type="button" class="btn btn-sm" id="btn-export-json-backup" data-app-action="export-json-backup">Download Backup (.json)</button>
+              <label class="btn btn-sm" for="json-backup-input">Restore (.json)</label>
+              <input type="file" id="json-backup-input" accept="application/json,.json" class="sr-only" />
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="site-footer no-print">
@@ -535,6 +735,15 @@
         <line x1="2" y1="10" x2="22" y2="10"></line>
       </svg>
       <span class="mobile-tab-label">Budget</span>
+    </button>
+    <button type="button" role="tab" id="mobile-tab-btn-group" aria-selected="false" aria-controls="panel-group" class="mobile-tab-btn" data-app-action="switch-tab" data-tab="group">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+        <circle cx="9" cy="7" r="4"></circle>
+        <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+        <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+      </svg>
+      <span class="mobile-tab-label">Group <span class="tab-badge is-hidden" id="mobile-tab-badge-group">0</span></span>
     </button>
   </nav>
 
@@ -591,114 +800,6 @@
         </div>
       </div>
       <div id="expense-editor-body"></div>
-    </div>
-  </div>
-
-  <!-- Group Collaboration, Sync & Backup Modal -->
-  <div class="ios-install-backdrop no-print" id="sync-sheet-modal" role="dialog" aria-modal="true" aria-labelledby="sync-sheet-title" aria-hidden="true">
-    <div class="ios-install-sheet upgrade-modal-sheet">
-      <div class="sheet-grab-handle" aria-hidden="true"></div>
-      <div class="upgrade-modal-head">
-        <div>
-          <h2 class="ios-install-title m-0" id="sync-sheet-title">Group Collaboration &amp; Sync</h2>
-          <p class="ios-install-desc m-0">Private, verified Google email invite-only sync (up to 12 accounts).</p>
-        </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-sync-sheet">Close</button>
-      </div>
-
-      <div class="upgrade-modal-section">
-        <div id="cloud-signed-out-pane">
-          <div class="wizard-info-box is-hidden" id="cloud-pending-invite-banner" role="status" aria-live="polite"></div>
-          <button type="button" class="btn btn-teal w-full" id="btn-cloud-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
-          <button type="button" class="btn w-full mt-xs is-hidden" id="btn-cloud-sign-in-redirect" data-app-action="cloud-sign-in-redirect">Use Redirect Sign-In Instead</button>
-          <p class="cloud-status-msg is-hidden" id="cloud-signed-out-status" role="alert" aria-live="polite"></p>
-          <p class="cloud-helper-note">Verified Google Sign-In only — only invited Google emails can join a trip.</p>
-        </div>
-
-        <div id="cloud-signed-in-pane" class="is-hidden">
-          <div class="cloud-account-row">
-            <span class="cloud-user-label" id="cloud-user-label">Signed in</span>
-            <button type="button" class="btn btn-sm" data-app-action="cloud-sign-out">Sign Out</button>
-          </div>
-          <p class="cloud-status-msg" id="cloud-status-text" role="status" aria-live="polite"></p>
-
-          <div class="cloud-invites-section is-hidden" id="cloud-incoming-invites-section">
-            <p class="cloud-code-label">Invitations for You</p>
-            <div id="cloud-incoming-invites-list" class="member-list mt-xs"></div>
-          </div>
-
-          <button type="button" class="btn btn-teal w-full mt-sm" id="btn-cloud-publish" data-app-action="cloud-publish-trip">Share Active Trip Live</button>
-
-          <div class="cloud-code-box is-hidden" id="cloud-code-box">
-            <div class="cloud-code-row">
-              <div>
-                <div class="cloud-code-label">Private Trip Code</div>
-                <div class="cloud-code-val tabular" id="cloud-trip-code-display">—</div>
-              </div>
-              <div class="cloud-code-actions">
-                <button type="button" class="btn btn-sm" data-app-action="cloud-copy-code">Copy Code</button>
-                <button type="button" class="btn btn-sm btn-teal" data-app-action="cloud-copy-invite">Copy Link</button>
-              </div>
-            </div>
-            <div id="sync-qr-svg-box" class="sync-qr-svg-box"></div>
-            <p class="sync-qr-caption" id="sync-qr-caption"></p>
-          </div>
-
-          <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
-            <p class="cloud-code-label">Manage Trip Members (Email-Only)</p>
-
-            <form class="cloud-invite-form" id="cloud-invite-email-form" data-cloud-invite-email-form novalidate>
-              <label for="cloud-invite-email-input" class="sr-only">Google email address</label>
-              <input type="email" id="cloud-invite-email-input" list="group-suggested-emails" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="email" aria-invalid="false" data-error="cloud-invite-error" required />
-              <datalist id="group-suggested-emails"></datalist>
-              <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
-              <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Label (optional)" maxlength="40" autocomplete="off" />
-              <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Send Invite</button>
-            </form>
-            <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
-
-            <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Must match the email they use with Sign in with Google. Sends an in-app inbox request (plus email when configured); raw emails are hashed before saving.</p>
-            <p class="cloud-invite-error is-hidden" id="cloud-invite-error" role="alert"></p>
-
-            <div id="cloud-invites-list" class="member-list mt-sm"></div>
-          </div>
-
-          <div id="cloud-members-list" class="member-list mt-sm"></div>
-
-          <form class="cloud-join-form" data-cloud-join-form novalidate>
-            <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
-            <input type="text" id="cloud-join-input" class="text-input" placeholder="Have a trip code or ?join= link?" maxlength="320" autocomplete="off" aria-invalid="false" />
-            <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
-          </form>
-          <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
-
-          <div class="cloud-space-actions">
-            <button type="button" class="btn btn-sm is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="upgrade-modal-section" id="cloud-travelers-section">
-        <p class="cloud-code-label">Trip Expense Roster</p>
-        <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed or referenced legacy members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
-        <div id="cloud-travelers-root" class="member-list mt-sm"></div>
-      </div>
-
-      <div class="upgrade-modal-section is-hidden" id="cloud-activity-section">
-        <details class="cloud-activity-details">
-          <summary class="cloud-code-label" style="cursor:pointer;">Recent Activity</summary>
-          <div id="cloud-activity-list" class="member-list mt-xs"></div>
-        </details>
-      </div>
-
-      <div class="upgrade-modal-section">
-        <p class="cloud-code-label">Backup File</p>
-        <div class="backup-json-row">
-          <button type="button" class="btn btn-sm" id="btn-export-json-backup" data-app-action="export-json-backup">Download Backup (.json)</button>
-          <label class="btn btn-sm" for="json-backup-input">Restore (.json)</label>
-          <input type="file" id="json-backup-input" accept="application/json,.json" class="sr-only" />
-        </div>
-      </div>
     </div>
   </div>
 
