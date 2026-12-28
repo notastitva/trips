@@ -9,6 +9,13 @@ import type { CloudSyncStatus, GroupCloudSync } from './firebaseCloud.ts';
 import { safeParseJsonRecord, type ChangeRequestRecord } from './shared/syncMerge.ts';
 import { parseOfflineUpdateBundle, type OfflineUpdateBundle } from './shared/syncOutbox.ts';
 import {
+  categoryLabel,
+  filterActivityEvents,
+  formatActivityTimestamp,
+  type ActivityCategory,
+  type ActivityEvent,
+} from './shared/activityLog.ts';
+import {
   CURRENCY_SYMBOL,
   TRAVELER_COLORS,
   addDaysIso,
@@ -156,7 +163,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let latestCloudStatus: CloudSyncStatus | null = null;
   let pendingRemoveMemberUid = '';
   let pendingTransferOwnerUid = '';
-  let groupSubTab: 'members' | 'conflicts' | 'offline' = 'members';
+  let groupSubTab: 'members' | 'conflicts' | 'history' | 'offline' = 'members';
+  let historyFilter: 'all' | ActivityCategory = 'all';
   let groupPanelOpenWithoutTrip = false;
   let pendingOfflineImportBundle: OfflineUpdateBundle | null = null;
   let cloudTripSummaries: CloudTripSummary[] = [];
@@ -186,6 +194,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     pendingOfflineImportBundle = null;
     groupPanelOpenWithoutTrip = false;
     groupSubTab = 'members';
+    historyFilter = 'all';
     cloudTripSummaries = [];
     cloudTripSummariesUid = '';
     closeVaultViewer();
@@ -265,12 +274,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
         return (
           `<div class="member-row${compact ? ' mb-xs' : ''}">` +
             '<div class="invite-meta-col">' +
-              `<span class="invite-hint-line"><strong>${escapeHtml(inv.tripTitle)}</strong></span>` +
+              `<span class="invite-hint-line"><strong>${escapeHtml(inv.tripTitle)}</strong> <span class="me-pill tabular">${escapeHtml(inv.tripCode)}</span></span>` +
               `<span class="invite-sub-line"><span class="invite-status-pill ${badgeCls}">${badgeText}</span><span>From ${escapeHtml(inv.ownerDisplayName)}${inv.dateLabel ? ` · ${escapeHtml(inv.dateLabel)}` : ''}${escapeHtml(expText)}</span></span>` +
             '</div>' +
             '<div class="member-row-actions">' +
               (canRespond
-                ? `<button type="button" class="btn btn-sm btn-teal" data-app-action="accept-inbox-invite" data-code="${escapeHtml(inv.tripCode)}">Accept</button>` +
+                ? `<button type="button" class="btn btn-sm btn-teal" data-app-action="accept-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" data-invite-id="${escapeHtml(inv.inviteId)}">Accept</button>` +
                   `<button type="button" class="btn btn-sm" data-app-action="decline-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" data-invite-id="${escapeHtml(inv.inviteId)}">Decline</button>`
                 : `<button type="button" class="btn btn-sm" data-app-action="dismiss-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" aria-label="Dismiss invite">Dismiss</button>`) +
             '</div>' +
@@ -324,6 +333,25 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (undoStack.length > 10) undoStack.shift();
   }
 
+  function isCloudBoundToActiveTrip(): boolean {
+    if (!activeTrip || !cloudSync) return false;
+    const bound = cloudSync.getCurrentTripCode();
+    if (!bound) return false;
+    const meta = hubIndex.trips.find((t) => t.id === activeTrip!.id);
+    return Boolean(meta?.cloudCode && meta.cloudCode === bound);
+  }
+
+  function describeInviteEmailReason(reason?: string): string {
+    if (reason === 'ip_not_authorized') return 'Email blocked by Brevo IP restriction — tap Email or Link';
+    if (reason === 'sender_unverified') return 'Sender email not verified in Brevo — tap Email or Link';
+    if (reason === 'api_key_invalid') return 'Brevo API key rejected — tap Email or Link';
+    if (reason === 'rate_limited') return 'Email rate limit reached — tap Email or Link';
+    if (reason === 'not_configured') return 'Email service not configured — tap Email or Link';
+    if (reason === 'offline') return 'Offline — invite queued in-app only';
+    if (reason === 'provider_error') return 'Email provider error — tap Resend, Email, or Link';
+    return '';
+  }
+
   function performUndo(): void {
     const entry = undoStack.pop();
     if (!entry || !activeTrip) return;
@@ -331,9 +359,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     expensesMap = entry.expenses;
     persistProgress();
     saveTripExpenses(storage, activeTrip.id, expensesMap);
-    if (cloudSync?.getCurrentTripCode()) {
+    if (isCloudBoundToActiveTrip()) {
       for (const exp of Object.values(expensesMap)) {
-        void cloudSync.pushExpense(exp);
+        void cloudSync!.pushExpense(exp);
       }
     }
     renderAll();
@@ -346,15 +374,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
     activeTrip.updatedAt = Date.now();
     saveTripPlan(storage, activeTrip);
     hubIndex = loadHubIndex(storage);
-    if (syncCloud && cloudSync?.getCurrentTripCode()) {
-      void cloudSync.pushPlan(activeTrip);
+    if (syncCloud && isCloudBoundToActiveTrip()) {
+      void cloudSync!.pushPlan(activeTrip);
     }
   }
 
   function persistProgress(syncCloud = true): void {
     if (!activeTrip || !progress) return;
     saveTripProgress(storage, activeTrip.id, progress);
-    if (syncCloud) cloudSync?.notifyProgressChange();
+    if (syncCloud && isCloudBoundToActiveTrip()) cloudSync!.notifyProgressChange();
   }
 
   function getDefaultPayerId(): string {
@@ -371,7 +399,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (!activeTrip) return;
     expensesMap[exp.id] = exp;
     saveTripExpenses(storage, activeTrip.id, expensesMap);
-    if (cloudSync?.getCurrentTripCode()) void cloudSync.pushExpense(exp);
+    if (isCloudBoundToActiveTrip()) void cloudSync!.pushExpense(exp);
     renderBudgetTab();
     renderItinerary();
   }
@@ -381,7 +409,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     pushUndo('delete expense');
     delete expensesMap[id];
     saveTripExpenses(storage, activeTrip.id, expensesMap);
-    if (cloudSync?.getCurrentTripCode()) void cloudSync.deleteExpense(id);
+    if (isCloudBoundToActiveTrip()) void cloudSync!.deleteExpense(id);
     renderBudgetTab();
     renderItinerary();
     showToast('Expense removed.', { undoable: true });
@@ -391,7 +419,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (!activeTrip) return;
     settlementsMap[st.id] = st;
     saveTripSettlements(storage, activeTrip.id, settlementsMap);
-    if (cloudSync?.getCurrentTripCode()) void cloudSync.pushSettlement(st);
+    if (isCloudBoundToActiveTrip()) void cloudSync!.pushSettlement(st);
     balancesView.renderBalancesCard();
   }
 
@@ -399,7 +427,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (!activeTrip || !settlementsMap[id]) return;
     delete settlementsMap[id];
     saveTripSettlements(storage, activeTrip.id, settlementsMap);
-    if (cloudSync?.getCurrentTripCode()) void cloudSync.deleteSettlement(id);
+    if (isCloudBoundToActiveTrip()) void cloudSync!.deleteSettlement(id);
     balancesView.renderBalancesCard();
     showToast('Settlement undone.');
   }
@@ -441,7 +469,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     return combined.slice().sort((a, b) => (pos.get(a.id) ?? 9999) - (pos.get(b.id) ?? 9999));
   }
 
-  function switchGroupSubTab(subtab: 'members' | 'conflicts' | 'offline'): void {
+  function switchGroupSubTab(subtab: 'members' | 'conflicts' | 'history' | 'offline'): void {
     groupSubTab = subtab;
     document.querySelectorAll('.group-subtab-panel').forEach((p) => p.classList.remove('is-active'));
     document.getElementById(`group-subtab-${subtab}`)?.classList.add('is-active');
@@ -452,7 +480,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     });
   }
 
-  function openGroupTab(subtab: 'members' | 'conflicts' | 'offline' = 'members'): void {
+  function openGroupTab(subtab: 'members' | 'conflicts' | 'history' | 'offline' = 'members'): void {
     document.getElementById('header-tools-popover')?.classList.remove('is-open');
     document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
     document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
@@ -566,8 +594,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
         expensesMap = loadTripExpenses(storage, trip.id, trip.totalDays);
         settlementsMap = loadTripSettlements(storage, trip.id);
       }
-      if (cloudSync?.getCurrentTripCode() && isAdapt) {
-        void cloudSync.pushPlan(trip);
+      if (isAdapt && isCloudBoundToActiveTrip()) {
+        void cloudSync!.pushPlan(trip);
       }
       mapViewActive = false;
       currentMapScope = 'all';
@@ -581,6 +609,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         let createdCount = 0;
         let emailedCount = 0;
         const failedReasons: string[] = [];
+        let lastEmailWarn = '';
         for (const em of pendingInviteEmails) {
           try {
             const res = await s.createEmailInvite(em);
@@ -589,12 +618,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
                 email: em,
                 inboxHash: res.inboxHash,
                 emailSent: res.emailSent === true,
+                emailReason: res.emailSent ? undefined : res.emailReason,
                 savedAtMs: Date.now(),
               });
             }
             saveSuggestedEmail(storage, uid, em);
             createdCount += 1;
             if (res.emailSent) emailedCount += 1;
+            else if (res.emailReason) lastEmailWarn = describeInviteEmailReason(res.emailReason);
           } catch (err: unknown) {
             const reason = err instanceof Error ? err.message : 'failed';
             failedReasons.push(`${em} (${reason})`);
@@ -613,7 +644,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
             showToast(
               emailedCount > 0
                 ? `Sent ${emailedCount} invite email${emailedCount === 1 ? '' : 's'} (Pending confirmation).`
-                : `Created ${createdCount} pending invite${createdCount === 1 ? '' : 's'} — added to their in-app inbox. Tap Email or Link to share.`
+                : lastEmailWarn
+                  ? `Created ${createdCount} pending invite${createdCount === 1 ? '' : 's'} — ${lastEmailWarn}`
+                  : `Created ${createdCount} pending invite${createdCount === 1 ? '' : 's'} — added to their in-app inbox. Tap Email or Link to share.`,
+              { duration: lastEmailWarn ? 6500 : 4000 }
             );
           }
         }
@@ -623,8 +657,17 @@ import { TripWizardController } from './ui/tripWizard.ts';
         void ensureCloudSync().then((s) => {
           const u = s?.getCurrentUser();
           if (!s || !u?.isGoogleVerified) return;
-          if (s.getCurrentTripCode()) {
-            void sendQueuedInvites(s, u.uid);
+          const ownMeta = hubIndex.trips.find((t) => t.id === trip.id);
+          // Strict per-trip isolation: only reuse a trip space when adapting an existing
+          // trip that ALREADY owns its own cloudCode. Creating a new trip must ALWAYS
+          // mint a brand-new Trip Space instead of leaking into the previously active trip.
+          if (isAdapt && ownMeta?.cloudCode) {
+            const go = () => void sendQueuedInvites(s, u.uid);
+            if (s.getCurrentTripCode() === ownMeta.cloudCode) {
+              go();
+            } else {
+              void s.switchToTripSpace(ownMeta.cloudCode).then(go);
+            }
             return;
           }
           s.createTripSpace(trip)
@@ -637,6 +680,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
               void sendQueuedInvites(s, u.uid);
             })
             .catch(() => {
+              // Ensure we never keep sending edits/invites to another trip's space
+              s.detachActiveTrip();
+              renderGroupUI();
               showToast(
                 pendingInviteEmails.length
                   ? `Saved "${trip.title}" locally — reconnect to send ${pendingInviteEmails.length} pending invite${pendingInviteEmails.length === 1 ? '' : 's'}.`
@@ -672,14 +718,23 @@ import { TripWizardController } from './ui/tripWizard.ts';
     openStopIds.clear();
     addingStopDay = null;
     pendingDeleteTripId = '';
+    pendingOfflineImportBundle = null;
+    historyFilter = 'all';
     closeManagedModal(document.getElementById('trip-switcher-modal'));
     renderAll();
     void refreshVaultList();
     void fetchAllLegWeather();
 
     const meta = hubIndex.trips.find((t) => t.id === tripId);
-    if (meta?.cloudCode && cloudSync && cloudSync.getCurrentTripCode() !== meta.cloudCode) {
-      void cloudSync.switchToTripSpace(meta.cloudCode);
+    if (cloudSync) {
+      if (meta?.cloudCode) {
+        if (cloudSync.getCurrentTripCode() !== meta.cloudCode) {
+          void cloudSync.switchToTripSpace(meta.cloudCode);
+        }
+      } else {
+        // Strict per-trip isolation: detach previous synced trip when opening a local-only trip
+        cloudSync.detachActiveTrip();
+      }
     }
   }
 
@@ -2066,6 +2121,21 @@ import { TripWizardController } from './ui/tripWizard.ts';
         : 'Leave';
     }
 
+    const activeTripCtx = document.getElementById('group-active-trip-context');
+    if (activeTripCtx) {
+      if (activeTrip) {
+        const bound = isCloudBoundToActiveTrip();
+        activeTripCtx.textContent =
+          bound && status?.tripCode
+            ? `${activeTrip.title} · Sync code ${status.tripCode}`
+            : `${activeTrip.title} · Local only (not synced live yet)`;
+        activeTripCtx.classList.remove('is-hidden');
+      } else {
+        activeTripCtx.textContent = '';
+        activeTripCtx.classList.add('is-hidden');
+      }
+    }
+
     const canManageInvites = Boolean(status?.signedIn && status?.tripCode && status?.isOwner);
     if (invitesSection) invitesSection.classList.toggle('is-hidden', !canManageInvites);
 
@@ -2094,6 +2164,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
             : inv.kind === 'email' && inv.status === 'pending' && !isExpired
               ? ' · In-app inbox'
               : '';
+          const emailWarnHtml =
+            !draft?.emailSent && draft?.emailReason && inv.status === 'pending' && !isExpired
+              ? `<span class="invite-email-warn">${escapeHtml(describeInviteEmailReason(draft.emailReason))}</span>`
+              : '';
           const kindLabel = 'Google email';
           const titleText = inv.label ? `${inv.label} · ${inv.displayHint}` : inv.displayHint;
           const expText =
@@ -2114,6 +2188,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
               '<div class="invite-meta-col">' +
                 `<span class="invite-hint-line">${escapeHtml(titleText)}</span>` +
                 `<span class="invite-sub-line"><span class="invite-status-pill ${statusCls}">${statusTextLabel}</span><span>${kindLabel}${escapeHtml(deliveryLabel)}${escapeHtml(expText)}</span></span>` +
+                emailWarnHtml +
               '</div>' +
               '<div class="member-row-actions">' +
                 (canResendPendingInvite(inv, nowMs) && status?.tripCode
@@ -2182,53 +2257,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
       membersRoot.innerHTML = '';
     }
 
-    const activitySection = document.getElementById('cloud-activity-section');
-    const activityList = document.getElementById('cloud-activity-list');
-    if (activitySection && activityList) {
-      type ActivityRow = { ts: number; text: string; sub: string };
-      const rows: ActivityRow[] = [];
-      for (const exp of Object.values(expensesMap)) {
-        const isEdited = Boolean(exp.updatedByUid && exp.updatedAt > exp.createdAt + 2000);
-        const actor = getMemberNameByUid(exp.updatedByUid || exp.createdByUid || '') || 'Member';
-        rows.push({
-          ts: exp.updatedAt || exp.createdAt || 0,
-          text: `${actor} ${isEdited ? 'edited' : 'added'} "${exp.title}" (${formatINR(exp.amount)})`,
-          sub: exp.day === 0 ? 'Pre-Trip expense' : `Day ${exp.day} expense`,
-        });
-      }
-      for (const st of Object.values(settlementsMap)) {
-        const fromName = activeTrip?.travelers.find((t) => t.id === st.fromTravelerId)?.name || 'Traveler';
-        const toName = activeTrip?.travelers.find((t) => t.id === st.toTravelerId)?.name || 'Traveler';
-        const actor = getMemberNameByUid(st.updatedByUid || st.createdByUid || '') || 'Member';
-        rows.push({
-          ts: st.settledAt || 0,
-          text: `${actor} recorded ${fromName} → ${toName} (${formatINR(st.amount)})`,
-          sub: 'Settlement',
-        });
-      }
-      rows.sort((a, b) => b.ts - a.ts);
-      const top = rows.slice(0, 12);
-      if (status?.signedIn && status.tripCode && top.length) {
-        activityList.innerHTML = top
-          .map((r) => {
-            const when = r.ts > 0 ? new Date(r.ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
-            return (
-              '<div class="member-row">' +
-                '<div class="invite-meta-col">' +
-                  `<span class="invite-hint-line">${escapeHtml(r.text)}</span>` +
-                  `<span class="invite-sub-line"><span>${escapeHtml(r.sub)}${when ? ` · ${escapeHtml(when)}` : ''}</span></span>` +
-                '</div>' +
-              '</div>'
-            );
-          })
-          .join('');
-        activitySection.classList.remove('is-hidden');
-      } else {
-        activityList.innerHTML = '';
-        activitySection.classList.add('is-hidden');
-      }
-    }
-
     if (travelersRoot && activeTrip) {
       const myUid = status?.uid || '';
       travelersRoot.innerHTML = activeTrip.travelers
@@ -2289,7 +2317,104 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
 
     renderConflictsUI(status);
+    renderHistoryUI(status);
     renderOfflineSyncUI(status);
+  }
+
+  function renderHistoryUI(status: CloudSyncStatus | null): void {
+    const heading = document.getElementById('history-trip-heading');
+    const listEl = document.getElementById('cloud-history-list');
+    if (!listEl) return;
+
+    document.querySelectorAll('.history-filter-btn').forEach((btn) => {
+      const cat = btn.getAttribute('data-category') || 'all';
+      btn.classList.toggle('is-active', cat === historyFilter);
+    });
+
+    const bound = isCloudBoundToActiveTrip();
+    if (heading) {
+      heading.textContent =
+        activeTrip && bound && status?.tripCode
+          ? `History · ${activeTrip.title} (${status.tripCode})`
+          : activeTrip
+            ? `History · ${activeTrip.title} (Local)`
+            : 'Trip History';
+    }
+
+    const events: ActivityEvent[] = [];
+    if (bound && status?.activityEvents?.length) {
+      events.push(...status.activityEvents);
+    }
+
+    // Synthesize local expense/settlement entries so older trips and offline actions remain visible
+    const seenExpenseKeys = new Set(
+      events
+        .filter((e) => e.category === 'expenses')
+        .map((e) => `${e.action}:${e.summary}`)
+    );
+    for (const exp of Object.values(expensesMap)) {
+      const isEdited = Boolean(exp.updatedByUid && exp.updatedAt > exp.createdAt + 2000);
+      const actor = getMemberNameByUid(exp.updatedByUid || exp.createdByUid || '') || 'Member';
+      const summary = `${actor} ${isEdited ? 'edited' : 'added'} "${exp.title}" (${formatINR(exp.amount)})`;
+      if (seenExpenseKeys.has(`expense_${isEdited ? 'updated' : 'added'}:${summary}`)) continue;
+      events.push({
+        id: `local_exp_${exp.id}`,
+        category: 'expenses',
+        action: isEdited ? 'expense_updated' : 'expense_added',
+        summary,
+        detail: exp.day === 0 ? 'Pre-Trip expense' : `Day ${exp.day} expense`,
+        actorUid: exp.updatedByUid || exp.createdByUid || '',
+        actorName: actor,
+        createdAtMs: exp.updatedAt || exp.createdAt || 0,
+      });
+    }
+    for (const st of Object.values(settlementsMap)) {
+      const fromName = activeTrip?.travelers.find((t) => t.id === st.fromTravelerId)?.name || 'Traveler';
+      const toName = activeTrip?.travelers.find((t) => t.id === st.toTravelerId)?.name || 'Traveler';
+      const actor = getMemberNameByUid(st.updatedByUid || st.createdByUid || '') || 'Member';
+      events.push({
+        id: `local_st_${st.id}`,
+        category: 'expenses',
+        action: 'settlement_recorded',
+        summary: `${actor} recorded ${fromName} → ${toName} (${formatINR(st.amount)})`,
+        detail: 'Settlement',
+        actorUid: st.updatedByUid || st.createdByUid || '',
+        actorName: actor,
+        createdAtMs: st.settledAt || 0,
+      });
+    }
+
+    events.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const filtered = filterActivityEvents(events, historyFilter);
+
+    if (!filtered.length) {
+      listEl.innerHTML =
+        `<p class="wizard-muted-note m-0">${
+          !status?.signedIn
+            ? 'Sign in with Google to view live per-trip history.'
+            : historyFilter === 'all'
+              ? 'No history recorded for this trip yet. Actions like invites, joins, expense edits, and syncs will appear here.'
+              : 'No events match this filter for the current trip.'
+        }</p>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .slice(0, 100)
+      .map((ev) => {
+        const when = formatActivityTimestamp(ev.createdAtMs);
+        const catText = categoryLabel(ev.category);
+        return (
+          '<div class="history-row">' +
+            `<span class="history-cat-pill is-${escapeHtml(ev.category)}">${escapeHtml(catText)}</span>` +
+            '<div class="history-row-body">' +
+              `<span class="history-row-title">${escapeHtml(ev.summary)}</span>` +
+              `<span class="history-row-meta">${escapeHtml(ev.actorName)}${ev.detail ? ` · ${escapeHtml(ev.detail)}` : ''}${when ? ` · ${escapeHtml(when)}` : ''}</span>` +
+            '</div>' +
+          '</div>'
+        );
+      })
+      .join('');
   }
 
   function formatRecordDiffSummary(jsonStr: string): string {
@@ -2724,8 +2849,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'switch-group-subtab') {
-      const sub = btn.getAttribute('data-subtab') as 'members' | 'conflicts' | 'offline' | null;
+      const sub = btn.getAttribute('data-subtab') as 'members' | 'conflicts' | 'history' | 'offline' | null;
       if (sub) switchGroupSubTab(sub);
+      return;
+    }
+    if (action === 'filter-history') {
+      const cat = (btn.getAttribute('data-category') || 'all') as 'all' | ActivityCategory;
+      historyFilter = cat;
+      renderHistoryUI(latestCloudStatus);
       return;
     }
     if (action === 'toggle-climate' && activeTrip && progress) {
@@ -3175,10 +3306,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     if (action === 'accept-inbox-invite') {
       const code = btn.getAttribute('data-code') || '';
+      const inviteId = btn.getAttribute('data-invite-id') || undefined;
       if (!code) return;
       (btn as HTMLButtonElement).disabled = true;
       void ensureCloudSync()
-        .then((s) => s?.acceptInboxInvite(code))
+        .then((s) => s?.acceptInboxInvite(code, inviteId))
         .then((res) => {
           if (res?.ok) {
             closeManagedModal(document.getElementById('trip-switcher-modal'));
@@ -3265,13 +3397,26 @@ import { TripWizardController } from './ui/tripWizard.ts';
           const uid = latestCloudStatus?.uid || '';
           const code = latestCloudStatus?.tripCode || '';
           if (res?.sent && uid && code) {
-            saveSentInviteDraft(storage, uid, code, id, { ...draft, emailSent: true, savedAtMs: Date.now() });
+            saveSentInviteDraft(storage, uid, code, id, {
+              ...draft,
+              emailSent: true,
+              emailReason: undefined,
+              savedAtMs: Date.now(),
+            });
             renderGroupUI();
             showToast('Invite email resent!');
-          } else if (res?.reason === 'not_configured') {
-            showToast('Email sending is not configured yet — tap Email or Link to share.');
           } else {
-            showToast('Could not resend email right now — tap Email or Link to share.');
+            if (uid && code && res?.reason) {
+              saveSentInviteDraft(storage, uid, code, id, {
+                ...draft,
+                emailSent: false,
+                emailReason: res.reason,
+                savedAtMs: Date.now(),
+              });
+              renderGroupUI();
+            }
+            const msg = describeInviteEmailReason(res?.reason);
+            showToast(msg || 'Could not resend email right now — tap Email or Link to share.', { duration: 6500 });
           }
         })
         .finally(() => {
@@ -3297,13 +3442,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
               email: draft.email,
               inboxHash: res.inboxHash,
               emailSent: res.emailSent === true,
+              emailReason: res.emailSent ? undefined : res.emailReason,
               savedAtMs: Date.now(),
             });
             renderGroupUI();
+            const warn = !res.emailSent ? describeInviteEmailReason(res.emailReason) : '';
             showToast(
               res.emailSent
                 ? `Re-invited ${res.displayHint} — email sent!`
-                : `Re-invited ${res.displayHint} — added to their in-app inbox.`
+                : warn
+                  ? `Re-invited ${res.displayHint} — ${warn}`
+                  : `Re-invited ${res.displayHint} — added to their in-app inbox.`,
+              { duration: warn ? 6500 : 4000 }
             );
           }
         })
@@ -3392,7 +3542,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           return t;
         });
         persistPlan(false);
-        if (cloudSync?.getCurrentTripCode()) void cloudSync.claimTraveler(tid);
+        if (isCloudBoundToActiveTrip()) void cloudSync!.claimTraveler(tid);
         renderGroupUI();
         renderBudgetTab();
         showToast('Linked your Google account to that traveler.');
@@ -3415,7 +3565,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       activeTrip.travelers = activeTrip.travelers.filter((t) => t.id !== tid);
       persistPlan();
-      if (cloudSync?.getCurrentTripCode()) void cloudSync.pushTravelers(activeTrip.travelers);
+      if (isCloudBoundToActiveTrip()) void cloudSync!.pushTravelers(activeTrip.travelers);
       renderGroupUI();
       renderBudgetTab();
       return;
@@ -3534,8 +3684,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
         settlementsMap = {};
         saveTripExpenses(storage, activeTrip.id, expensesMap);
         saveTripSettlements(storage, activeTrip.id, settlementsMap);
-        if (cloudSync?.getCurrentTripCode()) {
-          void cloudSync.clearTripExpensesAndSettlements();
+        if (isCloudBoundToActiveTrip()) {
+          void cloudSync!.clearTripExpensesAndSettlements();
         }
       }
       if (notes) {
@@ -3863,6 +4013,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
               email: norm,
               inboxHash: res.inboxHash,
               emailSent: res.emailSent === true,
+              emailReason: res.emailSent ? undefined : res.emailReason,
               savedAtMs: Date.now(),
             });
             saveSuggestedEmail(storage, uid, norm);
@@ -3870,10 +4021,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
           if (emailInp) emailInp.value = '';
           if (labelInp) labelInp.value = '';
           renderGroupUI();
+          const warn = !res.emailSent ? describeInviteEmailReason(res.emailReason) : '';
           showToast(
             res.emailSent
               ? `Invite email sent to ${res.displayHint} (Pending confirmation).`
-              : `Invite pending for ${res.displayHint} — added to their in-app inbox. Tap Email or Link to share.`
+              : warn
+                ? `Invite pending for ${res.displayHint} — ${warn}`
+                : `Invite pending for ${res.displayHint} — added to their in-app inbox. Tap Email or Link to share.`,
+            { duration: warn ? 6500 : 4000 }
           );
         })
         .catch((err: unknown) => {

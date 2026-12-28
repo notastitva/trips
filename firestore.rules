@@ -231,6 +231,18 @@ rules_version = '2';
 //   - createdAt: timestamp (required, immutable, == request.time on create)
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
+// Subcollection: /trips/{tripId}/activityLog/{eventId}
+// Document ID: ^[a-zA-Z0-9_-]{4,128}$
+// Append-only immutable per-trip audit history (deletable only by solo owner for trip wipe):
+//   - id: string (required, == eventId, valid activity event ID)
+//   - category: string (required, 'people' | 'expenses' | 'plan' | 'conflicts' | 'sync')
+//   - action: string (required, 1..48 chars, ^[a-z0-9_]+$)
+//   - summary: string (required, 1..160 chars)
+//   - detail: string (required, 0..180 chars)
+//   - actorUid: string (required, valid ID, == request.auth.uid on create)
+//   - actorName: string (required, 1..80 chars)
+//   - createdAt: timestamp (required, == request.time on create)
+//
 // ===============================================================
 // Access Matrix
 // ===============================================================
@@ -257,6 +269,7 @@ rules_version = '2';
 // /trips/{tripId}/planStops/{stopId}       | mem   | member       | owner / init | owner                  | owner
 // /trips/{tripId}/changeRequests/{reqId}   | mem   | member       | member       | owner (pending->res.)  | owner /
 //                                          |       |              | (pending)    |                        | prop.pend
+// /trips/{tripId}/activityLog/{eventId}    | mem   | member       | member       | deny (immutable)       | solo owner
 // /trips/{tripId}/stopNotes/{noteId}       | mem   | member       | member       | member                 | member
 // /trips/{tripId}/wallet/{fieldDocId}      | mem   | member       | member       | member                 | member
 // /trips/{tripId}/customStops/{stopId}     | mem   | member       | member       | member                 | member
@@ -446,6 +459,10 @@ service cloud.firestore {
     }
 
     function isValidChangeRequestId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]{4,128}$');
+    }
+
+    function isValidActivityEventId(id) {
       return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]{4,128}$');
     }
 
@@ -1042,6 +1059,7 @@ service cloud.firestore {
           'splitMode',
           'participants',
           'createdByUid',
+          'updatedByUid',
           'createdAt',
           'updatedAt',
           'serverCreatedAt',
@@ -1086,7 +1104,7 @@ service cloud.firestore {
         && (!('legId' in data) || isBoundedStr(data.legId, 0, 40))
         && (!('note' in data) || isBoundedStr(data.note, 0, 260))
         && isValidId(data.createdByUid)
-        && (!('updatedByUid' in data) || isValidId(data.updatedByUid))
+        && isValidId(data.updatedByUid)
         && isValidEpochMs(data.createdAt)
         && isValidEpochMs(data.updatedAt)
         && data.updatedAt >= data.createdAt
@@ -1102,6 +1120,7 @@ service cloud.firestore {
           'amount',
           'settledAt',
           'createdByUid',
+          'updatedByUid',
           'serverCreatedAt',
           'serverUpdatedAt'
         ])
@@ -1130,7 +1149,7 @@ service cloud.firestore {
         && (!('note' in data) || isBoundedStr(data.note, 0, 180))
         && isValidEpochMs(data.settledAt)
         && isValidId(data.createdByUid)
-        && (!('updatedByUid' in data) || isValidId(data.updatedByUid))
+        && isValidId(data.updatedByUid)
         && data.serverCreatedAt is timestamp
         && data.serverUpdatedAt is timestamp;
     }
@@ -1224,6 +1243,40 @@ service cloud.firestore {
         && data.resolutionNote == ''
         && data.createdAt == request.time
         && data.updatedAt == request.time;
+    }
+
+    function isValidActivityEventDoc(data, eventId) {
+      return isValidActivityEventId(eventId)
+        && data.keys().hasAll([
+          'id',
+          'category',
+          'action',
+          'summary',
+          'detail',
+          'actorUid',
+          'actorName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'category',
+          'action',
+          'summary',
+          'detail',
+          'actorUid',
+          'actorName',
+          'createdAt'
+        ])
+        && data.id == eventId
+        && data.category is string
+        && data.category in ['people', 'expenses', 'plan', 'conflicts', 'sync']
+        && isBoundedStr(data.action, 1, 48)
+        && data.action.matches('^[a-z0-9_]+$')
+        && isBoundedStr(data.summary, 1, 160)
+        && isBoundedStr(data.detail, 0, 180)
+        && isValidId(data.actorUid)
+        && isBoundedStr(data.actorName, 1, 80)
+        && data.createdAt is timestamp;
     }
 
     // Private per-user profile pointer storing joined trips
@@ -1633,6 +1686,7 @@ service cloud.firestore {
               || (
                 areImmutableFieldsUnchanged(['id', 'createdAt'])
                 && incoming().updatedAt >= existing().updatedAt
+                && incoming().updatedAt <= request.time.toMillis() + 86400000
               )
             )
           )
@@ -1640,10 +1694,10 @@ service cloud.firestore {
             docId == 'progress'
             && isTripMember(tripId)
             && isValidProgressCoreDoc(incoming())
-            && incoming().version >= existing().version
+            && (!(existing().get('version', 0) is int) || incoming().version >= existing().get('version', 0))
             && (
               isTripOwner(tripId)
-              || !incoming().diff(existing()).affectedKeys().hasAny(['budgetCap', 'cashBuffer'])
+              || !incoming().diff(existing()).affectedKeys().hasAny(['version', 'budgetCap', 'cashBuffer'])
             )
           );
 
@@ -1711,6 +1765,20 @@ service cloud.firestore {
           );
       }
 
+      // Subcollection: Append-only per-trip audit history (immutable; solo-owner cleanup only)
+      match /activityLog/{eventId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isTripMember(tripId)
+          && isValidActivityEventDoc(incoming(), eventId)
+          && incoming().actorUid == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberProfiles
+          && incoming().actorName == get(/databases/$(database)/documents/trips/$(tripId)).data.memberProfiles[request.auth.uid].displayName
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isTripOwner(tripId)
+          && get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids.size() <= 1;
+      }
+
       // Subcollection: Per-stop user notes
       match /stopNotes/{noteId} {
         allow get, list: if isTripMember(tripId);
@@ -1768,6 +1836,7 @@ service cloud.firestore {
           && incoming().createdByUid == request.auth.uid
           && 'updatedByUid' in incoming()
           && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt <= request.time.toMillis() + 86400000
           && incoming().serverCreatedAt == request.time
           && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
@@ -1775,7 +1844,8 @@ service cloud.firestore {
           && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'serverCreatedAt'])
           && 'updatedByUid' in incoming()
           && incoming().updatedByUid == request.auth.uid
-          && incoming().updatedAt >= existing().updatedAt
+          && incoming().updatedAt >= existing().get('updatedAt', 0)
+          && incoming().updatedAt <= request.time.toMillis() + 86400000
           && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
       }

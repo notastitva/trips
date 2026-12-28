@@ -408,17 +408,38 @@ export async function handleInviteEmailRequest(
     });
 
     if (!resp.ok) {
-      recordMetric('provider_error');
+      let brevoCode = '';
+      let brevoMsg = '';
+      try {
+        const errJson = (await resp.json()) as { code?: unknown; message?: unknown };
+        brevoCode = typeof errJson?.code === 'string' ? errJson.code.slice(0, 64) : '';
+        brevoMsg = typeof errJson?.message === 'string' ? errJson.message.slice(0, 200) : '';
+      } catch {
+        /* ignore non-JSON body */
+      }
+      const lower = `${brevoCode} ${brevoMsg}`.toLowerCase();
+      const reason = /unrecognised ip|unauthorized ip|ip address|not authorized ip/.test(lower)
+        ? 'ip_not_authorized'
+        : /sender|from.*verif|not valid.*sender/.test(lower)
+          ? 'sender_unverified'
+          : resp.status === 401 || resp.status === 403
+            ? 'api_key_invalid'
+            : resp.status === 429
+              ? 'rate_limited'
+              : 'provider_error';
+      recordMetric(reason);
       console.error(
         JSON.stringify({
           level: 'error',
           event: 'invite_email_failed',
           provider: 'brevo',
           status: resp.status,
+          brevoCode: brevoCode || undefined,
+          reason,
           tripCode,
         })
       );
-      return { status: 502, body: { sent: false, reason: 'provider_error' } };
+      return { status: resp.status === 429 ? 429 : 502, body: { sent: false, reason } };
     }
 
     recordMetric('sent');

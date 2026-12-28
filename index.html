@@ -518,15 +518,17 @@
         <div class="group-tab-header">
           <div>
             <h2 class="section-heading m-0">Group, Roles &amp; Sync</h2>
-            <p class="section-sub m-0">Manage verified Google members, ownership, conflicts, and offline update sharing.</p>
+            <p class="section-sub m-0">Manage verified Google members, ownership, conflicts, history, and offline update sharing.</p>
+            <div class="group-trip-context is-hidden" id="group-active-trip-context"></div>
           </div>
           <button type="button" class="btn btn-sm is-hidden" id="btn-group-back-welcome" data-app-action="close-sync-sheet">Back</button>
         </div>
 
         <div class="group-subtabs" role="tablist" aria-label="Group sections">
-          <button type="button" role="tab" id="group-subtab-btn-members" aria-selected="true" aria-controls="group-subtab-members" class="group-subtab-btn is-active" data-app-action="switch-group-subtab" data-subtab="members">Members &amp; Roles</button>
+          <button type="button" role="tab" id="group-subtab-btn-members" aria-selected="true" aria-controls="group-subtab-members" class="group-subtab-btn is-active" data-app-action="switch-group-subtab" data-subtab="members">Members</button>
           <button type="button" role="tab" id="group-subtab-btn-conflicts" aria-selected="false" aria-controls="group-subtab-conflicts" class="group-subtab-btn" data-app-action="switch-group-subtab" data-subtab="conflicts">Conflicts <span class="tab-badge is-hidden" id="group-badge-conflicts">0</span></button>
-          <button type="button" role="tab" id="group-subtab-btn-offline" aria-selected="false" aria-controls="group-subtab-offline" class="group-subtab-btn" data-app-action="switch-group-subtab" data-subtab="offline">Offline &amp; Sync <span class="tab-badge is-hidden" id="group-badge-offline">0</span></button>
+          <button type="button" role="tab" id="group-subtab-btn-history" aria-selected="false" aria-controls="group-subtab-history" class="group-subtab-btn" data-app-action="switch-group-subtab" data-subtab="history">History</button>
+          <button type="button" role="tab" id="group-subtab-btn-offline" aria-selected="false" aria-controls="group-subtab-offline" class="group-subtab-btn" data-app-action="switch-group-subtab" data-subtab="offline">Offline <span class="tab-badge is-hidden" id="group-badge-offline">0</span></button>
         </div>
 
         <!-- Sub-Tab 1: Members & Roles -->
@@ -654,7 +656,24 @@
           </div>
         </div>
 
-        <!-- Sub-Tab 3: Offline & Sync -->
+        <!-- Sub-Tab 3: Trip History / Audit Log -->
+        <div id="group-subtab-history" class="group-subtab-panel" role="tabpanel" aria-labelledby="group-subtab-btn-history">
+          <div class="card group-card">
+            <p class="cloud-code-label m-0" id="history-trip-heading">Trip History</p>
+            <p class="cloud-helper-note m-0 mt-xs">Immutable per-trip record of who invited, joined, edited expenses, changed budgets, resolved conflicts, or synced offline updates.</p>
+            <div class="history-filter-row mt-sm" role="group" aria-label="Filter history">
+              <button type="button" class="history-filter-btn is-active" data-app-action="filter-history" data-category="all">All</button>
+              <button type="button" class="history-filter-btn" data-app-action="filter-history" data-category="people">People</button>
+              <button type="button" class="history-filter-btn" data-app-action="filter-history" data-category="expenses">Expenses</button>
+              <button type="button" class="history-filter-btn" data-app-action="filter-history" data-category="plan">Plan &amp; Budget</button>
+              <button type="button" class="history-filter-btn" data-app-action="filter-history" data-category="conflicts">Conflicts</button>
+              <button type="button" class="history-filter-btn" data-app-action="filter-history" data-category="sync">Sync</button>
+            </div>
+            <div id="cloud-history-list" class="member-list mt-sm"></div>
+          </div>
+        </div>
+
+        <!-- Sub-Tab 4: Offline & Sync -->
         <div id="group-subtab-offline" class="group-subtab-panel" role="tabpanel" aria-labelledby="group-subtab-btn-offline">
           <div class="card group-card">
             <div class="cloud-code-row">
@@ -686,13 +705,6 @@
                 <button type="button" class="btn btn-sm" data-app-action="cancel-offline-import">Cancel</button>
               </div>
             </div>
-          </div>
-
-          <div class="card group-card mt-md is-hidden" id="cloud-activity-section">
-            <details class="cloud-activity-details">
-              <summary class="cloud-code-label" style="cursor:pointer;">Recent Activity</summary>
-              <div id="cloud-activity-list" class="member-list mt-xs"></div>
-            </details>
           </div>
 
           <div class="card group-card mt-md">

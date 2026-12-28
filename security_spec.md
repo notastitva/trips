@@ -43,7 +43,7 @@
 
 ## 4. API, Observability & HTTP Header Hardening (`api/ai.ts`, `api/invite-email.ts`, `api/report.ts`, `server.ts`, `vercel.json`)
 - Minimal AI surface (`POST` only, 5 allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, `text_to_trip`; text-to-trip input clamped to `15..12,000` chars with full sanitization of parsed bookings/stops; 5 MB body cap, strict `Origin` / `Sec-Fetch-Site` check via `ALLOWED_ORIGINS`, per-IP rate limiting `20/min`, structured JSON logs without prompts/files/keys, `@vercel/functions` metrics `ai.request` / `ai.duration_ms`).
-- Hardened invite email endpoint (`POST /api/invite-email`, `4 KB` cap, `20/10m/IP` + `10/10m/UID` rate limits, RS256 Firebase ID-token verification, Firestore REST owner & active pending invite check with fail-closed expiry, explicit HTTPS origin allowlist via `ALLOWED_APP_ORIGINS`, server-derived `ownerDisplayName`, Brevo REST sender with HTML escaping and PII-free logs, metric `invite.email`, graceful `not_configured` fallback).
+- Hardened invite email endpoint (`POST /api/invite-email`, `4 KB` cap, `20/10m/IP` + `10/10m/UID` rate limits, RS256 Firebase ID-token verification, Firestore REST owner & active pending invite check with fail-closed expiry, explicit HTTPS origin allowlist via `ALLOWED_APP_ORIGINS`, server-derived `ownerDisplayName`, Brevo REST sender with HTML escaping, safe structured error classification `ip_not_authorized`/`sender_unverified`/`api_key_invalid`/`rate_limited` without leaking keys or raw emails, PII-free logs, metric `invite.email`, graceful `not_configured` fallback).
 - Hardened report endpoint (`POST /api/report` only, `16 KB` cap, `30/min/IP` rate limit, `Sec-Fetch-Site: cross-site` block, strict `Origin` check on app reports, server-side PII scrubbing, structured JSON logs for client errors & CSP violations, metrics `client.report` / `csp.violation`).
 - Security headers on both Express and Vercel:
   - `X-Content-Type-Options: nosniff`
@@ -55,8 +55,8 @@
   - `Content-Security-Policy-Report-Only` with `report-uri /api/report` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
 
 ## 5. Automated Verification
-- Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 14 checks including email-only enforcement, owner-only plan/budget control, and `/changeRequests`).
+- Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 15 checks including email-only enforcement, owner-only plan/budget control, `/changeRequests`, append-only `/activityLog`, `updatedAt` skew bounds, and owner-only `meta/progress.version`).
 - Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests (`102` total via `npm test`, 23 suites including `tests/syncMerge.test.ts`, `tests/syncOutbox.test.ts`, `tests/accountIsolation.test.ts`, `tests/inviteEmail.test.ts`, `tests/firestoreSubcollections.test.ts`, `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/splits.test.ts`, `tests/telemetry.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
-- Production build + precache manifest: `npm run build` (`bc7f7747`, fixed SW `CACHE_NAME` rotation regex).
-- Live deployed ruleset: `49c85a60-e5e3-45b5-bcd6-c069c4ba84d3` on `cloud.firestore/trip-pocket-guide-db` (audited independently by `firebase-rules-auditor`: **4/5**, zero Critical/Major/Moderate findings).
+- Unit tests (`108` total via `npm test`, 24 suites including `tests/activityLog.test.ts`, `tests/syncMerge.test.ts`, `tests/syncOutbox.test.ts`, `tests/accountIsolation.test.ts`, `tests/inviteEmail.test.ts`, `tests/firestoreSubcollections.test.ts`, `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/splits.test.ts`, `tests/telemetry.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
+- Production build + precache manifest: `npm run build` (`bd9076e5`, SW `CACHE_NAME` rotation).
+- Live deployed ruleset: `5204b641-3e94-4d38-91d8-643e700140e8` on `cloud.firestore/trip-pocket-guide-db` (audited independently by `firebase-rules-auditor`: **4/5**, zero Critical/Major/Moderate findings).

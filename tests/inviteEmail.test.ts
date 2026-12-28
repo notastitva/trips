@@ -28,6 +28,7 @@ function makeMockFetch(opts?: {
   inviteStatus?: string;
   expiresAt?: string;
   brevoStatus?: number;
+  brevoBody?: unknown;
 }): { fetchImpl: typeof fetch; brevoBodies: Record<string, unknown>[] } {
   const brevoBodies: Record<string, unknown>[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -70,7 +71,7 @@ function makeMockFetch(opts?: {
     }
     if (url === 'https://api.brevo.com/v3/smtp/email') {
       if (init?.body) brevoBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-      return new Response('{}', { status: opts?.brevoStatus ?? 201 });
+      return new Response(JSON.stringify(opts?.brevoBody ?? {}), { status: opts?.brevoStatus ?? 201 });
     }
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
@@ -194,5 +195,51 @@ describe('POST /api/invite-email (Brevo transactional email)', () => {
     });
     assert.equal(content.html.includes('<script>'), false);
     assert.equal(content.html.includes('&lt;script&gt;'), true);
+  });
+
+  it('classifies Brevo error responses into safe reason codes without leaking keys or emails', async () => {
+    const cases: Array<{ status: number; body: unknown; expected: string; ip: string }> = [
+      {
+        status: 401,
+        body: { code: 'unauthorized', message: 'unrecognised IP address 1.2.3.4' },
+        expected: 'ip_not_authorized',
+        ip: '1.2.4.1',
+      },
+      {
+        status: 400,
+        body: { code: 'invalid_parameter', message: 'sender email is not verified' },
+        expected: 'sender_unverified',
+        ip: '1.2.4.2',
+      },
+      {
+        status: 401,
+        body: { code: 'unauthorized', message: 'Key not found' },
+        expected: 'api_key_invalid',
+        ip: '1.2.4.3',
+      },
+      {
+        status: 429,
+        body: { code: 'too_many_requests', message: 'Rate limited' },
+        expected: 'rate_limited',
+        ip: '1.2.4.4',
+      },
+    ];
+    for (const c of cases) {
+      const { fetchImpl } = makeMockFetch({ brevoStatus: c.status, brevoBody: c.body });
+      const res = await handleInviteEmailRequest(
+        { tripCode: VALID_TRIP, toEmail: VALID_EMAIL, joinUrl: `https://trips-one-brown.vercel.app/?join=${VALID_TRIP}` },
+        { authorization: 'Bearer valid', 'x-real-ip': c.ip },
+        {
+          env: TEST_ENV,
+          fetchImpl,
+          nowMs: () => NOW,
+          verifyIdToken: async () => ({ uid: 'owner_1', email: 'owner@gmail.com' }),
+        }
+      );
+      assert.deepEqual(res.body, { sent: false, reason: c.expected });
+      const serialized = JSON.stringify(res.body);
+      assert.equal(serialized.includes('xkeysib'), false);
+      assert.equal(serialized.includes(VALID_EMAIL), false);
+    }
   });
 });

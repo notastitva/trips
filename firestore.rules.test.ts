@@ -159,4 +159,13 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /budgetCap/);
     assert.match(rules, /cashBuffer/);
   });
+
+  it('enforces append-only /activityLog, updatedAt upper bounds, and owner-only progress.version', () => {
+    assert.match(rules, /match \/activityLog\/\{eventId\}/);
+    assert.match(rules, /incoming\(\)\.actorUid == request\.auth\.uid/);
+    assert.match(rules, /incoming\(\)\.actorName == get\(\/databases\/\$\(database\)\/documents\/trips\/\$\(tripId\)\)\.data\.memberProfiles\[request\.auth\.uid\]\.displayName/);
+    assert.match(rules, /match \/activityLog\/\{eventId\}[\s\S]*?allow update: if false;/);
+    assert.match(rules, /incoming\(\)\.updatedAt <= request\.time\.toMillis\(\) \+ 86400000/);
+    assert.match(rules, /hasAny\(\['version', 'budgetCap', 'cashBuffer'\]\)/);
+  });
 });

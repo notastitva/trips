@@ -43,6 +43,7 @@ export interface SentInviteDraft {
   email: string;
   inboxHash: string;
   emailSent?: boolean;
+  emailReason?: string;
   savedAtMs: number;
 }
 
@@ -368,6 +369,9 @@ export function loadSentInviteDrafts(
         email,
         inboxHash,
         ...(obj.emailSent === true ? { emailSent: true } : {}),
+        ...(typeof obj.emailReason === 'string' && /^[a-z_]{1,40}$/.test(obj.emailReason)
+          ? { emailReason: obj.emailReason }
+          : {}),
         savedAtMs: typeof obj.savedAtMs === 'number' && Number.isFinite(obj.savedAtMs) ? obj.savedAtMs : 0,
       };
     }
@@ -393,6 +397,9 @@ export function saveSentInviteDraft(
       email,
       inboxHash: INVITE_TOKEN_RE.test(draft.inboxHash) ? draft.inboxHash : '',
       ...(draft.emailSent === true ? { emailSent: true } : {}),
+      ...(typeof draft.emailReason === 'string' && /^[a-z_]{1,40}$/.test(draft.emailReason)
+        ? { emailReason: draft.emailReason }
+        : {}),
       savedAtMs: draft.savedAtMs || Date.now(),
     },
   };

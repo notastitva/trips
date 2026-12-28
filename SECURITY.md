@@ -2,7 +2,7 @@
 
 Trip Pocket Guide is designed for private group travel planning with minimal PII storage, strict server-enforced Firestore Security Rules, and zero paid SMS infrastructure.
 
-> **Prototype Review Notice:** Live ruleset `49c85a60-e5e3-45b5-bcd6-c069c4ba84d3` (deployed on `trip-pocket-guide-db`, succeeding `bf55b0e2-dad8-4374-857f-27248025b355`) enforces email-only invites, owner-only trip/plan/budget control (`meta/plan`, `planEntries`, `planStops`, `budgetCap`/`cashBuffer`, and `/trips/{tripId}` Action 1a vs non-owner self-profile 1b), `/changeRequests` conflict review, mandatory `updatedByUid` attribution, and immutable logical keys — independently audited by `firebase-rules-auditor` at **4/5** with **zero Critical, zero Major, and zero Moderate findings**.
+> **Prototype Review Notice:** Live ruleset `5204b641-3e94-4d38-91d8-643e700140e8` (deployed on `trip-pocket-guide-db`, succeeding `49c85a60-e5e3-45b5-bcd6-c069c4ba84d3`) enforces email-only invites, 3-way atomic join/inbox acceptance, append-only per-trip `/activityLog` (`actorUid` + `memberProfiles[uid].displayName` verified), `updatedAt` skew upper bounds, owner-only `meta/progress.version` & trip/plan/budget control (`meta/plan`, `planEntries`, `planStops`, `budgetCap`/`cashBuffer`), `/changeRequests` conflict review, mandatory `updatedByUid` attribution, and immutable logical keys — independently audited by `firebase-rules-auditor` at **4/5** with **zero Critical, zero Major, and zero Moderate findings**.
 
 ---
 
@@ -129,7 +129,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 
 ## 6. Independent Audit Status & Known Trade-Offs
 
-- **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical, Major, or Moderate findings across 6 rounds; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `c07678d1-9b92-4824-91c6-742d18cd5304`).
+- **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical, Major, or Moderate findings; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `5204b641-3e94-4d38-91d8-643e700140e8`).
 - **Hardening Highlights Verified Live:** Safe `.get()` token checks on `email_verified`/`email`, trimmed non-blank string validators (`isBoundedStr`), unique `tripIds`/`memberUids`, exact 3/4/6/8-digit hex `memberProfiles.color`, ISO-date & digits-only `defaultCashBuffer`/`cashBuffer` regexes, atomic `createTripSpace()` creator-init batch via `existsAfter`/`getAfter`, post-removal invite receipt cutoffs (both email & phone invites), immutable `kind` on `planEntries`/`progressFlags`, `updatedAt >= createdAt` on `meta/plan` and `expenses`, bounded listener `limit()` caps, and cold-cache `getDoc` guards on `pushPlan`/`pushExpense`/`pushSettlement`/`createEmailInvite`.
 - **Live Cloud Hardening Applied:** Firebase Authentication authorized domains updated for all `trips` Vercel production domains; Firebase browser API key restricted by HTTP referrer; Vercel `ALLOWED_ORIGINS` set and verified live (`403` on unauthorized/missing origin).
 - **Residual Trade-Offs (Intentional Free-Tier Choices):**
