@@ -21,6 +21,7 @@ export interface BalancesViewOptions {
   getExpenses: () => ExpenseEntry[];
   getSettlements: () => SettlementEntry[];
   getDefaultPayerId: () => string;
+  getMemberName?: (uid: string) => string;
   saveExpense: (exp: ExpenseEntry) => void;
   deleteExpense: (id: string) => void;
   saveSettlement: (st: SettlementEntry) => void;
@@ -75,7 +76,7 @@ export class BalancesViewController {
             '<div class="balance-person-left">' +
               renderAvatar(b.name, b.color, 'md') +
               '<div class="balance-person-info">' +
-                `<strong>${escapeHtml(b.name)}${b.isGuest ? ' <span class="guest-pill">Guest</span>' : ''}</strong>` +
+                `<strong>${escapeHtml(b.name)}${b.isFormer ? ' <span class="guest-pill">Former</span>' : b.isGuest ? ' <span class="guest-pill">Guest</span>' : ''}</strong>` +
                 `<span class="tabular">Paid ${escapeHtml(formatINR(b.totalPaid))} · Share ${escapeHtml(formatINR(b.totalShare))}</span>` +
               '</div>' +
             '</div>' +
@@ -169,11 +170,15 @@ export class BalancesViewController {
           const splitDesc = describeExpenseSplit(exp, trip.travelers);
           const modeLabel = modeLabels.get(exp.paymentMode) || exp.paymentMode;
           const dayLabel = exp.day === 0 ? 'Pre-Trip' : `Day ${exp.day}`;
+          const isEdited = Boolean(exp.updatedByUid && exp.updatedAt > exp.createdAt + 2000);
+          const actorUid = exp.updatedByUid || exp.createdByUid || '';
+          const actorName = actorUid && this.opts.getMemberName ? this.opts.getMemberName(actorUid) : '';
+          const attrText = actorName ? ` · ${isEdited ? 'Edited' : 'Added'} by ${actorName}` : '';
           return (
             '<div class="expense-feed-row">' +
               '<div class="expense-feed-main">' +
                 `<div class="expense-feed-title">${escapeHtml(exp.title)}</div>` +
-                `<div class="expense-feed-meta">${escapeHtml(dayLabel)} · ${escapeHtml(modeLabel)} · ${escapeHtml(splitDesc)}</div>` +
+                `<div class="expense-feed-meta">${escapeHtml(dayLabel)} · ${escapeHtml(modeLabel)} · ${escapeHtml(splitDesc)}${escapeHtml(attrText)}</div>` +
                 (exp.note ? `<div class="expense-feed-note">${escapeHtml(exp.note)}</div>` : '') +
               '</div>' +
               '<div class="expense-feed-right">' +
@@ -204,11 +209,16 @@ export class BalancesViewController {
       };
       this.multiPayerOpen = existing.payers.length > 1;
     } else {
+      const activeTravelers = trip.travelers.filter((t) => !t.isFormer);
+      const defaultPool = activeTravelers.length ? activeTravelers : trip.travelers;
+      const defaultActivePayer = defaultPool.some((t) => t.id === defaultPayerId)
+        ? defaultPayerId
+        : defaultPool[0]?.id || defaultPayerId;
       const amount = Math.max(0, Math.round(Number(prefill?.amount) || 0));
       const payers =
         prefill?.payers && prefill.payers.length
           ? prefill.payers.map((p) => ({ ...p }))
-          : [{ travelerId: defaultPayerId, amount }];
+          : [{ travelerId: defaultActivePayer, amount }];
       this.editingDraft = {
         id: makeSafeId('ex'),
         ...(prefill?.linkedItemId ? { linkedItemId: prefill.linkedItemId } : {}),
@@ -222,7 +232,7 @@ export class BalancesViewController {
         participants:
           prefill?.participants && prefill.participants.length
             ? prefill.participants.map((p) => ({ ...p }))
-            : trip.travelers.map((t) => ({ travelerId: t.id, shares: 1 })),
+            : defaultPool.map((t) => ({ travelerId: t.id, shares: 1 })),
         note: prefill?.note || '',
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -282,17 +292,21 @@ export class BalancesViewController {
         '</div>';
 
     let splitSection = '';
+    const activeCount = draft.splitMode === 'equal' && draft.participants.length
+      ? draft.participants.filter((p) => trip.travelers.some((t) => t.id === p.travelerId)).length
+      : trip.travelers.filter((t) => !t.isFormer).length || trip.travelers.length;
     if (draft.splitMode === 'equal') {
-      splitSection = `<p class="wizard-muted-note m-0" id="exp-equal-preview">Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, trip.travelers.length)))) : '₹0'} each approx.).</p>`;
+      splitSection = `<p class="wizard-muted-note m-0" id="exp-equal-preview">Split equally across ${activeCount} traveler${activeCount === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, activeCount)))) : '₹0'} each approx.).</p>`;
     } else if (draft.splitMode === 'selected') {
       splitSection =
         '<p class="wizard-muted-note m-0" style="margin-bottom:8px;">Uncheck yourself if you paid for someone else without involving yourself.</p>' +
         '<div class="wizard-chip-row">' +
           trip.travelers
+            .filter((t) => !t.isFormer || selectedSet.has(t.id))
             .map(
               (t) =>
                 `<button type="button" class="filter-pill${selectedSet.has(t.id) ? ' is-active' : ''}" data-exp-action="toggle-participant" data-id="${escapeHtml(t.id)}">` +
-                  `${selectedSet.has(t.id) ? '✓ ' : ''}${escapeHtml(t.name)}` +
+                  `${selectedSet.has(t.id) ? '✓ ' : ''}${escapeHtml(t.isFormer ? `${t.name} (Former)` : t.name)}` +
                 '</button>'
             )
             .join('') +

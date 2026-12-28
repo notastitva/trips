@@ -165,4 +165,44 @@ describe('splits engine (Who Paid What)', () => {
     assert.deepEqual(parsed.participantIds, ['t2', 't3']);
     assert.equal(parsed.category, 'flights');
   });
+
+  it('preserves historical equal-split math for Former travelers while excluding them from new default splits', () => {
+    const groupWithFormer: Traveler[] = [
+      { id: 't1', name: 'Aman', color: '#0d9488', isGuest: false },
+      { id: 't2', name: 'Priya', color: '#d97706', isGuest: false },
+      { id: 't3', name: 'Rohan', color: '#0284c7', isGuest: false, isFormer: true },
+    ];
+    const historical: ExpenseEntry = {
+      id: 'ex_old',
+      title: 'Hotel',
+      day: 1,
+      category: 'stays',
+      paymentMode: 'upi_card',
+      amount: 3000,
+      payers: [{ travelerId: 't1', amount: 3000 }],
+      splitMode: 'equal',
+      participants: [{ travelerId: 't1' }, { travelerId: 't2' }, { travelerId: 't3' }],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const newExp: ExpenseEntry = {
+      id: 'ex_new',
+      title: 'Taxi',
+      day: 2,
+      category: 'local',
+      paymentMode: 'upi_card',
+      amount: 1000,
+      payers: [{ travelerId: 't1', amount: 1000 }],
+      splitMode: 'equal',
+      participants: [],
+      createdAt: 2,
+      updatedAt: 2,
+    };
+    const balances = computeTravelerBalances([historical, newExp], [], groupWithFormer);
+    assert.equal(balances.find((b) => b.travelerId === 't3')?.totalShare, 1000);
+    assert.equal(balances.find((b) => b.travelerId === 't3')?.isFormer, true);
+    assert.equal(balances.find((b) => b.travelerId === 't2')?.totalShare, 1500);
+    const summary = formatBalancesShareText('Goa', balances, [], 4000);
+    assert.ok(summary.includes('Rohan (Former)'));
+  });
 });

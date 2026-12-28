@@ -25,7 +25,7 @@ rules_version = '2';
 // Collection: /trips/{tripId}
 // Document ID: Uppercase trip code (^[A-Z0-9-]{6,32}$)
 // Fields:
-//   - ownerUid: string (required, immutable, valid ID, in memberUids)
+//   - ownerUid: string (required, valid ID, in memberUids; transferable only by current owner to an existing member)
 //   - memberUids: list<string> (required, 1..12 unique valid IDs; every entry 0..11 validated)
 //   - memberProfiles: map<uid, {displayName: string <= 80, color: string <= 16}> (required, <= 12 entries, keys subset of memberUids)
 //   - inviteCode: string (required, immutable, == tripId)
@@ -47,11 +47,28 @@ rules_version = '2';
 //   - targetHash: string (required, immutable, ^[a-f0-9]{64}$)
 //   - displayHint: string (required, immutable, 1..80 chars)
 //   - label: string (required, <= 40 chars)
-//   - status: string (required, 'pending' | 'accepted' | 'revoked')
+//   - status: string (required, 'pending' | 'accepted' | 'declined' | 'revoked')
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
-//   - acceptedByUid: string (required, '' or valid ID; '' on create)
+//   - acceptedByUid: string (required, '' or valid ID; '' on create/re-invite)
 //   - createdAt: timestamp (required, immutable, == request.time on create)
-//   - expiresAt: timestamp (required, immutable, > request.time and <= request.time + 30d on create)
+//   - expiresAt: timestamp (required, > request.time and <= request.time + 30d on create/re-invite; immutable otherwise)
+//   - updatedAt: timestamp (required, == request.time on create/update)
+//
+// Collection: /emailInboxes/{emailHash}
+// Document ID: ^[a-f0-9]{64}$ (SHA-256 of 'tpg-inbox-v1:' + lowercased email)
+// Container document is non-readable and non-writable; no raw email stored.
+//
+// Subcollection: /emailInboxes/{emailHash}/invites/{tripCode}
+// Document ID: Uppercase trip code (^[A-Z0-9-]{6,32}$)
+// Privacy-safe in-app "Invitations for You" inbox card (no raw email or phone stored):
+//   - tripCode: string (required, immutable, == tripCode, valid trip code)
+//   - inviteId: string (required, immutable, ^e_[a-f0-9]{64}$)
+//   - tripTitle: string (required, 1..100 chars)
+//   - ownerDisplayName: string (required, 1..80 chars)
+//   - dateLabel: string (required, <= 80 chars)
+//   - status: string (required, 'pending' | 'accepted' | 'declined' | 'revoked')
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - expiresAt: timestamp (required, > request.time and <= request.time + 30d on create/re-invite; immutable otherwise)
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
 // Subcollection: /trips/{tripId}/meta/{docId}
@@ -173,6 +190,7 @@ rules_version = '2';
 //   - participants: list<map> (required, <= 20 items; every entry 0..19 validated: {travelerId, amount: optional int, shares: optional number})
 //   - note: string (optional, <= 260 chars)
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
+//   - updatedByUid: string (optional, valid ID, == request.auth.uid on create/update when present)
 //   - createdAt: int (required, immutable, epoch ms 2020-2100)
 //   - updatedAt: int (required, epoch ms 2020-2100, monotonic on update)
 //   - serverCreatedAt: timestamp (required, immutable, == request.time on create)
@@ -189,6 +207,7 @@ rules_version = '2';
 //   - note: string (optional, <= 180 chars)
 //   - settledAt: int (required, immutable, epoch ms 2020-2100)
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
+//   - updatedByUid: string (optional, valid ID, == request.auth.uid on create/update when present)
 //   - serverCreatedAt: timestamp (required, immutable, == request.time on create)
 //   - serverUpdatedAt: timestamp (required, == request.time on create/update)
 //
@@ -203,11 +222,15 @@ rules_version = '2';
 // /{document=**}                           | deny  | deny         | deny         | deny                   | deny
 // /users/{userId}                          | deny  | self         | self         | self (allowed keys)    | self
 // /deletedTrips/{tripId}                   | deny  | deny         | solo owner   | deny                   | deny
+// /emailInboxes/{emailHash}                | deny  | deny         | deny         | deny                   | deny
+// /emailInboxes/{emailHash}/invites/{code} | email | email        | owner        | owner (revoke/reinvite)| email /
+//                                          | match | match        | (atomic)     | / email (accept/decline| owner
 // /trips/{tripId}                          | deny  | member       | auth owner   | member / invite join / | solo owner
-//                                          |       | (not null)   | (not deleted)| leave / owner remove   | (atomic)
-// /trips/{tripId}/invites/{inviteId}       | owner | owner /      | owner        | owner (revoke/label) / | owner
-//                                          |       | email match/ | (pending)    | atomic invite redeem   |
-//                                          |       | acceptor     |              |                        |
+//                                          |       | (not null)   | (not deleted)| leave / owner remove / | (atomic)
+//                                          |       |              |              | owner transfer         |
+// /trips/{tripId}/invites/{inviteId}       | owner | owner /      | owner        | owner (revoke/label/   | owner
+//                                          |       | email match/ | (pending)    | reinvite) / atomic     |
+//                                          |       | acceptor     |              | redeem / email decline |
 // /trips/{tripId}/meta/{docId}             | deny  | member       | member       | member                 | owner
 // /trips/{tripId}/planEntries/{entryId}    | mem   | member       | member       | member                 | member
 // /trips/{tripId}/planStops/{stopId}       | mem   | member       | member       | member                 | member
@@ -275,6 +298,10 @@ service cloud.firestore {
 
     function emailInviteTargetHash(tripId, email) {
       return hashing.sha256(tripId + ':' + email.lower()).toHexString().lower();
+    }
+
+    function inboxEmailHash(email) {
+      return hashing.sha256('tpg-inbox-v1:' + email.lower()).toHexString().lower();
     }
 
     function isValidStrList4(list, minLen, maxLen) {
@@ -492,9 +519,46 @@ service cloud.firestore {
         )
         && isBoundedStr(data.displayHint, 1, 80)
         && isBoundedStr(data.label, 0, 40)
-        && data.status in ['pending', 'accepted', 'revoked']
+        && data.status in ['pending', 'accepted', 'declined', 'revoked']
         && isValidId(data.createdByUid)
         && (data.acceptedByUid == '' || isValidId(data.acceptedByUid))
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInboxInviteDoc(data, tripCode) {
+      return data.keys().hasAll([
+          'tripCode',
+          'inviteId',
+          'tripTitle',
+          'ownerDisplayName',
+          'dateLabel',
+          'status',
+          'createdAt',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tripCode',
+          'inviteId',
+          'tripTitle',
+          'ownerDisplayName',
+          'dateLabel',
+          'status',
+          'createdAt',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.tripCode == tripCode
+        && isValidTripCode(data.tripCode)
+        && data.inviteId is string
+        && isValidInviteId(data.inviteId)
+        && data.inviteId.matches('^e_[a-f0-9]{64}$')
+        && isBoundedStr(data.tripTitle, 1, 100)
+        && isBoundedStr(data.ownerDisplayName, 1, 80)
+        && isBoundedStr(data.dateLabel, 0, 80)
+        && data.status in ['pending', 'accepted', 'declined', 'revoked']
         && data.createdAt is timestamp
         && data.expiresAt is timestamp
         && data.updatedAt is timestamp;
@@ -938,6 +1002,7 @@ service cloud.firestore {
           'participants',
           'note',
           'createdByUid',
+          'updatedByUid',
           'createdAt',
           'updatedAt',
           'serverCreatedAt',
@@ -962,6 +1027,7 @@ service cloud.firestore {
         && (!('legId' in data) || isBoundedStr(data.legId, 0, 40))
         && (!('note' in data) || isBoundedStr(data.note, 0, 260))
         && isValidId(data.createdByUid)
+        && (!('updatedByUid' in data) || isValidId(data.updatedByUid))
         && isValidEpochMs(data.createdAt)
         && isValidEpochMs(data.updatedAt)
         && data.updatedAt >= data.createdAt
@@ -989,6 +1055,7 @@ service cloud.firestore {
           'note',
           'settledAt',
           'createdByUid',
+          'updatedByUid',
           'serverCreatedAt',
           'serverUpdatedAt'
         ])
@@ -1004,6 +1071,7 @@ service cloud.firestore {
         && (!('note' in data) || isBoundedStr(data.note, 0, 180))
         && isValidEpochMs(data.settledAt)
         && isValidId(data.createdByUid)
+        && (!('updatedByUid' in data) || isValidId(data.updatedByUid))
         && data.serverCreatedAt is timestamp
         && data.serverUpdatedAt is timestamp;
     }
@@ -1052,6 +1120,109 @@ service cloud.firestore {
         && incoming().deletedAt == request.time;
     }
 
+    // Privacy-safe per-email "Invitations for You" inbox (hashed email doc ID; no raw email stored).
+    // Note: emailHash cannot be cryptographically bound to invite.targetHash in pure Firestore Rules
+    // (Starter Tier has no Admin SDK/Cloud Functions); this is accepted while metadata spoofing is
+    // blocked against /trips/{tripCode} and invite acceptance still requires matching verified Google
+    // email on /trips/{tripCode}/invites/{inviteId}.
+    match /emailInboxes/{emailHash} {
+      allow get, list, create, update, delete: if false;
+
+      match /invites/{tripCode} {
+        allow get, list: if isVerifiedGoogleUser()
+          && emailHash is string
+          && emailHash.matches('^[a-f0-9]{64}$')
+          && emailHash == inboxEmailHash(request.auth.token.email);
+
+        allow create: if isTripOwner(tripCode)
+          && emailHash is string
+          && emailHash.matches('^[a-f0-9]{64}$')
+          && isValidInboxInviteDoc(incoming(), tripCode)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().expiresAt > request.time
+          && incoming().expiresAt <= request.time + duration.value(30, 'd')
+          && incoming().tripTitle == get(/databases/$(database)/documents/trips/$(tripCode)).data.title
+          && incoming().dateLabel == get(/databases/$(database)/documents/trips/$(tripCode)).data.dateLabel
+          && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripCode)).data.memberProfiles
+          && incoming().ownerDisplayName == get(/databases/$(database)/documents/trips/$(tripCode)).data.memberProfiles[request.auth.uid].displayName
+          && existsAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId))
+          && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId)).data.kind == 'email'
+          && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId)).data.status == 'pending'
+          && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId)).data.expiresAt == incoming().expiresAt;
+
+        allow update: if isVerifiedGoogleUser()
+          && isValidTripCode(tripCode)
+          && emailHash is string
+          && emailHash.matches('^[a-f0-9]{64}$')
+          && isValidInboxInviteDoc(incoming(), tripCode)
+          && areImmutableFieldsUnchanged(['tripCode', 'inviteId', 'createdAt'])
+          && incoming().updatedAt == request.time
+          && (
+            // Branch A: Trip owner revokes a pending inbox invite or re-invites a declined/revoked/expired invite
+            (
+              isTripOwner(tripCode)
+              && (
+                (
+                  existing().status == 'pending'
+                  && incoming().status == 'revoked'
+                  && incoming().expiresAt == existing().expiresAt
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                  && existsAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId))
+                  && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId)).data.status == 'revoked'
+                )
+                ||
+                (
+                  (existing().status in ['declined', 'revoked'] || (existing().status == 'pending' && existing().expiresAt <= request.time))
+                  && incoming().status == 'pending'
+                  && incoming().expiresAt > request.time
+                  && incoming().expiresAt <= request.time + duration.value(30, 'd')
+                  && incoming().tripTitle == get(/databases/$(database)/documents/trips/$(tripCode)).data.title
+                  && incoming().dateLabel == get(/databases/$(database)/documents/trips/$(tripCode)).data.dateLabel
+                  && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripCode)).data.memberProfiles
+                  && incoming().ownerDisplayName == get(/databases/$(database)/documents/trips/$(tripCode)).data.memberProfiles[request.auth.uid].displayName
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tripTitle', 'ownerDisplayName', 'dateLabel', 'expiresAt', 'updatedAt'])
+                  && existsAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId))
+                  && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId)).data.status == 'pending'
+                  && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(incoming().inviteId)).data.expiresAt == incoming().expiresAt
+                )
+              )
+            )
+            ||
+            // Branch B: Verified email owner accepts or declines atomically with the trip invite
+            (
+              emailHash == inboxEmailHash(request.auth.token.email)
+              && existing().status == 'pending'
+              && incoming().expiresAt == existing().expiresAt
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && (
+                (
+                  incoming().status == 'accepted'
+                  && existsAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId))
+                  && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId)).data.status == 'accepted'
+                  && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId)).data.acceptedByUid == request.auth.uid
+                )
+                ||
+                (
+                  incoming().status == 'declined'
+                  && existsAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId))
+                  && getAfter(/databases/$(database)/documents/trips/$(tripCode)/invites/$(existing().inviteId)).data.status == 'declined'
+                )
+              )
+            )
+          );
+
+        allow delete: if (
+          isVerifiedGoogleUser()
+          && emailHash is string
+          && emailHash.matches('^[a-f0-9]{64}$')
+          && emailHash == inboxEmailHash(request.auth.token.email)
+        )
+        || isTripOwner(tripCode);
+      }
+    }
+
     // Shared Group Trip Space (strictly 1..12 verified Google collaborators, invite-only)
     match /trips/{tripId} {
       allow list: if false;
@@ -1080,8 +1251,7 @@ service cloud.firestore {
         && isValidTripCode(tripId)
         && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && isValidTripMeta(incoming(), tripId)
-        && areImmutableFieldsUnchanged(['ownerUid', 'inviteCode', 'createdAt'])
-        && incoming().ownerUid == existing().ownerUid
+        && areImmutableFieldsUnchanged(['inviteCode', 'createdAt'])
         && incoming().inviteCode == existing().inviteCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -1090,6 +1260,7 @@ service cloud.firestore {
           // Action 1: Existing member updates trip metadata, travelerCount, or own profile
           (
             request.auth.uid in existing().memberUids
+            && incoming().ownerUid == existing().ownerUid
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateLabel', 'legsSummary', 'totalDays', 'travelerCount', 'memberProfiles', 'updatedBy', 'updatedAt'])
             && (
               !('memberProfiles' in incoming().diff(existing()).affectedKeys())
@@ -1104,6 +1275,7 @@ service cloud.firestore {
           // Action 2: Strict Invite-Only Join (atomic two-sided verification with /invites/{lastInviteId})
           (
             !(request.auth.uid in existing().memberUids)
+            && incoming().ownerUid == existing().ownerUid
             && existing().memberUids.size() < 12
             && incoming().memberUids.size() == existing().memberUids.size() + 1
             && incoming().memberUids.toSet() == existing().memberUids.toSet().union([request.auth.uid].toSet())
@@ -1123,6 +1295,7 @@ service cloud.firestore {
           // Action 3: Non-owner member leaves the trip space (must delete own profile entry)
           (
             existing().ownerUid != request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
             && request.auth.uid in existing().memberUids
             && !(request.auth.uid in incoming().memberUids)
             && incoming().memberUids.size() == existing().memberUids.size() - 1
@@ -1135,6 +1308,7 @@ service cloud.firestore {
           // Action 4: Owner removes a non-owner member (removed UID must be deleted from memberProfiles)
           (
             existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
             && incoming().memberUids.size() == existing().memberUids.size() - 1
             && existing().memberUids.hasAll(incoming().memberUids)
             && existing().ownerUid in incoming().memberUids
@@ -1144,6 +1318,15 @@ service cloud.firestore {
             && incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0
             && incoming().memberProfiles.keys().toSet().intersection(existing().memberUids.toSet().difference(incoming().memberUids.toSet())).size() == 0
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
+          )
+          ||
+          // Action 5: Current owner transfers ownership to an existing verified member
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid != existing().ownerUid
+            && incoming().ownerUid in existing().memberUids
+            && incoming().memberUids == existing().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'updatedBy', 'updatedAt'])
           )
         );
 
@@ -1196,18 +1379,33 @@ service cloud.firestore {
           && isValidInviteId(inviteId)
           && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
           && isValidInviteDoc(incoming(), inviteId)
-          && areImmutableFieldsUnchanged(['id', 'kind', 'targetHash', 'displayHint', 'createdByUid', 'createdAt', 'expiresAt'])
+          && areImmutableFieldsUnchanged(['id', 'kind', 'targetHash', 'displayHint', 'createdByUid', 'createdAt'])
           && incoming().updatedAt == request.time
           && (
-            // Owner revokes a pending invite or updates its label
+            // Owner revokes a pending invite, updates its label, or re-invites a declined/revoked/expired invite
             (
               isTripOwner(tripId)
-              && incoming().acceptedByUid == existing().acceptedByUid
               && (
-                incoming().status == existing().status
-                || (existing().status == 'pending' && incoming().status == 'revoked')
+                (
+                  incoming().acceptedByUid == existing().acceptedByUid
+                  && incoming().expiresAt == existing().expiresAt
+                  && (
+                    incoming().status == existing().status
+                    || (existing().status == 'pending' && incoming().status == 'revoked')
+                  )
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'label', 'updatedAt'])
+                )
+                ||
+                (
+                  existing().kind == 'email'
+                  && (existing().status in ['declined', 'revoked'] || (existing().status == 'pending' && existing().expiresAt <= request.time))
+                  && incoming().status == 'pending'
+                  && incoming().acceptedByUid == ''
+                  && incoming().expiresAt > request.time
+                  && incoming().expiresAt <= request.time + duration.value(30, 'd')
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'label', 'acceptedByUid', 'expiresAt', 'updatedAt'])
+                )
               )
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'label', 'updatedAt'])
             )
             ||
             // Two-sided atomic invite redemption by invitee
@@ -1216,6 +1414,7 @@ service cloud.firestore {
               && existing().expiresAt > request.time
               && incoming().status == 'accepted'
               && incoming().acceptedByUid == request.auth.uid
+              && incoming().expiresAt == existing().expiresAt
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
               && (
                 existing().kind == 'phone'
@@ -1229,6 +1428,19 @@ service cloud.firestore {
               && !(request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids)
               && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
               && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.lastInviteId == inviteId
+            )
+            ||
+            // Invitee declines a pending email invite
+            (
+              existing().kind == 'email'
+              && existing().status == 'pending'
+              && existing().expiresAt > request.time
+              && existing().targetHash == emailInviteTargetHash(tripId, request.auth.token.email)
+              && inviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
+              && incoming().status == 'declined'
+              && incoming().acceptedByUid == existing().acceptedByUid
+              && incoming().expiresAt == existing().expiresAt
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             )
           );
 
@@ -1345,11 +1557,13 @@ service cloud.firestore {
         allow create: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
           && incoming().createdByUid == request.auth.uid
+          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
           && incoming().serverCreatedAt == request.time
           && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
           && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'serverCreatedAt'])
+          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
           && incoming().updatedAt >= existing().updatedAt
           && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
@@ -1361,11 +1575,13 @@ service cloud.firestore {
         allow create: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
           && incoming().createdByUid == request.auth.uid
+          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
           && incoming().serverCreatedAt == request.time
           && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
           && areImmutableFieldsUnchanged(['id', 'createdByUid', 'settledAt', 'serverCreatedAt'])
+          && (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid)
           && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
       }

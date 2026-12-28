@@ -57,6 +57,7 @@ export interface Traveler {
   uid?: string;
   color: string;
   isGuest: boolean;
+  isFormer?: boolean;
 }
 
 export interface TripLeg {
@@ -291,6 +292,7 @@ export interface ExpenseEntry {
   participants: ExpenseShare[];
   note?: string;
   createdByUid?: string;
+  updatedByUid?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -304,6 +306,7 @@ export interface SettlementEntry {
   note?: string;
   settledAt: number;
   createdByUid?: string;
+  updatedByUid?: string;
 }
 
 export interface CustomPackingItem {
@@ -590,6 +593,7 @@ export function sanitizeTravelers(raw: unknown): Traveler[] {
       ...(uid ? { uid } : {}),
       color,
       isGuest: Boolean(obj.isGuest ?? !uid),
+      ...(obj.isFormer === true ? { isFormer: true } : {}),
     });
   }
   return out.length ? out : [createTraveler('Me', 0, { id: 'tr_me', isGuest: false })];
@@ -684,6 +688,7 @@ export function sanitizeExpenseEntry(raw: unknown, maxDays = MAX_TRIP_DAYS): Exp
     participants,
     ...(obj.note ? { note: clampStr(obj.note, 260) } : {}),
     ...(obj.createdByUid ? { createdByUid: clampStr(obj.createdByUid, 128) } : {}),
+    ...(obj.updatedByUid ? { updatedByUid: clampStr(obj.updatedByUid, 128) } : {}),
     createdAt,
     updatedAt: Math.max(createdAt, rawUpdatedAt),
   };
@@ -706,6 +711,7 @@ export function sanitizeSettlementEntry(raw: unknown): SettlementEntry | null {
     ...(obj.note ? { note: clampStr(obj.note, 180) } : {}),
     settledAt: Number.isFinite(Number(obj.settledAt)) ? Number(obj.settledAt) : Date.now(),
     ...(obj.createdByUid ? { createdByUid: clampStr(obj.createdByUid, 128) } : {}),
+    ...(obj.updatedByUid ? { updatedByUid: clampStr(obj.updatedByUid, 128) } : {}),
   };
 }
 

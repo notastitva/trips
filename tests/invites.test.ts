@@ -8,11 +8,17 @@ import {
   buildPhoneInviteUrl,
   buildSmsInviteUrl,
   buildWhatsAppInviteUrl,
+  canReissueInvite,
+  canResendPendingInvite,
+  clearTripSentInviteDrafts,
   computeEmailInviteId,
   computeEmailInviteTargetHash,
+  computeInboxEmailHash,
   computePhoneInviteId,
   computePhoneInviteTargetHash,
   generateInviteSecretToken,
+  isInviteAlreadyActiveMember,
+  loadSentInviteDrafts,
   loadSuggestedEmails,
   maskEmail,
   maskPhone,
@@ -21,8 +27,11 @@ import {
   parseInviteFragment,
   parseJoinInput,
   parseJoinSearch,
+  removeSentInviteDraft,
   removeSuggestedEmail,
+  sanitizeInboxInviteDoc,
   sanitizeInviteDoc,
+  saveSentInviteDraft,
   saveSuggestedEmail,
 } from '../src/shared/invites.ts';
 
@@ -166,5 +175,88 @@ describe('invites (strict allowlist & zero-PII tokens)', () => {
     assert.deepEqual(loadSuggestedEmails(storage, 'uid_b'), []);
     removeSuggestedEmail(storage, 'uid_a', 'priya@gmail.com');
     assert.deepEqual(loadSuggestedEmails(storage, 'uid_a'), ['rohan@gmail.com']);
+  });
+
+  it('computes domain-separated inbox hashes and validates inbox invite docs', async () => {
+    const inboxHash = await computeInboxEmailHash('Friend@Gmail.com');
+    const tripHash = await computeEmailInviteTargetHash('GOA-123456789012', 'friend@gmail.com');
+    assert.match(inboxHash, INVITE_TOKEN_RE);
+    assert.notEqual(inboxHash, tripHash);
+
+    const card = sanitizeInboxInviteDoc('goa-123456789012', {
+      tripCode: 'GOA-123456789012',
+      inviteId: `e_${tripHash}`,
+      tripTitle: 'Goa Trip',
+      ownerDisplayName: 'Aman',
+      dateLabel: '10–14 Jan',
+      status: 'pending',
+      createdAt: 1000,
+      expiresAt: 9000,
+      updatedAt: 2000,
+    });
+    assert.ok(card);
+    assert.equal(card.status, 'pending');
+    assert.equal(
+      sanitizeInboxInviteDoc('GOA-123456789012', {
+        tripCode: 'GOA-123456789012',
+        inviteId: `p_${tripHash}`,
+        tripTitle: 'Goa',
+        ownerDisplayName: 'Aman',
+        status: 'pending',
+      }),
+      null
+    );
+  });
+
+  it('supports resend/reissue guards, active-member checks, and owner-scoped invite drafts', async () => {
+    const now = 5000;
+    const hash = await computeEmailInviteTargetHash('GOA-123456789012', 'friend@gmail.com');
+    const inviteId = `e_${hash}`;
+    const base = {
+      id: inviteId,
+      kind: 'email' as const,
+      targetHash: hash,
+      displayHint: 'fr•••@gmail.com',
+      label: '',
+      createdByUid: 'owner_1',
+      acceptedByUid: '',
+      createdAtMs: 1000,
+      expiresAtMs: 9000,
+    };
+    assert.equal(canResendPendingInvite({ ...base, status: 'pending' }, now), true);
+    assert.equal(canReissueInvite({ ...base, status: 'declined' }, now), true);
+    assert.equal(canReissueInvite({ ...base, status: 'revoked' }, now), true);
+    assert.equal(canReissueInvite({ ...base, status: 'pending', expiresAtMs: 4000 }, now), true);
+    assert.equal(canReissueInvite({ ...base, kind: 'phone', id: `p_${hash}`, status: 'revoked' }, now), false);
+    assert.equal(isInviteAlreadyActiveMember({ ...base, status: 'accepted', acceptedByUid: 'u2' }, ['owner_1', 'u2']), true);
+    assert.equal(isInviteAlreadyActiveMember({ ...base, status: 'accepted', acceptedByUid: 'u2' }, ['owner_1']), false);
+
+    const map = new Map<string, string>();
+    const storage = {
+      get: (k: string) => map.get(k) ?? null,
+      set: (k: string, v: string) => {
+        map.set(k, v);
+      },
+      remove: (k: string) => {
+        map.delete(k);
+      },
+    };
+    saveSentInviteDraft(storage, 'owner_1', 'GOA-123456789012', inviteId, {
+      email: 'Friend@Gmail.com',
+      inboxHash: hash,
+      emailSent: true,
+      savedAtMs: now,
+    });
+    assert.equal(loadSentInviteDrafts(storage, 'owner_1', 'GOA-123456789012')[inviteId]?.email, 'friend@gmail.com');
+    assert.deepEqual(loadSentInviteDrafts(storage, 'owner_2', 'GOA-123456789012'), {});
+    removeSentInviteDraft(storage, 'owner_1', 'GOA-123456789012', inviteId);
+    assert.deepEqual(loadSentInviteDrafts(storage, 'owner_1', 'GOA-123456789012'), {});
+    saveSentInviteDraft(storage, 'owner_1', 'GOA-123456789012', inviteId, {
+      email: 'friend@gmail.com',
+      inboxHash: hash,
+      savedAtMs: now,
+    });
+    clearTripSentInviteDrafts(storage, 'owner_1', 'GOA-123456789012');
+    assert.deepEqual(loadSentInviteDrafts(storage, 'owner_1', 'GOA-123456789012'), {});
   });
 });

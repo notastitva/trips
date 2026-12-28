@@ -2,7 +2,7 @@
 
 Trip Pocket Guide is designed for private group travel planning with minimal PII storage, strict server-enforced Firestore Security Rules, and zero paid SMS infrastructure.
 
-> **Prototype Review Notice:** The Firestore Security Rules (`firestore.rules`) are hardened prototype rules audited independently at **4/5** (zero Critical or Major findings). Always review, re-verify after changes, and test with real accounts before sharing broadly.
+> **Prototype Review Notice:** Live ruleset `f50268e0-7e8c-4c95-8a18-f864728624e1` (deployed on `trip-pocket-guide-db`, succeeding `c07678d1-9b92-4824-91c6-742d18cd5304`) covers Phase 1/2 collaboration (`/emailInboxes/`, `declined`/re-invite states, Action 5 ownership transfer, and `updatedByUid` attribution) and has been independently audited with **zero Critical, zero Major, and zero new Moderate findings** (residual **3/5** solely due to pure-Rules SHA-256 non-invertibility on `/emailInboxes/` without Admin SDK on Starter Tier).
 
 ---
 
@@ -13,8 +13,8 @@ Trip Pocket Guide is designed for private group travel planning with minimal PII
 | **Strict identity verification** | Only verified Google Sign-In accounts (`email_verified == true` and `sign_in_provider == 'google.com'`) can read or write any cloud document. |
 | **Zero open join-by-code** | Knowing a trip code or scanning a QR never grants access. Every join requires redeeming an owner-issued, unexpired, single-use invite atomically. |
 | **Contact-number invites without SMS billing** | Avoids Firebase Blaze/SMS OTP fees and SMS-pumping risk by issuing a 256-bit CSPRNG fragment link (`#invite=...`) shared via WhatsApp or SMS; the recipient signs in with Google to redeem it once. |
-| **Zero raw email/phone PII in Firestore** | Invite records store only domain-separated SHA-256 hashes and masked display hints (`pr•••@gmail.com`, `+91 ••••••3210`). |
-| **No orphaned data hijacks** | Deleting a solo-owned trip removes all subcollections first and atomically creates a non-readable `/deletedTrips/{tripId}` tombstone so the code can never be recreated. |
+| **Zero raw email/phone PII in Firestore** | Invite records and `/emailInboxes/` cards store only domain-separated SHA-256 hashes and masked display hints (`pr•••@gmail.com`, `+91 ••••••3210`). |
+| **No orphaned data hijacks** | Deleting a solo-owned trip removes known inbox cards and all subcollections first and atomically creates a non-readable `/deletedTrips/{tripId}` tombstone so the code can never be recreated. |
 | **Offline docs stay local** | Boarding passes, IDs, tickets, and PDFs live exclusively in browser IndexedDB (`docVault.ts`) — never uploaded to Firestore or serialized into JSON backups. |
 
 ---
@@ -35,10 +35,10 @@ sequenceDiagram
     participant Guest as Invitee (Google)
 
     alt Google Email Invite
-        Owner->>FS: Create /trips/{code}/invites/e_{sha256(code:email)} (status: pending, exp <= 30d)
-        Owner-->>Guest: Share trip code or ?join={code} link/QR
-        Guest->>FS: writeBatch: mark invite accepted + append uid to memberUids & lastInviteId
-        FS-->>FS: Verify hashing.sha256(code:token.email.lower()) matches + get()/getAfter() both sides
+        Owner->>FS: writeBatch: /trips/{code}/invites/e_{sha256(code:email)} + /emailInboxes/{sha256('tpg-inbox-v1:' + email)}/invites/{code}
+        Owner-->>Guest: Optional Brevo email via POST /api/invite-email (or mailto: fallback) + In-App Inbox
+        Guest->>FS: writeBatch: mark invite & inbox accepted + append uid to memberUids & lastInviteId
+        FS-->>FS: Verify hashing.sha256(code:token.email.lower()) matches + get()/getAfter() all sides
     else Contact-Number Private Link
         Owner->>Owner: Generate 256-bit CSPRNG secretToken in browser
         Owner->>FS: Create /trips/{code}/invites/p_{sha256(code:phone:token)} (no raw phone/token)
@@ -63,19 +63,22 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 | Path | `get` | `list` | `create` | `update` | `delete` |
 | --- | --- | --- | --- | --- | --- |
 | `/users/{userId}` | Self (verified Google) | Denied | Self, validated profile, `createdAt == updatedAt == request.time` | Self, immutable `uid`/`createdAt`, `updatedAt == request.time` | Self |
-| `/trips/{tripId}` | Verified member, not tombstoned | Denied | Verified Google, sole member `[uid]`, not in `/deletedTrips` | Verified Google via strict Actions 1–4 (see below) | Owner only, atomic tombstone created in `/deletedTrips/{tripId}` |
+| `/emailInboxes/{emailHash}` | Denied | Denied | Denied | Denied | Denied |
+| `/emailInboxes/{emailHash}/invites/{tripCode}` | Email hash owner only | Email hash owner only | Trip owner (trip-bound metadata + atomic pending email invite) | Owner (atomic revoke / email-only re-invite) **or** email owner (atomic accept / decline) | Email owner (dismiss) or trip owner (cleanup) |
+| `/trips/{tripId}` | Verified member, not tombstoned | Denied | Verified Google, sole member `[uid]`, not in `/deletedTrips` | Verified Google via strict Actions 1–5 (see below) | Owner only, atomic tombstone created in `/deletedTrips/{tripId}` |
 | `/deletedTrips/{tripId}` | Denied | Denied | Owner only, atomic with deleting `/trips/{tripId}` | Denied | Denied |
-| `/trips/{tripId}/invites/{inviteId}` | Owner, email-hash match (active pending or member, non-deleted trip), or `acceptedByUid` (active member, non-deleted trip) | Owner only | Owner only, `pending`, `acceptedByUid == ''`, `expiresAt <= +30d` | Owner revoke/label edit **or** atomic single-use invite redemption (not tombstoned) | Owner only |
+| `/trips/{tripId}/invites/{inviteId}` | Owner, email-hash match (active pending or member, non-deleted trip), or `acceptedByUid` (active member, non-deleted trip) | Owner only | Owner only, `pending`, `acceptedByUid == ''`, `expiresAt <= +30d` | Owner revoke/label/email-only re-invite, invitee atomic decline (email), **or** atomic single-use redemption | Owner only |
 | `/trips/{tripId}/meta/{docId}` (`plan`, `progress`) | Verified member (legacy docs readable) | Denied | Verified member **or** atomic creator-init batch (`!exists(trips) && existsAfter(trips)`) with strict scalar schema | `plan`: immutable `id`/`createdAt`, monotonic `updatedAt >= createdAt`, ISO dates & digits-only buffer (one-way bypass only for legacy `planPayload`); `progress`: strict schema & digits-only `cashBuffer` | Owner only |
 | `/trips/{tripId}/{planEntries,planStops,stopNotes,wallet,customStops,customPacking,progressFlags}/{docId}` | Verified member | Verified member | Verified member, strict per-item schema, trimmed non-blank strings & size bounds | Same as `create` (`kind` immutable on `planEntries`/`progressFlags`) | Verified member |
-| `/trips/{tripId}/expenses/{expenseId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, `updatedAt >= createdAt`, `serverCreatedAt`/`serverUpdatedAt == request.time` | Verified member, immutable `id`/`createdByUid`/`createdAt`/`serverCreatedAt`, monotonic `updatedAt >= createdAt`, `serverUpdatedAt == request.time` | Verified member |
-| `/trips/{tripId}/settlements/{settlementId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, `from != to`, valid epoch ms, `serverCreatedAt`/`serverUpdatedAt == request.time` | Verified member, immutable `id`/`createdByUid`/`settledAt`/`serverCreatedAt`, monotonic `updatedAt`, `serverUpdatedAt == request.time` | Verified member |
+| `/trips/{tripId}/expenses/{expenseId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, optional `updatedByUid == uid`, `updatedAt >= createdAt`, server timestamps | Verified member, immutable `id`/`createdByUid`/`createdAt`/`serverCreatedAt`, optional `updatedByUid == uid`, monotonic `updatedAt >= createdAt` | Verified member |
+| `/trips/{tripId}/settlements/{settlementId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, optional `updatedByUid == uid`, `from != to`, server timestamps | Verified member, immutable `id`/`createdByUid`/`settledAt`/`serverCreatedAt`, optional `updatedByUid == uid` | Verified member |
 
 ### Trip Update Actions (`/trips/{tripId}`)
-- **Action 1 (Member Edit):** Existing member updates `title`, `dateLabel`, `legsSummary`, `totalDays`, `travelerCount`, or **only their own** `memberProfiles[request.auth.uid]` entry (`displayName` 1..80, hex `color`).
-- **Action 2 (Invite-Only Join):** Non-member joins up to the 12-member cap via `.toSet().union(...)`, writing only their own `memberProfiles[uid]` entry and referencing an unexpired `pending` invite doc transitioning atomically to `accepted` (`acceptedByUid == uid`).
-- **Action 3 (Leave):** Non-owner removes their own UID via `.toSet().difference(...)` and **must delete** their own `memberProfiles[uid]` entry (`!(uid in incoming().memberProfiles)`).
-- **Action 4 (Owner Remove):** Owner removes a non-owner member (keeping `ownerUid` in `memberUids`) and may remove at most the corresponding UID key from `memberProfiles`.
+- **Action 1 (Member Edit):** Existing member updates `title`, `dateLabel`, `legsSummary`, `totalDays`, `travelerCount`, or **only their own** `memberProfiles[request.auth.uid]` entry (`displayName` 1..80, hex `color`); `ownerUid` unchanged.
+- **Action 2 (Invite-Only Join):** Non-member joins up to the 12-member cap via `.toSet().union(...)`, writing only their own `memberProfiles[uid]` entry and referencing an unexpired `pending` invite doc transitioning atomically to `accepted` (`acceptedByUid == uid`); `ownerUid` unchanged.
+- **Action 3 (Leave):** Non-owner removes their own UID via `.toSet().difference(...)` and **must delete** their own `memberProfiles[uid]` entry (`!(uid in incoming().memberProfiles)`); `ownerUid` unchanged.
+- **Action 4 (Owner Remove):** Owner removes a non-owner member (keeping `ownerUid` in `memberUids`) and may remove at most the corresponding UID key from `memberProfiles`; `ownerUid` unchanged.
+- **Action 5 (Transfer Ownership):** Current owner transfers `ownerUid` to a different existing member in `memberUids`, keeping `memberUids` unchanged (`affectedKeys().hasOnly(['ownerUid', 'updatedBy', 'updatedAt'])`).
 
 ### Data Hygiene & Bounds
 - `rules_version = '2';` with **zero ternary (`? :`) operators** and **zero backslash escapes**.

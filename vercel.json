@@ -7,6 +7,9 @@
     },
     "api/report.ts": {
       "maxDuration": 10
+    },
+    "api/invite-email.ts": {
+      "maxDuration": 10
     }
   },
   "rewrites": [

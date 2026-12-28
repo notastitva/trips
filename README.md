@@ -24,14 +24,18 @@ A calm, private, offline-first Progressive Web App (PWA) for planning single- an
   - **Two Zero-PII Invite Methods:**
     - **Google Email Allowlist (with local suggested emails + free `mailto:`):** Stores only a domain-separated SHA-256 hash (`e_<sha256(tripCode:email)>`) and a masked hint (`pr•••@gmail.com`). Locally remembered suggested emails (`<datalist>` + quick-add chips) stay strictly in your browser per `ownerUid`. Pending requests include one-tap **Email** (`mailto:`) and **Link** buttons.
     - **Contact Number Private Link:** Mints a **single-use, 7-day expiring, 256-bit CSPRNG link** placed in the URL fragment (`#invite=<CODE>.<TOKEN>`) with one-tap **WhatsApp**, **SMS**, and **Copy Link** share buttons. Neither the raw phone number nor the secret token is stored in Firestore; the recipient opens the link and signs in with Google to redeem it atomically.
-  - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe flat subcollections (`meta/plan`, `meta/progress`, `planEntries`, `planStops`, `stopNotes`, `wallet`, `customStops`, `customPacking`, `progressFlags`, `expenses`, `settlements`). Only the owner can create/revoke/delete invites, remove members, or delete the trip space. Clearing expenses/settlements in the Reset modal also clears cloud subcollections when synced.
-  - **Resilient Sign-In & Joining:** Preloads Firebase Auth for popup-friendly Google Sign-In, shows clear inline errors, offers a **Use Redirect Sign-In Instead** fallback (preserving pending single-use invites in short-lived `sessionStorage` across reloads), and lets you paste bare trip codes or full `?join=` / `#invite=` links directly in the Join box. Clicking **Next →** in **Paste Text Only** mode auto-parses pasted text if you haven't clicked **Build from Text** yet.
-  - **Permanent Deletion Tombstones:** Deleting a solo-owned trip wipes all subcollections first and atomically records a non-readable tombstone under `/deletedTrips/{tripId}` so old codes can never be recreated or hijacked. Local trip removal uses two-tap inline confirmation.
+  - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe flat subcollections (`meta/plan`, `meta/progress`, `planEntries`, `planStops`, `stopNotes`, `wallet`, `customStops`, `customPacking`, `progressFlags`, `expenses`, `settlements`). Only the owner can send/revoke/re-invite/delete invites, remove members (marking them **Former** to preserve historical *Who Paid What* math), transfer ownership (**Make Owner**), or delete a solo trip space.
+  - **Automated Invite Emails + In-App Inbox (Free Tier):**
+    - **`POST /api/invite-email` (Brevo Free Tier):** Optional serverless endpoint (300 emails/day free, single verified sender, no custom domain needed). Verifies the caller's Firebase ID token (`RS256`), checks ownership and active pending status in Firestore, enforces an explicit HTTPS origin allowlist, and falls back gracefully to persistent local **`Email` (`mailto:`)** and **Link** buttons when unconfigured.
+    - **In-App "Invitations for You" Inbox:** Privacy-safe `/emailInboxes/{emailHash}/invites/{tripCode}` cards let invitees see pending invites inside the app header (`Invites (N)`), Group modal, and Trip Switcher with one-tap **Accept** or **Decline** — zero raw emails stored in Firestore.
+    - **Unified Manage Trip Members & Trip Switcher Recovery:** One invite bar with **Pending Requests**, **Past & Responded** (`Resend` / `Re-invite` / `Revoke` / `× Delete`), **Active Members** (two-tap `Make Owner` & `Remove`), **Recent Activity** feed with `updatedByUid` attribution, live join/decline toasts, and **Synced Cloud Trips** recovery in Trip Switcher across devices.
+  - **Resilient Sign-In & Joining:** Preloads Firebase Auth for popup-friendly Google Sign-In, shows clear inline errors, gates **Use Redirect Sign-In Instead** behind `VITE_SAME_ORIGIN_AUTH=true`, and lets you paste bare trip codes or full `?join=` / `#invite=` links directly in the Join box. Clicking **Next →** in **Paste Text Only** mode auto-parses pasted text if you haven't clicked **Build from Text** yet.
+  - **Permanent Deletion Tombstones:** Deleting a solo-owned trip wipes known inbox pointers and all subcollections first and atomically records a non-readable tombstone under `/deletedTrips/{tripId}` so old codes can never be recreated or hijacked. On multi-member trips, the owner's leave button is labeled **Disconnect Device** until ownership is transferred.
   - Full `.json` backup/restore and offline-first caching included.
 - **Privacy-Safe Error Handling & Observability (Free Tier):**
   - Global `error` / `unhandledrejection` handlers plus auth, Firestore, SDK-load, and service-worker error capture via [`src/shared/telemetry.ts`](src/shared/telemetry.ts).
   - PII-scrubbed 30-entry `sessionStorage` diagnostic ring buffer with one-tap **Copy Diagnostic Log** under the header `⋯` (**Options**) menu.
-  - Hardened `POST /api/report` receiver for rate-limited client errors and browser CSP violation reports (`report-uri /api/report`), structured single-line JSON logs on `POST /api/ai` (never logging prompts, files, or keys), and low-cardinality `@vercel/functions` Custom Metrics (`ai.request`, `ai.duration_ms`, `client.report`, `csp.violation`).
+  - Hardened `POST /api/report` receiver for rate-limited client errors and browser CSP violation reports (`report-uri /api/report`), structured single-line JSON logs on `POST /api/ai` and `POST /api/invite-email` (never logging prompts, files, raw emails, or keys), and low-cardinality `@vercel/functions` Custom Metrics (`ai.request`, `ai.duration_ms`, `invite.email`, `client.report`, `csp.violation`).
 
 ## Security
 
@@ -53,7 +57,11 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Optional | Enables ticket/permit scanning, receipt parsing, text-to-trip AI extraction, and AI itinerary generation via `POST /api/ai` |
 | `GEMINI_MODEL` | Optional | Overrides the default Gemini model (`gemini-4-hydrogen`) |
-| `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai` and app reports to `POST /api/report` |
+| `BREVO_API_KEY` | Optional | Enables automated invite emails via Brevo free tier (`POST /api/invite-email`; falls back to `mailto:` + Copy Link when unset) |
+| `INVITE_FROM_EMAIL` | Optional | Verified sender email address in Brevo (required when `BREVO_API_KEY` is set) |
+| `INVITE_FROM_NAME` | Optional | Sender display name for invite emails (default: `Trip Pocket Guide`) |
+| `ALLOWED_APP_ORIGINS` | Optional | Comma-separated exact HTTPS origins allowed inside invite email links (defaults to the production Vercel domains) |
+| `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai`, `POST /api/invite-email`, and app reports to `POST /api/report` |
 | `VITE_SAME_ORIGIN_AUTH` | Optional | Set to `true` **after** adding `https://<your-domain>/__/auth/handler` to Google Cloud OAuth Authorized Redirect URIs to enable first-party same-origin `signInWithRedirect` via the `vercel.json` `/__/auth/` proxy |
 | `APP_URL` | Optional | Public URL where the app is hosted |
 
@@ -66,8 +74,8 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 79 unit tests (`tests/*.test.ts`, including `firestoreSubcollections`, `authHelpers`, `invites`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
-| `npm run test:rules` | Run 10 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
+| `npm test` | Run 88 unit tests (`tests/*.test.ts`, including `inviteEmail`, `firestoreSubcollections`, `authHelpers`, `invites`, `splits`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
+| `npm run test:rules` | Run 12 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
 
@@ -82,7 +90,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 3. In **Firebase Console → Authentication → Settings → Authorized domains**, ensure your production domain (`trips-one-brown.vercel.app`) and `localhost` (for local testing) are listed — without protocol or port.
 4. For **same-origin `signInWithRedirect`** on browsers that partition third-party storage (Chrome 115+, Safari 16.1+, Firefox 109+): add `https://<your-domain>/__/auth/handler` to your Web OAuth 2.0 Client ID's **Authorized redirect URIs** in Google Cloud Console (`APIs & Services → Credentials`), then set `VITE_SAME_ORIGIN_AUTH=true` in Vercel and redeploy (`vercel.json` already proxies `/__/auth/` and `/__/firebase/` transparently, and `public/sw.js` bypasses `/__/`).
 5. Restrict browser Firebase API keys in Google Cloud Console by **HTTP referrer** (production domain + `localhost`).
-6. On Vercel, set `GEMINI_API_KEY` (if using AI) and `ALLOWED_ORIGINS` to your exact HTTPS origin (e.g. `https://trips-one-brown.vercel.app`).
+6. On Vercel, set `GEMINI_API_KEY` (if using AI), `BREVO_API_KEY` + `INVITE_FROM_EMAIL` (if using automated invite emails), and `ALLOWED_ORIGINS` to your exact HTTPS origin (e.g. `https://trips-one-brown.vercel.app`).
 
 ## Project Structure
 
@@ -90,9 +98,10 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 api/
   ai.ts                  # Hardened POST /api/ai handler (5 allowed modes incl. text_to_trip, structured logs, metrics)
   health.ts              # Minimal { ok, aiConfigured } health probe
+  invite-email.ts        # Hardened POST /api/invite-email Brevo sender (RS256 token check, origin allowlist, PII-free logs)
   report.ts              # Hardened POST /api/report receiver for PII-scrubbed client errors & CSP violation reports
 src/
-  firebaseCloud.ts       # Lazy-loaded Google Auth, invite management, batched create, atomic sync & tombstones
+  firebaseCloud.ts       # Lazy-loaded Google Auth, invite/inbox sync, ownership transfer, cloud recovery & tombstones
   main.ts                # App controller, tabs, modals, auto-sync, invite UI & offline state
   qrSync.ts              # Invite-only QR SVG generator
   ui/

@@ -17,6 +17,7 @@ export interface TravelerBalance {
   name: string;
   color: string;
   isGuest: boolean;
+  isFormer?: boolean;
   totalPaid: number;
   totalShare: number;
   settledOut: number;
@@ -77,7 +78,8 @@ export function resolveExpensePayers(expense: ExpenseEntry, travelers: Traveler[
 
   if (!cleaned.length) {
     if (!travelers.length || total <= 0) return [];
-    return [{ travelerId: travelers[0].id, amount: total }];
+    const fallback = travelers.find((t) => !t.isFormer) || travelers[0];
+    return [{ travelerId: fallback.id, amount: total }];
   }
 
   // If single payer is listed with amount 0 or mismatched total, normalize cleanly
@@ -95,10 +97,17 @@ export function resolveExpenseShares(expense: ExpenseEntry, travelers: Traveler[
   const validIds = new Set(travelers.map((t) => t.id));
   const mode: SplitMode = expense.splitMode || 'equal';
   const rawParticipants = (expense.participants || []).filter((p) => validIds.has(p.travelerId));
+  const activeTravelers = travelers.filter((t) => !t.isFormer);
+  const defaultPool = activeTravelers.length ? activeTravelers : travelers;
 
   if (mode === 'equal') {
-    const alloc = distributeInteger(total, travelers.map(() => 1));
-    return travelers.map((t, i) => ({ travelerId: t.id, amount: alloc[i] }));
+    if (rawParticipants.length) {
+      const targetIds = Array.from(new Set(rawParticipants.map((p) => p.travelerId)));
+      const alloc = distributeInteger(total, targetIds.map(() => 1));
+      return targetIds.map((travelerId, i) => ({ travelerId, amount: alloc[i] }));
+    }
+    const alloc = distributeInteger(total, defaultPool.map(() => 1));
+    return defaultPool.map((t, i) => ({ travelerId: t.id, amount: alloc[i] }));
   }
 
   if (mode === 'selected') {
@@ -182,6 +191,7 @@ export function computeTravelerBalances(
       name: t.name,
       color: t.color,
       isGuest: t.isGuest,
+      ...(t.isFormer ? { isFormer: true } : {}),
       totalPaid: 0,
       totalShare: 0,
       settledOut: 0,
@@ -307,7 +317,8 @@ export function formatBalancesShareText(
         : b.netBalance < 0
           ? `owes ${formatINR(-b.netBalance)}`
           : 'settled up';
-    lines.push(`• ${b.name}: Paid ${formatINR(b.totalPaid)} · Share ${formatINR(b.totalShare)} (${status})`);
+    const nameLabel = b.isFormer ? `${b.name} (Former)` : b.name;
+    lines.push(`• ${nameLabel}: Paid ${formatINR(b.totalPaid)} · Share ${formatINR(b.totalShare)} (${status})`);
   }
 
   lines.push('');

@@ -117,4 +117,26 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /match \/planEntries\/\{entryId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind'\]\)/);
     assert.match(rules, /match \/progressFlags\/\{flagId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind'\]\)/);
   });
+
+  it('protects /emailInboxes with trip-bound metadata, two-sided revoke/accept/decline, and email-only re-invite', () => {
+    assert.match(rules, /function inboxEmailHash\(email\)/);
+    assert.ok(rules.includes("hashing.sha256('tpg-inbox-v1:' + email.lower())"));
+    assert.match(rules, /match \/emailInboxes\/\{emailHash\}/);
+    assert.match(rules, /allow get, list, create, update, delete: if false;/);
+    assert.match(rules, /incoming\(\)\.tripTitle == get\(\/databases\/\$\(database\)\/documents\/trips\/\$\(tripCode\)\)\.data\.title/);
+    assert.match(rules, /incoming\(\)\.ownerDisplayName == get\(\/databases\/\$\(database\)\/documents\/trips\/\$\(tripCode\)\)\.data\.memberProfiles\[request\.auth\.uid\]\.displayName/);
+    assert.match(rules, /data\.status == 'revoked'/);
+    assert.match(rules, /data\.status == 'declined'/);
+    assert.match(rules, /existing\(\)\.kind == 'email'[\s\S]*?existing\(\)\.status in \['declined', 'revoked'\]/);
+  });
+
+  it('supports owner-only ownership transfer and unforgeable optional updatedByUid attribution', () => {
+    assert.match(rules, /incoming\(\)\.ownerUid != existing\(\)\.ownerUid/);
+    assert.match(rules, /incoming\(\)\.ownerUid in existing\(\)\.memberUids/);
+    assert.match(rules, /incoming\(\)\.memberUids == existing\(\)\.memberUids/);
+    assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['ownerUid', 'updatedBy', 'updatedAt'\]\)/);
+    assert.match(rules, /!?\('updatedByUid' in incoming\(\)\) \|\| incoming\(\)\.updatedByUid == request\.auth\.uid/);
+    const updatedByChecks = rules.match(/updatedByUid/g) || [];
+    assert.ok(updatedByChecks.length >= 6);
+  });
 });

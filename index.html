@@ -583,6 +583,12 @@
             <button type="button" class="btn btn-sm" data-app-action="cloud-sign-out">Sign Out</button>
           </div>
           <p class="cloud-status-msg" id="cloud-status-text" role="status" aria-live="polite"></p>
+
+          <div class="cloud-invites-section is-hidden" id="cloud-incoming-invites-section">
+            <p class="cloud-code-label">Invitations for You</p>
+            <div id="cloud-incoming-invites-list" class="member-list mt-xs"></div>
+          </div>
+
           <button type="button" class="btn btn-teal w-full mt-sm" id="btn-cloud-publish" data-app-action="cloud-publish-trip">Share Active Trip Live</button>
 
           <div class="cloud-code-box is-hidden" id="cloud-code-box">
@@ -601,19 +607,21 @@
           </div>
 
           <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
-            <p class="cloud-code-label">Invite Collaborators (Owner Only)</p>
+            <p class="cloud-code-label">Manage Trip Members</p>
             <div class="invite-mode-tabs" role="tablist" aria-label="Invite method">
               <button type="button" class="invite-mode-tab is-active" role="tab" aria-selected="true" id="tab-invite-email" data-app-action="invite-mode" data-mode="email">Google Email</button>
-              <button type="button" class="invite-mode-tab" role="tab" aria-selected="false" id="tab-invite-phone" data-app-action="invite-mode" data-mode="phone">Contact Number</button>
+              <button type="button" class="invite-mode-tab" role="tab" aria-selected="false" id="tab-invite-phone" data-app-action="invite-mode" data-mode="phone">Contact Link</button>
             </div>
 
             <form class="cloud-invite-form" id="cloud-invite-email-form" data-cloud-invite-email-form novalidate>
               <label for="cloud-invite-email-input" class="sr-only">Google email address</label>
-              <input type="email" id="cloud-invite-email-input" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="off" aria-invalid="false" data-error="cloud-invite-error" required />
+              <input type="email" id="cloud-invite-email-input" list="group-suggested-emails" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="email" aria-invalid="false" data-error="cloud-invite-error" required />
+              <datalist id="group-suggested-emails"></datalist>
               <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
               <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
-              <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Allow</button>
+              <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Send Invite</button>
             </form>
+            <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
 
             <form class="cloud-invite-form is-hidden" id="cloud-invite-phone-form" data-cloud-invite-phone-form novalidate>
               <label for="cloud-invite-phone-input" class="sr-only">Contact number</label>
@@ -623,7 +631,7 @@
               <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-phone">Create Link</button>
             </form>
 
-            <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Only this verified Google email can join with the trip code. Raw emails are hashed before saving.</p>
+            <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Sends an invite request to their in-app inbox (and email when configured). Raw emails are hashed before saving.</p>
             <p class="cloud-invite-error is-hidden" id="cloud-invite-error" role="alert"></p>
 
             <div class="cloud-phone-share-box is-hidden" id="cloud-phone-share-box">
@@ -643,7 +651,7 @@
 
           <form class="cloud-join-form" data-cloud-join-form novalidate>
             <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
-            <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code or paste invite link…" maxlength="320" autocomplete="off" aria-invalid="false" />
+            <input type="text" id="cloud-join-input" class="text-input" placeholder="Have a trip code or invite link?" maxlength="320" autocomplete="off" aria-invalid="false" />
             <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
           </form>
           <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
@@ -655,16 +663,16 @@
       </div>
 
       <div class="upgrade-modal-section" id="cloud-travelers-section">
-        <p class="cloud-code-label">Who Is Going (Verified Google Accounts)</p>
-        <p class="cloud-helper-note m-0 mt-xs">Only verified Google accounts join the trip. Add friends by email — they stay <strong>Pending</strong> until they confirm and join.</p>
+        <p class="cloud-code-label">Trip Expense Roster</p>
+        <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
         <div id="cloud-travelers-root" class="member-list mt-sm"></div>
-        <form class="wizard-add-traveler-row mt-sm" data-add-traveler-form novalidate>
-          <input id="group-new-traveler-email" type="email" list="group-suggested-emails" class="text-input" maxlength="320" autocomplete="email" placeholder="Invite by Google email (e.g., friend@gmail.com)…" />
-          <datalist id="group-suggested-emails"></datalist>
-          <button type="submit" class="btn btn-sm btn-teal">Send Invite</button>
-        </form>
-        <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
-        <p class="wizard-field-error is-hidden" id="group-traveler-error" role="alert"></p>
+      </div>
+
+      <div class="upgrade-modal-section is-hidden" id="cloud-activity-section">
+        <details class="cloud-activity-details">
+          <summary class="cloud-code-label" style="cursor:pointer;">Recent Activity</summary>
+          <div id="cloud-activity-list" class="member-list mt-xs"></div>
+        </details>
       </div>
 
       <div class="upgrade-modal-section">

@@ -1,7 +1,7 @@
 import { TRIP_CODE_RE, normalizeTripCode } from './stateSchema.ts';
 
 export type InviteKind = 'email' | 'phone';
-export type InviteStatus = 'pending' | 'accepted' | 'revoked';
+export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
 
 export const INVITE_ID_RE = /^[ep]_[a-f0-9]{64}$/;
 export const INVITE_TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -12,6 +12,8 @@ export const INVITE_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const MAX_PENDING_INVITES = 30;
 export const MAX_GROUP_MEMBERS = 12;
 export const SUGGESTED_EMAILS_KEY_PREFIX = 'tpg_suggested_emails_v1_';
+export const SENT_INVITE_DRAFTS_KEY_PREFIX = 'tpg_invite_drafts_v1_';
+export const INBOX_EMAIL_HASH_PREFIX = 'tpg-inbox-v1:';
 
 export interface TripInviteRecord {
   id: string;
@@ -24,6 +26,25 @@ export interface TripInviteRecord {
   acceptedByUid: string;
   createdAtMs: number;
   expiresAtMs: number;
+}
+
+export interface InboxInviteRecord {
+  tripCode: string;
+  inviteId: string;
+  tripTitle: string;
+  ownerDisplayName: string;
+  dateLabel: string;
+  status: InviteStatus;
+  createdAtMs: number;
+  expiresAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface SentInviteDraft {
+  email: string;
+  inboxHash: string;
+  emailSent?: boolean;
+  savedAtMs: number;
 }
 
 export interface PendingInvitePayload {
@@ -126,6 +147,17 @@ export async function computeEmailInviteTargetHash(tripCode: string, email: stri
 export async function computeEmailInviteId(tripCode: string, email: string): Promise<string> {
   const hash = await computeEmailInviteTargetHash(tripCode, email);
   return `e_${hash}`;
+}
+
+/**
+ * Domain-separated global inbox email hash matching Firestore Rules
+ * `hashing.sha256('tpg-inbox-v1:' + email.lower()).toHexString().lower()`.
+ * Distinct prefix from per-trip `e_<sha256(tripCode:email)>`.
+ */
+export async function computeInboxEmailHash(email: string): Promise<string> {
+  const norm = normalizeInviteEmail(email);
+  if (!norm) throw new Error('Enter a valid Google email address.');
+  return sha256Hex(`${INBOX_EMAIL_HASH_PREFIX}${norm}`);
 }
 
 /**
@@ -301,7 +333,9 @@ export function sanitizeInviteDoc(id: string, raw: unknown): TripInviteRecord | 
   const d = raw as Record<string, unknown>;
   const kind: InviteKind | null = d.kind === 'email' || d.kind === 'phone' ? d.kind : null;
   const status: InviteStatus | null =
-    d.status === 'pending' || d.status === 'accepted' || d.status === 'revoked' ? d.status : null;
+    d.status === 'pending' || d.status === 'accepted' || d.status === 'declined' || d.status === 'revoked'
+      ? d.status
+      : null;
   if (!kind || !status) return null;
   if (typeof d.targetHash !== 'string' || !INVITE_TOKEN_RE.test(d.targetHash)) return null;
   if (id !== `${kind === 'email' ? 'e' : 'p'}_${d.targetHash}`) return null;
@@ -320,9 +354,54 @@ export function sanitizeInviteDoc(id: string, raw: unknown): TripInviteRecord | 
   };
 }
 
+export function sanitizeInboxInviteDoc(tripCode: string, raw: unknown): InboxInviteRecord | null {
+  const cleanCode = normalizeTripCode(tripCode);
+  if (!TRIP_CODE_RE.test(cleanCode) || !raw || typeof raw !== 'object') return null;
+  const d = raw as Record<string, unknown>;
+  if (normalizeTripCode(typeof d.tripCode === 'string' ? d.tripCode : '') !== cleanCode) return null;
+  const inviteId = typeof d.inviteId === 'string' ? d.inviteId : '';
+  if (!/^e_[a-f0-9]{64}$/.test(inviteId)) return null;
+  const status: InviteStatus | null =
+    d.status === 'pending' || d.status === 'accepted' || d.status === 'declined' || d.status === 'revoked'
+      ? d.status
+      : null;
+  if (!status) return null;
+  const tripTitle = typeof d.tripTitle === 'string' ? d.tripTitle.trim().slice(0, 100) : '';
+  const ownerDisplayName = typeof d.ownerDisplayName === 'string' ? d.ownerDisplayName.trim().slice(0, 80) : '';
+  if (!tripTitle || !ownerDisplayName) return null;
+  return {
+    tripCode: cleanCode,
+    inviteId,
+    tripTitle,
+    ownerDisplayName,
+    dateLabel: typeof d.dateLabel === 'string' ? d.dateLabel.trim().slice(0, 80) : '',
+    status,
+    createdAtMs: toMs(d.createdAt),
+    expiresAtMs: toMs(d.expiresAt),
+    updatedAtMs: toMs(d.updatedAt),
+  };
+}
+
+export function canResendPendingInvite(inv: TripInviteRecord, nowMs = Date.now()): boolean {
+  if (inv.kind !== 'email') return false;
+  if (inv.status === 'pending' && inv.expiresAtMs > nowMs) return true;
+  return false;
+}
+
+export function canReissueInvite(inv: TripInviteRecord, nowMs = Date.now()): boolean {
+  if (inv.kind !== 'email') return false;
+  if (inv.status === 'declined' || inv.status === 'revoked') return true;
+  return inv.status === 'pending' && inv.expiresAtMs > 0 && inv.expiresAtMs <= nowMs;
+}
+
+export function isInviteAlreadyActiveMember(inv: TripInviteRecord | undefined, memberUids: string[]): boolean {
+  if (!inv || inv.status !== 'accepted' || !inv.acceptedByUid) return false;
+  return memberUids.includes(inv.acceptedByUid);
+}
+
 /**
  * Builds a free mailto: invite request URL so organizers can email a pending
- * Google invite directly from their mail app (zero paid SMTP backend required).
+ * Google invite directly from their mail app (fallback when automated SMTP/API is unset).
  */
 export function buildEmailInviteMailtoUrl(
   email: string,
@@ -339,6 +418,7 @@ export function buildEmailInviteMailtoUrl(
     `You're invited to join "${cleanTitle}" on Trip Pocket Guide.\n\n` +
     `Open this link and sign in with this exact Google account (${cleanEmail || 'your invited email'}) to confirm and join:\n` +
     `${shareUrl}\n\n` +
+    `You can also open the app and check "Invitations for You" after signing in with Google.\n` +
     (cleanCode ? `Trip code: ${cleanCode}\n\n` : '') +
     `Your spot stays Pending until you confirm and join.`;
   return `mailto:${encodeURIComponent(cleanEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -347,6 +427,7 @@ export function buildEmailInviteMailtoUrl(
 interface MiniStorageAdapter {
   get: (key: string) => string | null;
   set: (key: string, value: string) => void;
+  remove?: (key: string) => void;
 }
 
 const MAX_SUGGESTED_EMAILS = 20;
@@ -402,4 +483,103 @@ export function removeSuggestedEmail(storage: MiniStorageAdapter, ownerUid: stri
     /* ignore quota errors */
   }
   return next;
+}
+
+export function sentInviteDraftsStorageKey(ownerUid: string, tripCode: string): string {
+  const cleanUid = String(ownerUid || 'anon').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'anon';
+  const cleanCode = normalizeTripCode(tripCode).replace(/[^A-Z0-9-]/g, '').slice(0, 32) || 'LOCAL';
+  return `${SENT_INVITE_DRAFTS_KEY_PREFIX}${cleanUid}_${cleanCode}`;
+}
+
+export function loadSentInviteDrafts(
+  storage: MiniStorageAdapter,
+  ownerUid: string,
+  tripCode: string
+): Record<string, SentInviteDraft> {
+  if (!ownerUid || !tripCode) return {};
+  try {
+    const raw = storage.get(sentInviteDraftsStorageKey(ownerUid, tripCode));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, SentInviteDraft> = {};
+    for (const [invId, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!/^e_[a-f0-9]{64}$/.test(invId) || !val || typeof val !== 'object') continue;
+      const obj = val as Record<string, unknown>;
+      const email = normalizeInviteEmail(typeof obj.email === 'string' ? obj.email : '');
+      const inboxHash = typeof obj.inboxHash === 'string' && INVITE_TOKEN_RE.test(obj.inboxHash) ? obj.inboxHash : '';
+      if (!email) continue;
+      out[invId] = {
+        email,
+        inboxHash,
+        ...(obj.emailSent === true ? { emailSent: true } : {}),
+        savedAtMs: typeof obj.savedAtMs === 'number' && Number.isFinite(obj.savedAtMs) ? obj.savedAtMs : 0,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveSentInviteDraft(
+  storage: MiniStorageAdapter,
+  ownerUid: string,
+  tripCode: string,
+  inviteId: string,
+  draft: SentInviteDraft
+): Record<string, SentInviteDraft> {
+  const current = loadSentInviteDrafts(storage, ownerUid, tripCode);
+  const email = normalizeInviteEmail(draft.email);
+  if (!ownerUid || !tripCode || !/^e_[a-f0-9]{64}$/.test(inviteId) || !email) return current;
+  const next: Record<string, SentInviteDraft> = {
+    ...current,
+    [inviteId]: {
+      email,
+      inboxHash: INVITE_TOKEN_RE.test(draft.inboxHash) ? draft.inboxHash : '',
+      ...(draft.emailSent === true ? { emailSent: true } : {}),
+      savedAtMs: draft.savedAtMs || Date.now(),
+    },
+  };
+  try {
+    storage.set(sentInviteDraftsStorageKey(ownerUid, tripCode), JSON.stringify(next));
+  } catch {
+    /* ignore quota errors */
+  }
+  return next;
+}
+
+export function removeSentInviteDraft(
+  storage: MiniStorageAdapter,
+  ownerUid: string,
+  tripCode: string,
+  inviteId: string
+): Record<string, SentInviteDraft> {
+  const current = loadSentInviteDrafts(storage, ownerUid, tripCode);
+  if (!current[inviteId]) return current;
+  const next = { ...current };
+  delete next[inviteId];
+  try {
+    if (Object.keys(next).length) {
+      storage.set(sentInviteDraftsStorageKey(ownerUid, tripCode), JSON.stringify(next));
+    } else if (storage.remove) {
+      storage.remove(sentInviteDraftsStorageKey(ownerUid, tripCode));
+    } else {
+      storage.set(sentInviteDraftsStorageKey(ownerUid, tripCode), '{}');
+    }
+  } catch {
+    /* ignore quota errors */
+  }
+  return next;
+}
+
+export function clearTripSentInviteDrafts(storage: MiniStorageAdapter, ownerUid: string, tripCode: string): void {
+  if (!ownerUid || !tripCode) return;
+  const key = sentInviteDraftsStorageKey(ownerUid, tripCode);
+  try {
+    if (storage.remove) storage.remove(key);
+    else storage.set(key, '{}');
+  } catch {
+    /* ignore */
+  }
 }

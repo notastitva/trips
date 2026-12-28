@@ -58,9 +58,11 @@ import {
   buildWhatsAppInviteUrl,
   computeEmailInviteId,
   computeEmailInviteTargetHash,
+  computeInboxEmailHash,
   computePhoneInviteId,
   computePhoneInviteTargetHash,
   generateInviteSecretToken,
+  isInviteAlreadyActiveMember,
   maskEmail,
   maskPhone,
   normalizeInviteEmail,
@@ -68,8 +70,10 @@ import {
   parseInviteFragment,
   parseJoinInput,
   parseJoinSearch,
+  sanitizeInboxInviteDoc,
   sanitizeInviteDoc,
   sanitizeInviteLabel,
+  type InboxInviteRecord,
   type PendingInvitePayload,
   type TripInviteRecord,
 } from './shared/invites.ts';
@@ -218,6 +222,23 @@ export interface AuthenticatedUserInfo {
   isGoogleVerified: boolean;
 }
 
+export interface CloudTripSummary {
+  code: string;
+  title: string;
+  dateLabel: string;
+  legsSummary: string;
+  totalDays: number;
+  travelerCount: number;
+  memberCount: number;
+  isOwner: boolean;
+}
+
+export interface InviteEmailDeliveryResult {
+  sent: boolean;
+  reason?: 'not_configured' | 'provider_error' | 'offline' | 'error';
+  provider?: string;
+}
+
 export interface CloudSyncStatus {
   authResolved: boolean;
   signedIn: boolean;
@@ -230,6 +251,7 @@ export interface CloudSyncStatus {
   memberCount: number;
   members: MemberProfile[];
   invites: TripInviteRecord[];
+  incomingInvites: InboxInviteRecord[];
   hasPendingInviteLink: boolean;
   pendingInviteKind: '' | 'email' | 'phone';
   pendingInviteCode: string;
@@ -244,6 +266,9 @@ export interface CreatedEmailInvite {
   inviteId: string;
   shareUrl: string;
   displayHint: string;
+  inboxHash: string;
+  emailSent?: boolean;
+  emailReason?: InviteEmailDeliveryResult['reason'];
 }
 
 export interface CreatedPhoneInvite {
@@ -265,6 +290,7 @@ export interface GroupCloudCallbacks {
   applyRemoteSettlements: (settlements: Record<string, SettlementEntry>) => void;
   applyRemoteTravelers: (travelers: Traveler[]) => void;
   onStatus: (status: CloudSyncStatus) => void;
+  onNotice?: (message: string) => void;
 }
 
 export class GroupCloudSync {
@@ -274,8 +300,13 @@ export class GroupCloudSync {
   private ownerUid = '';
   private memberUids: string[] = [];
   private memberProfiles: Record<string, { displayName: string; color: string }> = {};
+  private memberProfilesLoaded = false;
   private invites: TripInviteRecord[] = [];
+  private invitesLoaded = false;
   private invitesUnsub: Unsubscribe | null = null;
+  private incomingInvites: InboxInviteRecord[] = [];
+  private inboxLoaded = false;
+  private inboxUnsub: Unsubscribe | null = null;
   private tripIds: string[] = [];
   private unsubs: Unsubscribe[] = [];
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -529,6 +560,15 @@ export class GroupCloudSync {
     };
   }
 
+  public async getIdToken(): Promise<string> {
+    if (!this.user) return '';
+    try {
+      return await this.user.getIdToken();
+    } catch {
+      return '';
+    }
+  }
+
   private emit(syncState: CloudSyncStatus['syncState'], message: string): void {
     const members: MemberProfile[] = this.memberUids.map((uid, idx) => ({
       uid,
@@ -548,6 +588,7 @@ export class GroupCloudSync {
       memberCount: this.memberUids.length,
       members,
       invites: this.invites,
+      incomingInvites: this.incomingInvites,
       hasPendingInviteLink: Boolean(this.pendingInvite?.tripCode),
       pendingInviteKind: this.pendingInvite
         ? this.pendingInvite.secretToken
@@ -563,6 +604,66 @@ export class GroupCloudSync {
     });
   }
 
+  private cleanupInboxListener(): void {
+    if (this.inboxUnsub) {
+      try {
+        this.inboxUnsub();
+      } catch {
+        /* ignore */
+      }
+      this.inboxUnsub = null;
+    }
+    this.incomingInvites = [];
+    this.inboxLoaded = false;
+  }
+
+  private async attachInboxListener(): Promise<void> {
+    this.cleanupInboxListener();
+    if (!this.user?.email || !this.isGoogleVerifiedUser(this.user)) return;
+    let inboxHash = '';
+    try {
+      inboxHash = await computeInboxEmailHash(this.user.email);
+    } catch {
+      return;
+    }
+    const uidAtStart = this.user.uid;
+    this.inboxUnsub = onSnapshot(
+      query(collection(db, 'emailInboxes', inboxHash, 'invites'), limit(25)),
+      (snap) => {
+        if (!this.user || this.user.uid !== uidAtStart) return;
+        const prevPendingCodes = new Set(
+          this.incomingInvites.filter((i) => i.status === 'pending').map((i) => i.tripCode)
+        );
+        const list: InboxInviteRecord[] = [];
+        snap.forEach((d) => {
+          const clean = sanitizeInboxInviteDoc(d.id, d.data());
+          if (clean) list.push(clean);
+        });
+        list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        this.incomingInvites = list;
+        if (this.inboxLoaded) {
+          const newlyAdded = list.find(
+            (i) => i.status === 'pending' && i.expiresAtMs > Date.now() && !prevPendingCodes.has(i.tripCode)
+          );
+          if (newlyAdded) {
+            this.cb.onNotice?.(`${newlyAdded.ownerDisplayName} invited you to "${newlyAdded.tripTitle}"!`);
+          }
+        }
+        this.inboxLoaded = true;
+        this.emit(
+          this.activeTripCode ? 'synced' : 'idle',
+          this.activeTripCode
+            ? `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
+            : 'Signed in — check Invitations for You or start a trip.'
+        );
+      },
+      () => {
+        /* Silently detach if auth changes */
+        this.cleanupInboxListener();
+      }
+    );
+  }
+
   private cleanupInvitesListener(): void {
     if (this.invitesUnsub) {
       try {
@@ -573,6 +674,7 @@ export class GroupCloudSync {
       this.invitesUnsub = null;
     }
     this.invites = [];
+    this.invitesLoaded = false;
   }
 
   private cleanupListeners(): void {
@@ -585,6 +687,7 @@ export class GroupCloudSync {
       }
     }
     this.unsubs = [];
+    this.memberProfilesLoaded = false;
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -593,6 +696,7 @@ export class GroupCloudSync {
 
   private async handleAuthChanged(u: User | null): Promise<void> {
     this.cleanupListeners();
+    this.cleanupInboxListener();
     this.user = u;
     this.activeTripCode = '';
     this.ownerUid = '';
@@ -630,6 +734,7 @@ export class GroupCloudSync {
     this.lastAuthError = null;
     this.clearRedirectPendingInvite();
     this.emit('connecting', 'Connecting to your Trip Spaces…');
+    void this.attachInboxListener();
 
     try {
       if (this.pendingInvite) {
@@ -941,7 +1046,51 @@ export class GroupCloudSync {
     return code;
   }
 
-  public async createEmailInvite(rawEmail: string, rawLabel = ''): Promise<CreatedEmailInvite> {
+  public async sendInviteEmailViaApi(
+    tripCode: string,
+    toEmail: string,
+    joinUrl: string
+  ): Promise<InviteEmailDeliveryResult> {
+    if (!this.user) return { sent: false, reason: 'error' };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { sent: false, reason: 'offline' };
+    }
+    const token = await this.getIdToken();
+    if (!token) return { sent: false, reason: 'error' };
+    const ownerDisplayName = (this.user.displayName || this.user.email || 'Trip Organizer').trim().slice(0, 80);
+    try {
+      const resp = await fetch('/api/invite-email', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          tripCode,
+          toEmail,
+          joinUrl,
+          ownerDisplayName,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        sent?: boolean;
+        reason?: InviteEmailDeliveryResult['reason'];
+        provider?: string;
+      };
+      if (resp.ok && data.sent === true) {
+        return { sent: true, ...(data.provider ? { provider: data.provider } : {}) };
+      }
+      return { sent: false, reason: data.reason || 'provider_error' };
+    } catch {
+      return { sent: false, reason: 'error' };
+    }
+  }
+
+  public async createEmailInvite(
+    rawEmail: string,
+    rawLabel = '',
+    opts?: { sendEmail?: boolean }
+  ): Promise<CreatedEmailInvite> {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
       throw new Error('Only the trip owner can invite collaborators.');
     }
@@ -949,51 +1098,149 @@ export class GroupCloudSync {
     if (!email) {
       throw new Error('Enter a valid Google email address.');
     }
-    if (this.invites.filter((i) => i.status === 'pending').length >= MAX_PENDING_INVITES) {
+    if (this.user.email && email === this.user.email.trim().toLowerCase()) {
+      throw new Error('You are already the owner of this trip.');
+    }
+    const nowMs = Date.now();
+    const activePendingCount = this.invites.filter((i) => i.status === 'pending' && i.expiresAtMs > nowMs).length;
+    if (activePendingCount >= MAX_PENDING_INVITES) {
       throw new Error(`Maximum of ${MAX_PENDING_INVITES} pending invites reached. Revoke an old invite first.`);
     }
 
     const code = this.activeTripCode;
     const targetHash = await computeEmailInviteTargetHash(code, email);
     const inviteId = `e_${targetHash}`;
+    const inboxHash = await computeInboxEmailHash(email);
     const displayHint = maskEmail(email);
     const label = sanitizeInviteLabel(rawLabel);
-    const expiresAt = Timestamp.fromMillis(Date.now() + INVITE_DEFAULT_TTL_MS);
+    const expiresAt = Timestamp.fromMillis(nowMs + INVITE_DEFAULT_TTL_MS);
     const existingInvite = this.invites.find((i) => i.id === inviteId);
 
+    if (isInviteAlreadyActiveMember(existingInvite, this.memberUids)) {
+      throw new Error(`${displayHint} is already an active member of this trip.`);
+    }
+
+    let tripTitle = (this.cb.getLocalPlan()?.title || 'Trip').trim().slice(0, 100) || 'Trip';
+    let dateLabel = (this.cb.getLocalPlan()?.dateLabel || '').trim().slice(0, 80);
+    let ownerDisplayName =
+      this.memberProfiles[this.user.uid]?.displayName?.trim().slice(0, 80) ||
+      (this.user.displayName || this.user.email || 'Trip Organizer').trim().slice(0, 80) ||
+      'Trip Organizer';
+
     try {
-      const inviteRef = doc(db, 'trips', code, 'invites', inviteId);
-      if (existingInvite && existingInvite.status === 'pending' && existingInvite.expiresAtMs > Date.now()) {
-        throw new Error(`${displayHint} already has an active pending invite.`);
+      const tripSnap = await getDoc(doc(db, 'trips', code));
+      if (tripSnap.exists()) {
+        const td = tripSnap.data();
+        if (typeof td.title === 'string' && td.title.trim()) tripTitle = td.title;
+        if (typeof td.dateLabel === 'string') dateLabel = td.dateLabel;
+        const profs = td.memberProfiles && typeof td.memberProfiles === 'object'
+          ? (td.memberProfiles as Record<string, { displayName?: string }>)
+          : null;
+        const profName = profs?.[this.user.uid]?.displayName;
+        if (typeof profName === 'string' && profName.trim()) ownerDisplayName = profName;
       }
-      if (existingInvite) {
-        // Delete prior revoked/accepted/expired invite doc first so rules see a fresh create
-        await deleteDoc(inviteRef);
-      } else {
+      const inviteRef = doc(db, 'trips', code, 'invites', inviteId);
+      const inboxRef = doc(db, 'emailInboxes', inboxHash, 'invites', code);
+      let remoteInvite = existingInvite || null;
+      if (!remoteInvite) {
         const remoteSnap = await getDoc(inviteRef);
         if (remoteSnap.exists()) {
-          const remote = sanitizeInviteDoc(inviteId, remoteSnap.data());
-          if (remote && remote.status === 'pending' && remote.expiresAtMs > Date.now()) {
-            throw new Error(`${displayHint} already has an active pending invite.`);
-          }
-          await deleteDoc(inviteRef);
+          remoteInvite = sanitizeInviteDoc(inviteId, remoteSnap.data());
         }
       }
-      await setDoc(inviteRef, {
-        id: inviteId,
-        kind: 'email',
-        targetHash,
-        displayHint,
-        label,
-        status: 'pending',
-        createdByUid: this.user.uid,
-        acceptedByUid: '',
-        createdAt: serverTimestamp(),
-        expiresAt,
-        updatedAt: serverTimestamp(),
-      });
+      if (remoteInvite && isInviteAlreadyActiveMember(remoteInvite, this.memberUids)) {
+        throw new Error(`${displayHint} is already an active member of this trip.`);
+      }
+      if (remoteInvite && remoteInvite.status === 'pending' && remoteInvite.expiresAtMs > nowMs) {
+        throw new Error(`${displayHint} already has an active pending invite.`);
+      }
+
+      const inboxSnap = await getDoc(inboxRef).catch(() => null);
+      const batch = writeBatch(db);
+
+      if (
+        remoteInvite &&
+        (remoteInvite.status === 'declined' ||
+          remoteInvite.status === 'revoked' ||
+          (remoteInvite.status === 'pending' && remoteInvite.expiresAtMs <= nowMs))
+      ) {
+        batch.update(inviteRef, {
+          status: 'pending',
+          label: label || remoteInvite.label,
+          acceptedByUid: '',
+          expiresAt,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        if (remoteInvite) {
+          // Previously accepted by a removed member — delete first so rules allow a fresh create
+          await deleteDoc(inviteRef);
+        }
+        batch.set(inviteRef, {
+          id: inviteId,
+          kind: 'email',
+          targetHash,
+          displayHint,
+          label,
+          status: 'pending',
+          createdByUid: this.user.uid,
+          acceptedByUid: '',
+          createdAt: serverTimestamp(),
+          expiresAt,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (inboxSnap?.exists()) {
+        const inboxStatus = String(inboxSnap.data().status || '');
+        const inboxExp = inboxSnap.data().expiresAt;
+        const inboxExpMs = inboxExp && typeof inboxExp.toMillis === 'function' ? inboxExp.toMillis() : 0;
+        if (inboxStatus === 'declined' || inboxStatus === 'revoked' || (inboxStatus === 'pending' && inboxExpMs <= nowMs)) {
+          batch.update(inboxRef, {
+            status: 'pending',
+            tripTitle,
+            ownerDisplayName,
+            dateLabel,
+            expiresAt,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await deleteDoc(inboxRef).catch(() => undefined);
+          batch.set(inboxRef, {
+            tripCode: code,
+            inviteId,
+            tripTitle,
+            ownerDisplayName,
+            dateLabel,
+            status: 'pending',
+            createdAt: serverTimestamp(),
+            expiresAt,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        batch.set(inboxRef, {
+          tripCode: code,
+          inviteId,
+          tripTitle,
+          ownerDisplayName,
+          dateLabel,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          expiresAt,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
     } catch (err) {
-      if (err instanceof Error && err.message.includes('already has an active pending invite')) throw err;
+      if (
+        err instanceof Error &&
+        (err.message.includes('already has an active pending invite') ||
+          err.message.includes('already an active member'))
+      ) {
+        throw err;
+      }
       handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/[REDACTED]`);
     }
 
@@ -1002,7 +1249,29 @@ export class GroupCloudSync {
         ? buildEmailInviteUrl(window.location.origin, window.location.pathname, code)
         : `?join=${encodeURIComponent(code)}`;
 
-    return { inviteId, shareUrl, displayHint };
+    let emailSent: boolean | undefined;
+    let emailReason: InviteEmailDeliveryResult['reason'];
+    if (opts?.sendEmail !== false) {
+      const delivery = await this.sendInviteEmailViaApi(code, email, shareUrl);
+      emailSent = delivery.sent;
+      emailReason = delivery.reason;
+    }
+
+    return { inviteId, shareUrl, displayHint, inboxHash, emailSent, emailReason };
+  }
+
+  public async resendEmailInvite(rawEmail: string): Promise<InviteEmailDeliveryResult> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      return { sent: false, reason: 'error' };
+    }
+    const email = normalizeInviteEmail(rawEmail);
+    if (!email) return { sent: false, reason: 'error' };
+    const code = this.activeTripCode;
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? buildEmailInviteUrl(window.location.origin, window.location.pathname, code)
+        : `?join=${encodeURIComponent(code)}`;
+    return this.sendInviteEmailViaApi(code, email, shareUrl);
   }
 
   public async createPhoneInvite(rawPhone: string, rawLabel = ''): Promise<CreatedPhoneInvite> {
@@ -1054,27 +1323,116 @@ export class GroupCloudSync {
     return { inviteId, inviteUrl, whatsappUrl, smsUrl, displayHint };
   }
 
-  public async revokeInvite(inviteId: string): Promise<void> {
+  public async revokeInvite(inviteId: string, inboxHash?: string): Promise<void> {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) return;
     if (!INVITE_ID_RE.test(inviteId)) return;
+    const code = this.activeTripCode;
     try {
-      await updateDoc(doc(db, 'trips', this.activeTripCode, 'invites', inviteId), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'trips', code, 'invites', inviteId), {
         status: 'revoked',
         updatedAt: serverTimestamp(),
       });
+      if (inboxHash && INVITE_TOKEN_RE.test(inboxHash)) {
+        const inboxRef = doc(db, 'emailInboxes', inboxHash, 'invites', code);
+        const inboxSnap = await getDoc(inboxRef).catch(() => null);
+        if (inboxSnap?.exists() && inboxSnap.data().status === 'pending') {
+          batch.update(inboxRef, {
+            status: 'revoked',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
   }
 
-  public async deleteInvite(inviteId: string): Promise<void> {
+  public async deleteInvite(inviteId: string, inboxHash?: string): Promise<void> {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) return;
     if (!INVITE_ID_RE.test(inviteId)) return;
+    const code = this.activeTripCode;
     try {
-      await deleteDoc(doc(db, 'trips', this.activeTripCode, 'invites', inviteId));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'trips', code, 'invites', inviteId));
+      if (inboxHash && INVITE_TOKEN_RE.test(inboxHash)) {
+        batch.delete(doc(db, 'emailInboxes', inboxHash, 'invites', code));
+      }
+      await batch.commit();
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
+  }
+
+  public async acceptInboxInvite(tripCode: string): Promise<{ ok: boolean; error?: string }> {
+    return this.joinTripSpace(tripCode);
+  }
+
+  public async declineInboxInvite(tripCode: string, inviteId: string): Promise<{ ok: boolean; stale?: boolean; error?: string }> {
+    if (!this.user?.email || !this.isGoogleVerifiedUser(this.user)) {
+      return { ok: false, error: 'Sign in with your verified Google account first.' };
+    }
+    const cleanCode = normalizeTripCode(tripCode);
+    if (!TRIP_CODE_RE.test(cleanCode) || !/^e_[a-f0-9]{64}$/.test(inviteId)) {
+      return { ok: false, error: 'Invalid invitation.' };
+    }
+    const inboxHash = await computeInboxEmailHash(this.user.email);
+    const inboxRef = doc(db, 'emailInboxes', inboxHash, 'invites', cleanCode);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'trips', cleanCode, 'invites', inviteId), {
+        status: 'declined',
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(inboxRef, {
+        status: 'declined',
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return { ok: true };
+    } catch {
+      // Trip invite was already revoked, expired, or deleted — remove the stale inbox card
+      await deleteDoc(inboxRef).catch(() => undefined);
+      return { ok: true, stale: true };
+    }
+  }
+
+  public async dismissInboxInvite(tripCode: string): Promise<void> {
+    if (!this.user?.email || !this.isGoogleVerifiedUser(this.user)) return;
+    const cleanCode = normalizeTripCode(tripCode);
+    if (!TRIP_CODE_RE.test(cleanCode)) return;
+    const inboxHash = await computeInboxEmailHash(this.user.email);
+    await deleteDoc(doc(db, 'emailInboxes', inboxHash, 'invites', cleanCode)).catch(() => undefined);
+  }
+
+  public async listCloudTripSummaries(): Promise<CloudTripSummary[]> {
+    if (!this.user || !this.tripIds.length) return [];
+    const uid = this.user.uid;
+    const codes = this.tripIds.slice(0, 20);
+    const results = await Promise.allSettled(
+      codes.map(async (code): Promise<CloudTripSummary | null> => {
+        const snap = await getDoc(doc(db, 'trips', code));
+        if (!snap.exists()) return null;
+        const d = snap.data();
+        const members = Array.isArray(d.memberUids) ? d.memberUids : [];
+        return {
+          code,
+          title: typeof d.title === 'string' ? d.title : code,
+          dateLabel: typeof d.dateLabel === 'string' ? d.dateLabel : '',
+          legsSummary: typeof d.legsSummary === 'string' ? d.legsSummary : '',
+          totalDays: typeof d.totalDays === 'number' ? d.totalDays : 1,
+          travelerCount: typeof d.travelerCount === 'number' ? d.travelerCount : 1,
+          memberCount: members.length || 1,
+          isOwner: d.ownerUid === uid,
+        };
+      })
+    );
+    const out: CloudTripSummary[] = [];
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) out.push(r.value);
+    }
+    return out;
   }
 
   public async joinTripSpace(
@@ -1256,19 +1614,69 @@ export class GroupCloudSync {
   public async removeMember(memberUid: string): Promise<void> {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) return;
     if (memberUid === this.ownerUid) return;
+    const code = this.activeTripCode;
+    const ownerUid = this.user.uid;
     try {
-      await updateDoc(doc(db, 'trips', this.activeTripCode), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'trips', code), {
         memberUids: arrayRemove(memberUid),
         [`memberProfiles.${memberUid}`]: deleteField(),
-        updatedBy: this.user.uid,
+        updatedBy: ownerUid,
         updatedAt: serverTimestamp(),
       });
+      const plan = this.cb.getLocalPlan();
+      if (plan) {
+        const nextTravelers = plan.travelers.map((t) =>
+          t.uid === memberUid ? { ...t, uid: undefined, isFormer: true } : t
+        );
+        nextTravelers.forEach((t, i) => {
+          const orig = plan.travelers[i];
+          if (orig && orig.uid === memberUid) {
+            const json = JSON.stringify(t);
+            if (json.length <= 8000) {
+              const id = toSafeDocId('tr', t.id || String(i));
+              batch.set(doc(db, 'trips', code, 'planEntries', id), {
+                id,
+                kind: 'traveler',
+                sortOrder: i,
+                payloadJson: json,
+                updatedBy: ownerUid,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        });
+      }
+      await batch.commit();
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
   }
 
-  public async leaveTripSpace(): Promise<void> {
+  public async transferOwnership(newOwnerUid: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
+      return { ok: false, error: 'Only the current trip owner can transfer ownership.' };
+    }
+    if (!newOwnerUid || newOwnerUid === this.ownerUid || !this.memberUids.includes(newOwnerUid)) {
+      return { ok: false, error: 'Select a verified active member to transfer ownership to.' };
+    }
+    try {
+      await updateDoc(doc(db, 'trips', this.activeTripCode), {
+        ownerUid: newOwnerUid,
+        updatedBy: this.user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      this.ownerUid = newOwnerUid;
+      this.emit('synced', 'Trip ownership transferred.');
+      return { ok: true };
+    } catch (err) {
+      const msg = this.friendlyError(err);
+      this.emit('error', msg);
+      return { ok: false, error: msg };
+    }
+  }
+
+  public async leaveTripSpace(knownInboxHashes: string[] = []): Promise<void> {
     if (!this.user || !this.activeTripCode) return;
     const uid = this.user.uid;
     const code = this.activeTripCode;
@@ -1276,6 +1684,15 @@ export class GroupCloudSync {
     if (this.ownerUid === uid && this.memberUids.length <= 1) {
       this.cleanupListeners();
       try {
+        // Delete known emailInbox pointers BEFORE deleting the trip doc (while isTripOwner is still true)
+        const cleanHashes = knownInboxHashes.filter((h) => INVITE_TOKEN_RE.test(h));
+        for (let i = 0; i < cleanHashes.length; i += 400) {
+          const batch = writeBatch(db);
+          for (const h of cleanHashes.slice(i, i + 400)) {
+            batch.delete(doc(db, 'emailInboxes', h, 'invites', code));
+          }
+          await batch.commit().catch(() => undefined);
+        }
         // Delete all subcollections first so no private trip data is ever orphaned
         for (const sub of TRIP_DATA_SUBCOLLECTIONS) {
           const snap = await getDocs(collection(db, 'trips', code, sub));
@@ -1494,7 +1911,7 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode) return;
     const plan = this.cb.getLocalPlan();
     const clean = sanitizeExpenseForFirestore(
-      { ...expense, createdByUid: expense.createdByUid || this.user.uid },
+      { ...expense, createdByUid: expense.createdByUid || this.user.uid, updatedByUid: this.user.uid },
       plan?.totalDays || 60
     );
     if (!clean) return;
@@ -1513,6 +1930,7 @@ export class GroupCloudSync {
         const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
         await updateDoc(ref, {
           ...mutable,
+          updatedByUid: this.user.uid,
           updatedAt: nextUpdatedAt,
           serverUpdatedAt: serverTimestamp(),
         });
@@ -1521,6 +1939,7 @@ export class GroupCloudSync {
         await setDoc(ref, {
           ...clean,
           createdByUid: clean.createdByUid || this.user.uid,
+          updatedByUid: this.user.uid,
           serverCreatedAt: serverTimestamp(),
           serverUpdatedAt: serverTimestamp(),
         });
@@ -1546,6 +1965,7 @@ export class GroupCloudSync {
     const clean = sanitizeSettlementForFirestore({
       ...settlement,
       createdByUid: settlement.createdByUid || this.user.uid,
+      updatedByUid: this.user.uid,
     });
     if (!clean) return;
     const ref = doc(db, 'trips', this.activeTripCode, 'settlements', clean.id);
@@ -1560,12 +1980,14 @@ export class GroupCloudSync {
         const { id: _id, createdByUid: _cby, settledAt: _sat, ...mutable } = clean;
         await updateDoc(ref, {
           ...mutable,
+          updatedByUid: this.user.uid,
           serverUpdatedAt: serverTimestamp(),
         });
       } else {
         await setDoc(ref, {
           ...clean,
           createdByUid: clean.createdByUid || this.user.uid,
+          updatedByUid: this.user.uid,
           serverCreatedAt: serverTimestamp(),
           serverUpdatedAt: serverTimestamp(),
         });
@@ -1674,12 +2096,23 @@ export class GroupCloudSync {
             return;
           }
           const data = snap.data();
+          const prevMemberUids = new Set(this.memberUids);
           this.ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid : '';
           this.memberUids = Array.isArray(data.memberUids) ? data.memberUids : [];
           this.memberProfiles = (data.memberProfiles && typeof data.memberProfiles === 'object' ? data.memberProfiles : {}) as Record<
             string,
             { displayName: string; color: string }
           >;
+          if (this.memberProfilesLoaded) {
+            for (const uid of this.memberUids) {
+              if (!prevMemberUids.has(uid) && uid !== this.user?.uid) {
+                const name = this.memberProfiles[uid]?.displayName || 'A collaborator';
+                const tripTitle = typeof data.title === 'string' && data.title ? data.title : 'this trip';
+                this.cb.onNotice?.(`${name} joined "${tripTitle}"!`);
+              }
+            }
+          }
+          this.memberProfilesLoaded = true;
           // Legacy read fallback for trips created before travelers moved to planEntries
           if (!this.hasSubcollectionPlan && Array.isArray(data.travelers)) {
             this.applyingRemote = true;
@@ -2017,12 +2450,22 @@ export class GroupCloudSync {
     this.invitesUnsub = onSnapshot(
       query(collection(db, 'trips', code, 'invites'), limit(50)),
       (snap) => {
+        const prevStatuses = new Map(this.invites.map((i) => [i.id, i.status]));
         const list: TripInviteRecord[] = [];
         snap.forEach((d) => {
           const clean = sanitizeInviteDoc(d.id, d.data());
           if (clean) list.push(clean);
         });
         list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+        if (this.invitesLoaded) {
+          for (const inv of list) {
+            if (prevStatuses.get(inv.id) === 'pending' && inv.status === 'declined') {
+              const who = inv.label || inv.displayHint;
+              this.cb.onNotice?.(`${who} declined the trip invite.`);
+            }
+          }
+        }
+        this.invitesLoaded = true;
         this.invites = list;
         this.emit(
           'synced',
