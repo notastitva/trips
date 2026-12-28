@@ -667,6 +667,8 @@ export function sanitizeExpenseEntry(raw: unknown, maxDays = MAX_TRIP_DAYS): Exp
   }
 
   const now = Date.now();
+  const createdAt = Number.isFinite(Number(obj.createdAt)) ? Math.round(Number(obj.createdAt)) : now;
+  const rawUpdatedAt = Number.isFinite(Number(obj.updatedAt)) ? Math.round(Number(obj.updatedAt)) : now;
   return {
     id,
     ...(obj.linkedItemId ? { linkedItemId: clampStr(obj.linkedItemId, 48) } : {}),
@@ -681,8 +683,8 @@ export function sanitizeExpenseEntry(raw: unknown, maxDays = MAX_TRIP_DAYS): Exp
     participants,
     ...(obj.note ? { note: clampStr(obj.note, 260) } : {}),
     ...(obj.createdByUid ? { createdByUid: clampStr(obj.createdByUid, 128) } : {}),
-    createdAt: Number.isFinite(Number(obj.createdAt)) ? Number(obj.createdAt) : now,
-    updatedAt: Number.isFinite(Number(obj.updatedAt)) ? Number(obj.updatedAt) : now,
+    createdAt,
+    updatedAt: Math.max(createdAt, rawUpdatedAt),
   };
 }
 

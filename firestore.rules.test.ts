@@ -15,7 +15,7 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
 
   it('enforces verified Google Sign-In provider exclusively (no anonymous/email-pw/unverified)', () => {
     assert.match(rules, /request\.auth != null/);
-    assert.match(rules, /request\.auth\.token\.email_verified == true/);
+    assert.match(rules, /request\.auth\.token\.get\('email_verified', false\) == true/);
     assert.match(rules, /request\.auth\.token\.firebase\.sign_in_provider == 'google\.com'/);
   });
 
@@ -77,5 +77,44 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/deletedTrips\/\$\(tripId\)\)/);
     assert.match(rules, /!exists\(\/databases\/\$\(database\)\/documents\/deletedTrips\/\$\(tripId\)\)/);
     assert.match(rules, /deletedByUid == request\.auth\.uid/);
+    assert.match(rules, /existing\(\)\.memberUids\.size\(\) <= 1/);
+  });
+
+  it('protects Option 2 flat subcollections with strict schemas, split meta create/update, and server timestamps', () => {
+    for (const sub of [
+      'planEntries',
+      'planStops',
+      'stopNotes',
+      'wallet',
+      'customStops',
+      'customPacking',
+      'progressFlags',
+    ]) {
+      assert.match(rules, new RegExp(`match \\/${sub}\\/\\{`));
+    }
+    assert.match(rules, /allow create: if isTripMember\(tripId\)/);
+    assert.match(rules, /allow update: if isTripMember\(tripId\)/);
+    assert.match(rules, /areImmutableFieldsUnchanged\(\['id', 'createdAt'\]\)/);
+    assert.match(rules, /incoming\(\)\.updatedAt >= existing\(\)\.updatedAt/);
+    assert.match(rules, /'planPayload' in existing\(\)/);
+    assert.match(rules, /serverCreatedAt/);
+    assert.match(rules, /serverUpdatedAt/);
+    assert.match(rules, /profile\.displayName\.trim\(\)\.size\(\) >= 1/);
+    assert.ok(
+      rules.includes("profile.color.matches('^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$')")
+    );
+    assert.match(rules, /list\.toSet\(\)\.size\(\) == list\.size\(\)/);
+    assert.match(rules, /data\.updatedAt >= data\.createdAt/);
+    assert.ok(rules.includes("data.payloadJson.matches('^[{].*[}]$')"));
+    assert.match(rules, /existing\(\)\.acceptedByUid == request\.auth\.uid[\s\S]*?memberUids/);
+    assert.match(rules, /match \/meta\/\{docId\}[\s\S]*?existsAfter\(\/databases\/\$\(database\)\/documents\/trips\/\$\(tripId\)\)/);
+    assert.ok(rules.includes("data.cashBuffer.matches('^[0-9]*$')"));
+    assert.ok(rules.includes("data.defaultCashBuffer.matches('^[0-9]*$')"));
+    assert.ok(rules.includes("data.startDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')"));
+    assert.ok(rules.includes("data.endDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')"));
+    assert.match(rules, /function isValidExpenseDoc[\s\S]*?data\.updatedAt >= data\.createdAt/);
+    assert.match(rules, /function isValidUserProfile[\s\S]*?data\.displayName\.trim\(\)\.size\(\) >= 1/);
+    assert.match(rules, /match \/planEntries\/\{entryId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind'\]\)/);
+    assert.match(rules, /match \/progressFlags\/\{flagId\}[\s\S]*?areImmutableFieldsUnchanged\(\['kind'\]\)/);
   });
 });

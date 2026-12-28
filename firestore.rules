@@ -19,29 +19,29 @@ rules_version = '2';
 // Permanent non-readable tombstone written atomically when the solo owner deletes a trip,
 // preventing recreation or hijack of any orphaned subcollection paths.
 // Fields:
-//   - deletedByUid: string (required, immutable, == request.auth.uid == deleted trip ownerUid)
+//   - deletedByUid: string (required, immutable, == request.auth.uid == deleted solo ownerUid)
 //   - deletedAt: timestamp (required, immutable, == request.time on create)
 //
 // Collection: /trips/{tripId}
 // Document ID: Uppercase trip code (^[A-Z0-9-]{6,32}$)
 // Fields:
 //   - ownerUid: string (required, immutable, valid ID, in memberUids)
-//   - memberUids: list<string> (required, 1..12 unique valid IDs)
-//   - memberProfiles: map<uid, {displayName: string <= 80, color: string <= 16}> (required, <= 12 entries)
+//   - memberUids: list<string> (required, 1..12 unique valid IDs; every entry 0..11 validated)
+//   - memberProfiles: map<uid, {displayName: string <= 80, color: string <= 16}> (required, <= 12 entries, keys subset of memberUids)
 //   - inviteCode: string (required, immutable, == tripId)
 //   - lastInviteId: string (optional, '' or valid inviteId; set only during atomic invite join)
 //   - title: string (required, 1..100 chars)
 //   - dateLabel: string (required, <= 80 chars)
 //   - legsSummary: string (required, <= 160 chars)
 //   - totalDays: int (required, 1..60)
-//   - travelers: list<map> (required, 1..20 items; first/middle/last items validated)
+//   - travelerCount: int (required, 1..20; traveler records live in /planEntries/tr_*)
 //   - updatedBy: string (required, valid ID, == request.auth.uid on create/update)
 //   - createdAt: timestamp (required, immutable, == request.time on create)
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
 // Subcollection: /trips/{tripId}/invites/{inviteId}
 // Document ID: ^[ep]_[a-f0-9]{64}$ (prefix matches kind + targetHash)
-// Fields (no raw email or phone numbers stored — hashes & masked hints only):
+// Fields (no raw email or phone numbers stored — hashes and masked hints only):
 //   - id: string (required, immutable, == inviteId)
 //   - kind: string (required, immutable, 'email' | 'phone')
 //   - targetHash: string (required, immutable, ^[a-f0-9]{64}$)
@@ -55,12 +55,107 @@ rules_version = '2';
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
 // Subcollection: /trips/{tripId}/meta/{docId}
-// Document ID: 'plan' | 'progress'
-//   - plan: { planPayload: map (<= 30 strict TripDefinition keys, bounded lists/strings), schemaVersion: 3, updatedBy: uid, updatedAt: timestamp }
-//   - progress: version, activeDay, budgetCap, cashBuffer, selectedStayTiers,
-//     checkedStops, checkedDayItems, checkedMaster, checkedPacking, wallet,
-//     paymentModes, stopNotes, skippedStops, stopOrder, customStops, customPacking,
-//     updatedBy: uid (required), updatedAt: timestamp (required) (strictly bounded)
+// Document ID: 'plan' | 'progress' (get remains readable for legacy docs)
+//   - plan (PlanCoreDoc — strict scalars + bounded vibes list, no planPayload):
+//       id, schemaVersion (== 3), title (1..100), shortTitle (<= 60), dateLabel (<= 80),
+//       startDate (<= 16), endDate (<= 16), totalDays (1..60), defaultBudgetCap (0..50000000),
+//       defaultCashBuffer (<= 16), weatherBackupNote (<= 400), calendarName (<= 120),
+//       calendarProdId (<= 120), calendarUidPrefix (<= 64),
+//       pace ('relaxed' | 'balanced' | 'packed'), vibes (list <= 10, every entry 1..28),
+//       mustDos (<= 1200), constraints (<= 800), createdAt (epoch ms), updatedAt (epoch ms),
+//       updatedBy (== request.auth.uid), updatedAtServer (== request.time)
+//   - progress (ProgressCoreDoc — strict scalars only, no dynamic maps or lists):
+//       version (1..10), activeDay (1..60), budgetCap (0..50000000), cashBuffer (<= 16),
+//       updatedBy (== request.auth.uid), updatedAt (== request.time)
+//
+// Subcollection: /trips/{tripId}/planEntries/{entryId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, == entryId)
+//   - kind: string (required, enum of 14 plan entry kinds)
+//   - sortOrder: int (required, 0..1000)
+//   - payloadJson: string (required, 2..8000 chars)
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: /trips/{tripId}/planStops/{stopId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, == stopId)
+//   - day: int (required, 1..60)
+//   - sortOrder: int (required, 0..100)
+//   - slot: string (required, 'Morning' | 'Afternoon' | 'Evening' | 'Night')
+//   - time: string (required, <= 36)
+//   - title: string (required, 1..140)
+//   - desc: string (required, <= 360)
+//   - highlights: list<string> (required, <= 6 entries, every entry 1..140)
+//   - tags: list<string> (required, <= 4 entries, every entry 1..28)
+//   - mapLabels: list<string> (required, <= 4 entries, every entry <= 40)
+//   - mapQueries: list<string> (required, <= 4 entries, every entry <= 200; same size as mapLabels)
+//   - est: int (required, 0..50000000)
+//   - estNote: string (required, <= 160)
+//   - transitAfter: string (required, <= 140)
+//   - bookingId: string (required, <= 40)
+//   - legId: string (required, <= 40)
+//   - isCustom: bool (required)
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: /trips/{tripId}/stopNotes/{noteId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - stopId: string (required, 1..80)
+//   - note: string (required, 1..1000)
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: /trips/{tripId}/wallet/{fieldDocId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - fieldKey: string (required, 1..60)
+//   - value: string (required, 1..240)
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: /trips/{tripId}/customStops/{stopId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, == stopId)
+//   - day: int (required, 0..60)
+//   - slot: string (required, 'Morning' | 'Afternoon' | 'Evening' | 'Night')
+//   - time: string (required, <= 36)
+//   - title: string (required, 1..140)
+//   - desc: string (required, <= 360)
+//   - highlights: list<string> (required, <= 6 entries, every entry 1..140)
+//   - tags: list<string> (required, <= 4 entries, every entry 1..28)
+//   - mapQuery: string (required, <= 200)
+//   - est: int (required, 0..50000000)
+//   - estNote: string (required, <= 160)
+//   - transitAfter: string (required, <= 140)
+//   - legId: string (required, <= 40)
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: /trips/{tripId}/customPacking/{itemId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, == itemId)
+//   - text: string (required, 1..200)
+//   - phase: string (required, 'pre' | 'mid' | 'end')
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: /trips/{tripId}/progressFlags/{flagId}
+// Document ID: ^[a-zA-Z0-9_-]{1,128}$
+// Fields:
+//   - id: string (required, == flagId)
+//   - kind: string (required, enum of 8 progress flag kinds)
+//   - key: string (required, 1..80)
+//   - boolVal: bool (required)
+//   - strVal: string (required, <= 64)
+//   - orderCsv: string (required, <= 1200)
+//   - updatedBy: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required, == request.time)
 //
 // Subcollection: /trips/{tripId}/expenses/{expenseId}
 // Document ID: ^[a-zA-Z0-9_-]{1,128}$
@@ -73,13 +168,15 @@ rules_version = '2';
 //   - category: string (required, <= 32 chars)
 //   - paymentMode: string (required, <= 32 chars)
 //   - amount: int (required, 0..50000000)
-//   - payers: list<map> (required, <= 20 items; boundary items validated: {travelerId, amount: int})
+//   - payers: list<map> (required, <= 20 items; every entry 0..19 validated: {travelerId, amount: int})
 //   - splitMode: string (required, 'equal' | 'selected' | 'exact' | 'shares')
-//   - participants: list<map> (required, <= 20 items; boundary items validated: {travelerId, amount?: int, shares?: number (float allowed)})
+//   - participants: list<map> (required, <= 20 items; every entry 0..19 validated: {travelerId, amount: optional int, shares: optional number})
 //   - note: string (optional, <= 260 chars)
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
 //   - createdAt: int (required, immutable, epoch ms 2020-2100)
-//   - updatedAt: int (required, epoch ms 2020-2100)
+//   - updatedAt: int (required, epoch ms 2020-2100, monotonic on update)
+//   - serverCreatedAt: timestamp (required, immutable, == request.time on create)
+//   - serverUpdatedAt: timestamp (required, == request.time on create/update)
 //
 // Subcollection: /trips/{tripId}/settlements/{settlementId}
 // Document ID: ^[a-zA-Z0-9_-]{1,128}$
@@ -92,6 +189,8 @@ rules_version = '2';
 //   - note: string (optional, <= 180 chars)
 //   - settledAt: int (required, immutable, epoch ms 2020-2100)
 //   - createdByUid: string (required, immutable, valid ID, == request.auth.uid on create)
+//   - serverCreatedAt: timestamp (required, immutable, == request.time on create)
+//   - serverUpdatedAt: timestamp (required, == request.time on create/update)
 //
 // ===============================================================
 // Access Matrix
@@ -99,19 +198,26 @@ rules_version = '2';
 // All operations require isVerifiedGoogleUser() (signed in via google.com,
 // email_verified == true, bounded email string).
 //
-// Path                                  | list  | get          | create       | update                 | delete
-// --------------------------------------+-------+--------------+--------------+------------------------+---------
-// /{document=**}                        | deny  | deny         | deny         | deny                   | deny
-// /users/{userId}                       | deny  | self         | self         | self (allowed keys)    | self
-// /deletedTrips/{tripId}                | deny  | deny         | owner atomic | deny                   | deny
-// /trips/{tripId}                       | deny  | member       | auth owner   | member / invite join / | owner
-//                                       |       | (not deleted)| (not deleted)| leave / owner remove   | (atomic)
-// /trips/{tripId}/invites/{inviteId}    | owner | owner /      | owner        | owner (revoke/label) / | owner
-//                                       |       | email match/ | (pending)    | atomic invite redeem   |
-//                                       |       | acceptor     |              |                        |
-// /trips/{tripId}/meta/{docId}          | deny  | member       | member       | member                 | owner
-// /trips/{tripId}/expenses/{expenseId}  | mem   | member       | member       | member (imm. id/owner) | member
-// /trips/{tripId}/settlements/{id}      | mem   | member       | member       | member (imm. id/owner) | member
+// Path                                     | list  | get          | create       | update                 | delete
+// -----------------------------------------+-------+--------------+--------------+------------------------+---------
+// /{document=**}                           | deny  | deny         | deny         | deny                   | deny
+// /users/{userId}                          | deny  | self         | self         | self (allowed keys)    | self
+// /deletedTrips/{tripId}                   | deny  | deny         | solo owner   | deny                   | deny
+// /trips/{tripId}                          | deny  | member       | auth owner   | member / invite join / | solo owner
+//                                          |       | (not null)   | (not deleted)| leave / owner remove   | (atomic)
+// /trips/{tripId}/invites/{inviteId}       | owner | owner /      | owner        | owner (revoke/label) / | owner
+//                                          |       | email match/ | (pending)    | atomic invite redeem   |
+//                                          |       | acceptor     |              |                        |
+// /trips/{tripId}/meta/{docId}             | deny  | member       | member       | member                 | owner
+// /trips/{tripId}/planEntries/{entryId}    | mem   | member       | member       | member                 | member
+// /trips/{tripId}/planStops/{stopId}       | mem   | member       | member       | member                 | member
+// /trips/{tripId}/stopNotes/{noteId}       | mem   | member       | member       | member                 | member
+// /trips/{tripId}/wallet/{fieldDocId}      | mem   | member       | member       | member                 | member
+// /trips/{tripId}/customStops/{stopId}     | mem   | member       | member       | member                 | member
+// /trips/{tripId}/customPacking/{itemId}   | mem   | member       | member       | member                 | member
+// /trips/{tripId}/progressFlags/{flagId}   | mem   | member       | member       | member                 | member
+// /trips/{tripId}/expenses/{expenseId}     | mem   | member       | member       | member (imm./mono)     | member
+// /trips/{tripId}/settlements/{id}         | mem   | member       | member       | member (immutable)     | member
 // ===============================================================
 
 service cloud.firestore {
@@ -124,15 +230,14 @@ service cloud.firestore {
     // Reusable hardened primitives
     function isVerifiedGoogleUser() {
       return request.auth != null
-        && request.auth.token.email_verified == true
+        && request.auth.token.get('email_verified', false) == true
         && 'firebase' in request.auth.token
         && request.auth.token.firebase is map
         && 'sign_in_provider' in request.auth.token.firebase
         && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && 'email' in request.auth.token
-        && request.auth.token.email is string
-        && request.auth.token.email.size() >= 3
-        && request.auth.token.email.size() <= 320;
+        && request.auth.token.get('email', '') is string
+        && request.auth.token.get('email', '').size() >= 3
+        && request.auth.token.get('email', '').size() <= 320;
     }
 
     function incoming() {
@@ -151,6 +256,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
+    function isBoundedStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen && (minLen == 0 || val.trim().size() >= minLen);
+    }
+
     function isValidTripCode(code) {
       return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[A-Z0-9-]+$');
     }
@@ -166,6 +275,41 @@ service cloud.firestore {
 
     function emailInviteTargetHash(tripId, email) {
       return hashing.sha256(tripId + ':' + email.lower()).toHexString().lower();
+    }
+
+    function isValidStrList4(list, minLen, maxLen) {
+      return list is list
+        && list.size() <= 4
+        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
+        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
+        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
+        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen));
+    }
+
+    function isValidStrList6(list, minLen, maxLen) {
+      return list is list
+        && list.size() <= 6
+        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
+        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
+        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
+        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen))
+        && (list.size() < 5 || isBoundedStr(list[4], minLen, maxLen))
+        && (list.size() < 6 || isBoundedStr(list[5], minLen, maxLen));
+    }
+
+    function isValidStrList10(list, minLen, maxLen) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
+        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
+        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
+        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen))
+        && (list.size() < 5 || isBoundedStr(list[4], minLen, maxLen))
+        && (list.size() < 6 || isBoundedStr(list[5], minLen, maxLen))
+        && (list.size() < 7 || isBoundedStr(list[6], minLen, maxLen))
+        && (list.size() < 8 || isBoundedStr(list[7], minLen, maxLen))
+        && (list.size() < 9 || isBoundedStr(list[8], minLen, maxLen))
+        && (list.size() < 10 || isBoundedStr(list[9], minLen, maxLen));
     }
 
     function isValidMemberUids(list) {
@@ -190,6 +334,7 @@ service cloud.firestore {
     function isValidTripIds(list) {
       return list is list
         && list.size() <= 20
+        && list.toSet().size() == list.size()
         && (list.size() < 1 || isValidTripCode(list[0]))
         && (list.size() < 2 || isValidTripCode(list[1]))
         && (list.size() < 3 || isValidTripCode(list[2]))
@@ -212,38 +357,16 @@ service cloud.firestore {
         && (list.size() < 20 || isValidTripCode(list[19]));
     }
 
-    function isValidTraveler(t) {
-      return t is map
-        && t.keys().hasAll(['id', 'name', 'color'])
-        && t.keys().hasOnly(['id', 'name', 'uid', 'color', 'isGuest'])
-        && isValidId(t.id)
-        && t.name is string
-        && t.name.size() >= 1
-        && t.name.size() <= 40
-        && t.color is string
-        && t.color.size() >= 1
-        && t.color.size() <= 16
-        && (!('uid' in t) || isValidId(t.uid))
-        && (!('isGuest' in t) || t.isGuest is bool);
-    }
-
-    function isValidTravelers(list) {
-      return list is list
-        && list.size() >= 1
-        && list.size() <= 20
-        && isValidTraveler(list[0])
-        && isValidTraveler(list[int(list.size() / 2)])
-        && isValidTraveler(list[list.size() - 1]);
-    }
-
     function isValidMemberProfile(profile) {
       return profile is map
         && profile.keys().hasAll(['displayName', 'color'])
         && profile.keys().hasOnly(['displayName', 'color'])
         && profile.displayName is string
+        && profile.displayName.trim().size() >= 1
         && profile.displayName.size() <= 80
         && profile.color is string
-        && profile.color.size() <= 16;
+        && profile.color.size() <= 16
+        && profile.color.matches('^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$');
     }
 
     function isTripMember(tripId) {
@@ -271,6 +394,7 @@ service cloud.firestore {
         && isValidId(data.uid)
         && (data.activeTripCode == '' || isValidTripCode(data.activeTripCode))
         && data.displayName is string
+        && data.displayName.trim().size() >= 1
         && data.displayName.size() <= 80
         && isValidTripIds(data.tripIds)
         && data.createdAt is timestamp
@@ -287,7 +411,7 @@ service cloud.firestore {
           'dateLabel',
           'legsSummary',
           'totalDays',
-          'travelers',
+          'travelerCount',
           'updatedBy',
           'createdAt',
           'updatedAt'
@@ -302,7 +426,7 @@ service cloud.firestore {
           'dateLabel',
           'legsSummary',
           'totalDays',
-          'travelers',
+          'travelerCount',
           'updatedBy',
           'createdAt',
           'updatedAt'
@@ -312,20 +436,19 @@ service cloud.firestore {
         && data.ownerUid in data.memberUids
         && data.memberProfiles is map
         && data.memberProfiles.size() <= 12
+        && data.memberProfiles.keys().hasOnly(data.memberUids)
         && isValidTripCode(data.inviteCode)
         && data.inviteCode == tripId
         && (!('lastInviteId' in data) || data.lastInviteId == '' || isValidInviteId(data.lastInviteId))
-        && data.title is string
-        && data.title.size() >= 1
-        && data.title.size() <= 100
-        && data.dateLabel is string
-        && data.dateLabel.size() <= 80
-        && data.legsSummary is string
-        && data.legsSummary.size() <= 160
+        && isBoundedStr(data.title, 1, 100)
+        && isBoundedStr(data.dateLabel, 0, 80)
+        && isBoundedStr(data.legsSummary, 0, 160)
         && data.totalDays is int
         && data.totalDays >= 1
         && data.totalDays <= 60
-        && isValidTravelers(data.travelers)
+        && data.travelerCount is int
+        && data.travelerCount >= 1
+        && data.travelerCount <= 20
         && isValidId(data.updatedBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -367,11 +490,8 @@ service cloud.firestore {
           (data.kind == 'email' && inviteId == 'e_' + data.targetHash)
           || (data.kind == 'phone' && inviteId == 'p_' + data.targetHash)
         )
-        && data.displayHint is string
-        && data.displayHint.size() >= 1
-        && data.displayHint.size() <= 80
-        && data.label is string
-        && data.label.size() <= 40
+        && isBoundedStr(data.displayHint, 1, 80)
+        && isBoundedStr(data.label, 0, 40)
         && data.status in ['pending', 'accepted', 'revoked']
         && isValidId(data.createdByUid)
         && (data.acceptedByUid == '' || isValidId(data.acceptedByUid))
@@ -380,21 +500,8 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidPlanPayload(plan) {
-      return plan is map
-        && plan.size() <= 30
-        && plan.keys().hasAll([
-          'id',
-          'schemaVersion',
-          'title',
-          'totalDays',
-          'travelers',
-          'legs',
-          'bookings',
-          'stays',
-          'days'
-        ])
-        && plan.keys().hasOnly([
+    function isValidPlanCoreDoc(data) {
+      return data.keys().hasAll([
           'id',
           'schemaVersion',
           'title',
@@ -405,195 +512,399 @@ service cloud.firestore {
           'totalDays',
           'defaultBudgetCap',
           'defaultCashBuffer',
-          'travelers',
-          'legs',
-          'bookings',
-          'stays',
-          'days',
-          'phaseChecklists',
-          'rules',
           'weatherBackupNote',
-          'milestones',
-          'experienceFilters',
-          'paymentBuckets',
-          'spendCategories',
-          'walletFields',
-          'emergencyFields',
-          'preferences',
           'calendarName',
           'calendarProdId',
           'calendarUidPrefix',
+          'pace',
+          'vibes',
+          'mustDos',
+          'constraints',
           'createdAt',
-          'updatedAt'
+          'updatedAt',
+          'updatedBy',
+          'updatedAtServer'
         ])
-        && isValidId(plan.id)
-        && plan.schemaVersion == 3
-        && plan.title is string
-        && plan.title.size() >= 1
-        && plan.title.size() <= 100
-        && (!('shortTitle' in plan) || (plan.shortTitle is string && plan.shortTitle.size() <= 60))
-        && (!('dateLabel' in plan) || (plan.dateLabel is string && plan.dateLabel.size() <= 80))
-        && (!('startDate' in plan) || (plan.startDate is string && plan.startDate.size() <= 16))
-        && (!('endDate' in plan) || (plan.endDate is string && plan.endDate.size() <= 16))
-        && plan.totalDays is int
-        && plan.totalDays >= 1
-        && plan.totalDays <= 60
-        && (!('defaultBudgetCap' in plan) || (plan.defaultBudgetCap is int && plan.defaultBudgetCap >= 0 && plan.defaultBudgetCap <= 50000000))
-        && (!('defaultCashBuffer' in plan) || (plan.defaultCashBuffer is string && plan.defaultCashBuffer.size() <= 16))
-        && isValidTravelers(plan.travelers)
-        && plan.legs is list
-        && plan.legs.size() <= 20
-        && plan.bookings is list
-        && plan.bookings.size() <= 120
-        && plan.stays is list
-        && plan.stays.size() <= 60
-        && plan.days is list
-        && plan.days.size() <= 60
-        && (!('phaseChecklists' in plan) || (plan.phaseChecklists is list && plan.phaseChecklists.size() <= 6))
-        && (!('rules' in plan) || (plan.rules is list && plan.rules.size() <= 20))
-        && (!('weatherBackupNote' in plan) || (plan.weatherBackupNote is string && plan.weatherBackupNote.size() <= 400))
-        && (!('milestones' in plan) || (plan.milestones is list && plan.milestones.size() <= 30))
-        && (!('experienceFilters' in plan) || (plan.experienceFilters is list && plan.experienceFilters.size() <= 16))
-        && (!('paymentBuckets' in plan) || (plan.paymentBuckets is list && plan.paymentBuckets.size() <= 10))
-        && (!('spendCategories' in plan) || (plan.spendCategories is list && plan.spendCategories.size() <= 12))
-        && (!('walletFields' in plan) || (plan.walletFields is list && plan.walletFields.size() <= 30))
-        && (!('emergencyFields' in plan) || (plan.emergencyFields is list && plan.emergencyFields.size() <= 20))
-        && (!('preferences' in plan) || (plan.preferences is map && plan.preferences.size() <= 10))
-        && (!('calendarName' in plan) || (plan.calendarName is string && plan.calendarName.size() <= 120))
-        && (!('calendarProdId' in plan) || (plan.calendarProdId is string && plan.calendarProdId.size() <= 120))
-        && (!('calendarUidPrefix' in plan) || (plan.calendarUidPrefix is string && plan.calendarUidPrefix.size() <= 64))
-        && (!('createdAt' in plan) || isValidEpochMs(plan.createdAt))
-        && (!('updatedAt' in plan) || isValidEpochMs(plan.updatedAt));
+        && data.keys().hasOnly([
+          'id',
+          'schemaVersion',
+          'title',
+          'shortTitle',
+          'dateLabel',
+          'startDate',
+          'endDate',
+          'totalDays',
+          'defaultBudgetCap',
+          'defaultCashBuffer',
+          'weatherBackupNote',
+          'calendarName',
+          'calendarProdId',
+          'calendarUidPrefix',
+          'pace',
+          'vibes',
+          'mustDos',
+          'constraints',
+          'createdAt',
+          'updatedAt',
+          'updatedBy',
+          'updatedAtServer'
+        ])
+        && isValidId(data.id)
+        && data.schemaVersion is int
+        && data.schemaVersion == 3
+        && isBoundedStr(data.title, 1, 100)
+        && isBoundedStr(data.shortTitle, 0, 60)
+        && isBoundedStr(data.dateLabel, 0, 80)
+        && isBoundedStr(data.startDate, 0, 16)
+        && data.startDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')
+        && isBoundedStr(data.endDate, 0, 16)
+        && data.endDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')
+        && data.totalDays is int
+        && data.totalDays >= 1
+        && data.totalDays <= 60
+        && data.defaultBudgetCap is int
+        && data.defaultBudgetCap >= 0
+        && data.defaultBudgetCap <= 50000000
+        && isBoundedStr(data.defaultCashBuffer, 0, 16)
+        && data.defaultCashBuffer.matches('^[0-9]*$')
+        && isBoundedStr(data.weatherBackupNote, 0, 400)
+        && isBoundedStr(data.calendarName, 0, 120)
+        && isBoundedStr(data.calendarProdId, 0, 120)
+        && isBoundedStr(data.calendarUidPrefix, 0, 64)
+        && data.pace is string
+        && data.pace in ['relaxed', 'balanced', 'packed']
+        && isValidStrList10(data.vibes, 1, 28)
+        && isBoundedStr(data.mustDos, 0, 1200)
+        && isBoundedStr(data.constraints, 0, 800)
+        && isValidEpochMs(data.createdAt)
+        && isValidEpochMs(data.updatedAt)
+        && data.updatedAt >= data.createdAt
+        && data.updatedBy == request.auth.uid
+        && data.updatedAtServer == request.time;
     }
 
-    function isValidCustomStop(stop) {
-      return stop is map
-        && stop.keys().hasAll(['id', 'title'])
-        && stop.keys().hasOnly([
+    function isValidProgressCoreDoc(data) {
+      return data.keys().hasAll([
+          'version',
+          'activeDay',
+          'budgetCap',
+          'cashBuffer',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'version',
+          'activeDay',
+          'budgetCap',
+          'cashBuffer',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.version is int
+        && data.version >= 1
+        && data.version <= 10
+        && data.activeDay is int
+        && data.activeDay >= 1
+        && data.activeDay <= 60
+        && data.budgetCap is int
+        && data.budgetCap >= 0
+        && data.budgetCap <= 50000000
+        && isBoundedStr(data.cashBuffer, 0, 16)
+        && data.cashBuffer.matches('^[0-9]*$')
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPlanEntryDoc(data, entryId) {
+      return data.keys().hasAll(['id', 'kind', 'sortOrder', 'payloadJson', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'kind', 'sortOrder', 'payloadJson', 'updatedBy', 'updatedAt'])
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.kind is string
+        && data.kind in [
+          'traveler',
+          'leg',
+          'booking',
+          'stay',
+          'day',
+          'rule',
+          'milestone',
+          'checklist_phase',
+          'filter',
+          'payment_bucket',
+          'spend_category',
+          'wallet_field',
+          'emergency_field',
+          'leg_note'
+        ]
+        && data.sortOrder is int
+        && data.sortOrder >= 0
+        && data.sortOrder <= 1000
+        && isBoundedStr(data.payloadJson, 2, 8000)
+        && data.payloadJson.matches('^[{].*[}]$')
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPlanStopDoc(data, stopId) {
+      return data.keys().hasAll([
           'id',
+          'day',
+          'sortOrder',
           'slot',
           'time',
           'title',
           'desc',
           'highlights',
-          'maps',
+          'tags',
+          'mapLabels',
+          'mapQueries',
           'est',
           'estNote',
-          'tags',
           'transitAfter',
           'bookingId',
           'legId',
           'isCustom',
-          'day',
-          'mapQuery'
-        ])
-        && isValidId(stop.id)
-        && stop.title is string
-        && stop.title.size() >= 1
-        && stop.title.size() <= 140
-        && (!('desc' in stop) || (stop.desc is string && stop.desc.size() <= 360))
-        && (!('time' in stop) || (stop.time is string && stop.time.size() <= 36))
-        && (!('slot' in stop) || (stop.slot is string && stop.slot in ['Morning', 'Afternoon', 'Evening', 'Night']))
-        && (!('est' in stop) || (stop.est is int && stop.est >= 0 && stop.est <= 50000000))
-        && (!('estNote' in stop) || (stop.estNote is string && stop.estNote.size() <= 160))
-        && (!('transitAfter' in stop) || (stop.transitAfter is string && stop.transitAfter.size() <= 140))
-        && (!('bookingId' in stop) || (stop.bookingId is string && stop.bookingId.size() <= 40))
-        && (!('legId' in stop) || (stop.legId is string && stop.legId.size() <= 40))
-        && (!('isCustom' in stop) || stop.isCustom is bool)
-        && (!('mapQuery' in stop) || (stop.mapQuery is string && stop.mapQuery.size() <= 200))
-        && (!('day' in stop) || (stop.day is int && stop.day >= 0 && stop.day <= 60))
-        && (!('highlights' in stop) || (stop.highlights is list && stop.highlights.size() <= 6))
-        && (!('maps' in stop) || (stop.maps is list && stop.maps.size() <= 4))
-        && (!('tags' in stop) || (stop.tags is list && stop.tags.size() <= 4));
-    }
-
-    function isValidCustomPackingItem(item) {
-      return item is map
-        && item.keys().hasAll(['id', 'text'])
-        && item.keys().hasOnly(['id', 'text', 'phase'])
-        && isValidId(item.id)
-        && item.text is string
-        && item.text.size() >= 1
-        && item.text.size() <= 200
-        && (!('phase' in item) || (item.phase is string && item.phase in ['pre', 'mid', 'end']));
-    }
-
-    function isValidProgressDoc(payload) {
-      return payload is map
-        && payload.keys().hasAll(['updatedBy', 'updatedAt'])
-        && payload.keys().hasOnly([
-          'version',
-          'activeDay',
-          'budgetCap',
-          'cashBuffer',
-          'selectedStayTiers',
-          'checkedStops',
-          'checkedDayItems',
-          'checkedMaster',
-          'checkedPacking',
-          'wallet',
-          'paymentModes',
-          'stopNotes',
-          'skippedStops',
-          'stopOrder',
-          'customStops',
-          'customPacking',
           'updatedBy',
           'updatedAt'
         ])
-        && (!('version' in payload) || (payload.version is int && payload.version >= 1 && payload.version <= 10))
-        && (!('activeDay' in payload) || (payload.activeDay is int && payload.activeDay >= 1 && payload.activeDay <= 60))
-        && (!('budgetCap' in payload) || (payload.budgetCap is int && payload.budgetCap >= 0 && payload.budgetCap <= 50000000))
-        && (!('cashBuffer' in payload) || (payload.cashBuffer is string && payload.cashBuffer.size() <= 16))
-        // Note: CEL cannot iterate arbitrary map keys/values; enforce strict entry-count bounds on dynamic progress maps.
-        && (!('selectedStayTiers' in payload) || (payload.selectedStayTiers is map && payload.selectedStayTiers.size() <= 30))
-        && (!('checkedStops' in payload) || (payload.checkedStops is map && payload.checkedStops.size() <= 400))
-        && (!('checkedDayItems' in payload) || (payload.checkedDayItems is map && payload.checkedDayItems.size() <= 250))
-        && (!('checkedMaster' in payload) || (payload.checkedMaster is map && payload.checkedMaster.size() <= 100))
-        && (!('checkedPacking' in payload) || (payload.checkedPacking is map && payload.checkedPacking.size() <= 250))
-        && (!('wallet' in payload) || (payload.wallet is map && payload.wallet.size() <= 60))
-        && (!('paymentModes' in payload) || (payload.paymentModes is map && payload.paymentModes.size() <= 400))
-        && (!('stopNotes' in payload) || (payload.stopNotes is map && payload.stopNotes.size() <= 400))
-        && (!('skippedStops' in payload) || (payload.skippedStops is map && payload.skippedStops.size() <= 400))
-        && (!('stopOrder' in payload) || (payload.stopOrder is map && payload.stopOrder.size() <= 60))
-        && (!('customStops' in payload) || (
-          payload.customStops is list
-          && payload.customStops.size() <= 120
-          && (payload.customStops.size() == 0 || (
-            isValidCustomStop(payload.customStops[0])
-            && isValidCustomStop(payload.customStops[payload.customStops.size() - 1])
-          ))
-        ))
-        && (!('customPacking' in payload) || (
-          payload.customPacking is list
-          && payload.customPacking.size() <= 120
-          && (payload.customPacking.size() == 0 || (
-            isValidCustomPackingItem(payload.customPacking[0])
-            && isValidCustomPackingItem(payload.customPacking[payload.customPacking.size() - 1])
-          ))
-        ))
-        && payload.updatedBy == request.auth.uid
-        && payload.updatedAt == request.time;
+        && data.keys().hasOnly([
+          'id',
+          'day',
+          'sortOrder',
+          'slot',
+          'time',
+          'title',
+          'desc',
+          'highlights',
+          'tags',
+          'mapLabels',
+          'mapQueries',
+          'est',
+          'estNote',
+          'transitAfter',
+          'bookingId',
+          'legId',
+          'isCustom',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.id == stopId
+        && isValidId(data.id)
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 60
+        && data.sortOrder is int
+        && data.sortOrder >= 0
+        && data.sortOrder <= 100
+        && data.slot is string
+        && data.slot in ['Morning', 'Afternoon', 'Evening', 'Night']
+        && isBoundedStr(data.time, 0, 36)
+        && isBoundedStr(data.title, 1, 140)
+        && isBoundedStr(data.desc, 0, 360)
+        && isValidStrList6(data.highlights, 1, 140)
+        && isValidStrList4(data.tags, 1, 28)
+        && isValidStrList4(data.mapLabels, 0, 40)
+        && isValidStrList4(data.mapQueries, 0, 200)
+        && data.mapLabels.size() == data.mapQueries.size()
+        && data.est is int
+        && data.est >= 0
+        && data.est <= 50000000
+        && isBoundedStr(data.estNote, 0, 160)
+        && isBoundedStr(data.transitAfter, 0, 140)
+        && isBoundedStr(data.bookingId, 0, 40)
+        && isBoundedStr(data.legId, 0, 40)
+        && data.isCustom is bool
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
     }
 
-    function isValidExpensePayer(payer) {
-      return payer is map
-        && payer.keys().hasAll(['travelerId', 'amount'])
-        && payer.keys().hasOnly(['travelerId', 'amount'])
-        && isValidId(payer.travelerId)
-        && payer.amount is int
-        && payer.amount >= 0
-        && payer.amount <= 50000000;
+    function isValidStopNoteDoc(data, noteId) {
+      return isValidId(noteId)
+        && data.keys().hasAll(['stopId', 'note', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['stopId', 'note', 'updatedBy', 'updatedAt'])
+        && isBoundedStr(data.stopId, 1, 80)
+        && isBoundedStr(data.note, 1, 1000)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidWalletEntryDoc(data, fieldDocId) {
+      return isValidId(fieldDocId)
+        && data.keys().hasAll(['fieldKey', 'value', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['fieldKey', 'value', 'updatedBy', 'updatedAt'])
+        && isBoundedStr(data.fieldKey, 1, 60)
+        && isBoundedStr(data.value, 1, 240)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCustomStopDoc(data, stopId) {
+      return data.keys().hasAll([
+          'id',
+          'day',
+          'slot',
+          'time',
+          'title',
+          'desc',
+          'highlights',
+          'tags',
+          'mapQuery',
+          'est',
+          'estNote',
+          'transitAfter',
+          'legId',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'day',
+          'slot',
+          'time',
+          'title',
+          'desc',
+          'highlights',
+          'tags',
+          'mapQuery',
+          'est',
+          'estNote',
+          'transitAfter',
+          'legId',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.id == stopId
+        && isValidId(data.id)
+        && data.day is int
+        && data.day >= 0
+        && data.day <= 60
+        && data.slot is string
+        && data.slot in ['Morning', 'Afternoon', 'Evening', 'Night']
+        && isBoundedStr(data.time, 0, 36)
+        && isBoundedStr(data.title, 1, 140)
+        && isBoundedStr(data.desc, 0, 360)
+        && isValidStrList6(data.highlights, 1, 140)
+        && isValidStrList4(data.tags, 1, 28)
+        && isBoundedStr(data.mapQuery, 0, 200)
+        && data.est is int
+        && data.est >= 0
+        && data.est <= 50000000
+        && isBoundedStr(data.estNote, 0, 160)
+        && isBoundedStr(data.transitAfter, 0, 140)
+        && isBoundedStr(data.legId, 0, 40)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCustomPackingDoc(data, itemId) {
+      return data.keys().hasAll(['id', 'text', 'phase', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'text', 'phase', 'updatedBy', 'updatedAt'])
+        && data.id == itemId
+        && isValidId(data.id)
+        && isBoundedStr(data.text, 1, 200)
+        && data.phase is string
+        && data.phase in ['pre', 'mid', 'end']
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProgressFlagDoc(data, flagId) {
+      return data.keys().hasAll(['id', 'kind', 'key', 'boolVal', 'strVal', 'orderCsv', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'kind', 'key', 'boolVal', 'strVal', 'orderCsv', 'updatedBy', 'updatedAt'])
+        && data.id == flagId
+        && isValidId(data.id)
+        && data.kind is string
+        && data.kind in [
+          'stay_tier',
+          'checked_stop',
+          'checked_day_item',
+          'checked_master',
+          'checked_packing',
+          'payment_mode',
+          'skipped_stop',
+          'stop_order'
+        ]
+        && isBoundedStr(data.key, 1, 80)
+        && data.boolVal is bool
+        && isBoundedStr(data.strVal, 0, 64)
+        && isBoundedStr(data.orderCsv, 0, 1200)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    // Concise validator so all 20 payers + 20 participants stay well within CEL's 1,000-expression budget
+    function isValidPayer(p) {
+      return p is map
+        && p.size() == 2
+        && 'travelerId' in p
+        && 'amount' in p
+        && p.travelerId is string
+        && p.travelerId.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && p.amount is int
+        && p.amount >= 0
+        && p.amount <= 50000000;
+    }
+
+    function isValidExpensePayers(list) {
+      return list is list
+        && list.size() <= 20
+        && (list.size() < 1 || isValidPayer(list[0]))
+        && (list.size() < 2 || isValidPayer(list[1]))
+        && (list.size() < 3 || isValidPayer(list[2]))
+        && (list.size() < 4 || isValidPayer(list[3]))
+        && (list.size() < 5 || isValidPayer(list[4]))
+        && (list.size() < 6 || isValidPayer(list[5]))
+        && (list.size() < 7 || isValidPayer(list[6]))
+        && (list.size() < 8 || isValidPayer(list[7]))
+        && (list.size() < 9 || isValidPayer(list[8]))
+        && (list.size() < 10 || isValidPayer(list[9]))
+        && (list.size() < 11 || isValidPayer(list[10]))
+        && (list.size() < 12 || isValidPayer(list[11]))
+        && (list.size() < 13 || isValidPayer(list[12]))
+        && (list.size() < 14 || isValidPayer(list[13]))
+        && (list.size() < 15 || isValidPayer(list[14]))
+        && (list.size() < 16 || isValidPayer(list[15]))
+        && (list.size() < 17 || isValidPayer(list[16]))
+        && (list.size() < 18 || isValidPayer(list[17]))
+        && (list.size() < 19 || isValidPayer(list[18]))
+        && (list.size() < 20 || isValidPayer(list[19]));
     }
 
     // Note: participants[].shares may be fractional (is number, allowing float or int).
-    function isValidExpenseParticipant(participant) {
-      return participant is map
-        && participant.keys().hasAll(['travelerId'])
-        && participant.keys().hasOnly(['travelerId', 'amount', 'shares'])
-        && isValidId(participant.travelerId)
-        && (!('amount' in participant) || (participant.amount is int && participant.amount >= 0 && participant.amount <= 50000000))
-        && (!('shares' in participant) || (participant.shares is number && participant.shares >= 0 && participant.shares <= 100));
+    function isValidParticipant(p) {
+      return p is map
+        && p.keys().hasOnly(['travelerId', 'amount', 'shares'])
+        && 'travelerId' in p
+        && p.travelerId is string
+        && p.travelerId.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && (!('amount' in p) || (p.amount is int && p.amount >= 0 && p.amount <= 50000000))
+        && (!('shares' in p) || (p.shares is number && p.shares >= 0 && p.shares <= 100));
+    }
+
+    function isValidExpenseParticipants(list) {
+      return list is list
+        && list.size() <= 20
+        && (list.size() < 1 || isValidParticipant(list[0]))
+        && (list.size() < 2 || isValidParticipant(list[1]))
+        && (list.size() < 3 || isValidParticipant(list[2]))
+        && (list.size() < 4 || isValidParticipant(list[3]))
+        && (list.size() < 5 || isValidParticipant(list[4]))
+        && (list.size() < 6 || isValidParticipant(list[5]))
+        && (list.size() < 7 || isValidParticipant(list[6]))
+        && (list.size() < 8 || isValidParticipant(list[7]))
+        && (list.size() < 9 || isValidParticipant(list[8]))
+        && (list.size() < 10 || isValidParticipant(list[9]))
+        && (list.size() < 11 || isValidParticipant(list[10]))
+        && (list.size() < 12 || isValidParticipant(list[11]))
+        && (list.size() < 13 || isValidParticipant(list[12]))
+        && (list.size() < 14 || isValidParticipant(list[13]))
+        && (list.size() < 15 || isValidParticipant(list[14]))
+        && (list.size() < 16 || isValidParticipant(list[15]))
+        && (list.size() < 17 || isValidParticipant(list[16]))
+        && (list.size() < 18 || isValidParticipant(list[17]))
+        && (list.size() < 19 || isValidParticipant(list[18]))
+        && (list.size() < 20 || isValidParticipant(list[19]));
     }
 
     function isValidExpenseDoc(data, expenseId) {
@@ -609,7 +920,9 @@ service cloud.firestore {
           'participants',
           'createdByUid',
           'createdAt',
-          'updatedAt'
+          'updatedAt',
+          'serverCreatedAt',
+          'serverUpdatedAt'
         ])
         && data.keys().hasOnly([
           'id',
@@ -626,45 +939,34 @@ service cloud.firestore {
           'note',
           'createdByUid',
           'createdAt',
-          'updatedAt'
+          'updatedAt',
+          'serverCreatedAt',
+          'serverUpdatedAt'
         ])
         && data.id == expenseId
         && isValidId(data.id)
-        && data.title is string
-        && data.title.size() >= 1
-        && data.title.size() <= 120
+        && isBoundedStr(data.title, 1, 120)
         && data.day is int
         && data.day >= 0
         && data.day <= 60
-        && data.category is string
-        && data.category.size() <= 32
-        && data.paymentMode is string
-        && data.paymentMode.size() <= 32
+        && isBoundedStr(data.category, 0, 32)
+        && isBoundedStr(data.paymentMode, 0, 32)
         && data.amount is int
         && data.amount >= 0
         && data.amount <= 50000000
-        && data.payers is list
-        && data.payers.size() <= 20
-        && (data.payers.size() == 0 || (
-          isValidExpensePayer(data.payers[0])
-          && isValidExpensePayer(data.payers[int(data.payers.size() / 2)])
-          && isValidExpensePayer(data.payers[data.payers.size() - 1])
-        ))
+        && isValidExpensePayers(data.payers)
         && data.splitMode is string
         && data.splitMode in ['equal', 'selected', 'exact', 'shares']
-        && data.participants is list
-        && data.participants.size() <= 20
-        && (data.participants.size() == 0 || (
-          isValidExpenseParticipant(data.participants[0])
-          && isValidExpenseParticipant(data.participants[int(data.participants.size() / 2)])
-          && isValidExpenseParticipant(data.participants[data.participants.size() - 1])
-        ))
-        && (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 64))
-        && (!('legId' in data) || (data.legId is string && data.legId.size() <= 40))
-        && (!('note' in data) || (data.note is string && data.note.size() <= 260))
+        && isValidExpenseParticipants(data.participants)
+        && (!('linkedItemId' in data) || isBoundedStr(data.linkedItemId, 0, 64))
+        && (!('legId' in data) || isBoundedStr(data.legId, 0, 40))
+        && (!('note' in data) || isBoundedStr(data.note, 0, 260))
         && isValidId(data.createdByUid)
         && isValidEpochMs(data.createdAt)
-        && isValidEpochMs(data.updatedAt);
+        && isValidEpochMs(data.updatedAt)
+        && data.updatedAt >= data.createdAt
+        && data.serverCreatedAt is timestamp
+        && data.serverUpdatedAt is timestamp;
     }
 
     function isValidSettlementDoc(data, settlementId) {
@@ -674,7 +976,9 @@ service cloud.firestore {
           'toTravelerId',
           'amount',
           'settledAt',
-          'createdByUid'
+          'createdByUid',
+          'serverCreatedAt',
+          'serverUpdatedAt'
         ])
         && data.keys().hasOnly([
           'id',
@@ -684,7 +988,9 @@ service cloud.firestore {
           'method',
           'note',
           'settledAt',
-          'createdByUid'
+          'createdByUid',
+          'serverCreatedAt',
+          'serverUpdatedAt'
         ])
         && data.id == settlementId
         && isValidId(data.id)
@@ -694,10 +1000,12 @@ service cloud.firestore {
         && data.amount is int
         && data.amount >= 1
         && data.amount <= 50000000
-        && (!('method' in data) || (data.method is string && data.method.size() <= 32))
-        && (!('note' in data) || (data.note is string && data.note.size() <= 180))
+        && (!('method' in data) || isBoundedStr(data.method, 0, 32))
+        && (!('note' in data) || isBoundedStr(data.note, 0, 180))
         && isValidEpochMs(data.settledAt)
-        && isValidId(data.createdByUid);
+        && isValidId(data.createdByUid)
+        && data.serverCreatedAt is timestamp
+        && data.serverUpdatedAt is timestamp;
     }
 
     // Private per-user profile pointer storing joined trips
@@ -736,6 +1044,7 @@ service cloud.firestore {
         && isValidTripCode(tripId)
         && exists(/databases/$(database)/documents/trips/$(tripId))
         && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids.size() <= 1
         && !existsAfter(/databases/$(database)/documents/trips/$(tripId))
         && incoming().keys().hasAll(['deletedByUid', 'deletedAt'])
         && incoming().keys().hasOnly(['deletedByUid', 'deletedAt'])
@@ -750,6 +1059,7 @@ service cloud.firestore {
       allow get: if isVerifiedGoogleUser()
         && isValidTripCode(tripId)
         && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+        && resource != null
         && request.auth.uid in existing().memberUids;
 
       allow create: if isVerifiedGoogleUser()
@@ -777,18 +1087,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          // Action 1: Existing member updates trip metadata, travelers, or own profile
+          // Action 1: Existing member updates trip metadata, travelerCount, or own profile
           (
             request.auth.uid in existing().memberUids
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateLabel', 'legsSummary', 'totalDays', 'travelers', 'memberProfiles', 'updatedBy', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateLabel', 'legsSummary', 'totalDays', 'travelerCount', 'memberProfiles', 'updatedBy', 'updatedAt'])
             && (
               !('memberProfiles' in incoming().diff(existing()).affectedKeys())
               || (
                 incoming().memberProfiles.diff(existing().memberProfiles).affectedKeys().hasOnly([request.auth.uid])
-                && (
-                  !(request.auth.uid in incoming().memberProfiles)
-                  || isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
-                )
+                && request.auth.uid in incoming().memberProfiles
+                && isValidMemberProfile(incoming().memberProfiles[request.auth.uid])
               )
             )
           )
@@ -824,7 +1132,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
           ||
-          // Action 4: Owner removes a non-owner member (profile removal bound to exact removed UID)
+          // Action 4: Owner removes a non-owner member (removed UID must be deleted from memberProfiles)
           (
             existing().ownerUid == request.auth.uid
             && incoming().memberUids.size() == existing().memberUids.size() - 1
@@ -834,17 +1142,20 @@ service cloud.firestore {
             && incoming().memberProfiles.diff(existing().memberProfiles).removedKeys().difference(existing().memberUids.toSet().difference(incoming().memberUids.toSet())).size() == 0
             && incoming().memberProfiles.diff(existing().memberProfiles).addedKeys().size() == 0
             && incoming().memberProfiles.diff(existing().memberProfiles).changedKeys().size() == 0
+            && incoming().memberProfiles.keys().toSet().intersection(existing().memberUids.toSet().difference(incoming().memberUids.toSet())).size() == 0
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedBy', 'updatedAt'])
           )
         );
 
       allow delete: if isVerifiedGoogleUser()
         && isValidTripCode(tripId)
+        && resource != null
         && existing().ownerUid == request.auth.uid
+        && existing().memberUids.size() <= 1
         && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && existsAfter(/databases/$(database)/documents/deletedTrips/$(tripId));
 
-      // Subcollection: Strict invite allowlist (hashes & masked hints only; owner-enumerated)
+      // Subcollection: Strict invite allowlist (hashes and masked hints only; owner-enumerated)
       match /invites/{inviteId} {
         allow list: if isTripOwner(tripId);
 
@@ -853,13 +1164,19 @@ service cloud.firestore {
             isVerifiedGoogleUser()
             && isValidTripCode(tripId)
             && isValidInviteId(inviteId)
+            && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+            && exists(/databases/$(database)/documents/trips/$(tripId))
             && resource != null
             && (
               (
                 existing().kind == 'email'
                 && inviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
+                && (
+                  (existing().status == 'pending' && existing().expiresAt > request.time)
+                  || request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
+                )
               )
-              || existing().acceptedByUid == request.auth.uid
+              || (existing().acceptedByUid == request.auth.uid && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids)
             )
           );
 
@@ -877,6 +1194,7 @@ service cloud.firestore {
         allow update: if isVerifiedGoogleUser()
           && isValidTripCode(tripId)
           && isValidInviteId(inviteId)
+          && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
           && isValidInviteDoc(incoming(), inviteId)
           && areImmutableFieldsUnchanged(['id', 'kind', 'targetHash', 'displayHint', 'createdByUid', 'createdAt', 'expiresAt'])
           && incoming().updatedAt == request.time
@@ -918,30 +1236,107 @@ service cloud.firestore {
           && isValidInviteId(inviteId);
       }
 
-      // Subcollection: Trip blueprint plan & real-time progress
+      // Subcollection: Scalar plan core & progress core (legacy docs remain readable via get)
       match /meta/{docId} {
         allow get: if isTripMember(tripId) && docId in ['plan', 'progress'];
         allow list: if false;
 
-        allow create, update: if isTripMember(tripId)
+        allow create: if (
+          isTripMember(tripId)
+          || (
+            isVerifiedGoogleUser()
+            && isValidTripCode(tripId)
+            && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+            && !exists(/databases/$(database)/documents/trips/$(tripId))
+            && existsAfter(/databases/$(database)/documents/trips/$(tripId))
+            && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid
+            && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
+          )
+        )
+          && (
+            (docId == 'plan' && isValidPlanCoreDoc(incoming()))
+            || (docId == 'progress' && isValidProgressCoreDoc(incoming()))
+          );
+
+        allow update: if isTripMember(tripId)
           && (
             (
               docId == 'plan'
-              && incoming().keys().hasAll(['planPayload', 'schemaVersion', 'updatedBy', 'updatedAt'])
-              && incoming().keys().hasOnly(['planPayload', 'schemaVersion', 'updatedBy', 'updatedAt'])
-              && isValidPlanPayload(incoming().planPayload)
-              && incoming().schemaVersion == 3
-              && incoming().updatedBy == request.auth.uid
-              && incoming().updatedAt == request.time
+              && isValidPlanCoreDoc(incoming())
+              && (
+                'planPayload' in existing()
+                || (
+                  areImmutableFieldsUnchanged(['id', 'createdAt'])
+                  && incoming().updatedAt >= existing().updatedAt
+                )
+              )
             )
-            ||
-            (
-              docId == 'progress'
-              && isValidProgressDoc(incoming())
-            )
+            || (docId == 'progress' && isValidProgressCoreDoc(incoming()))
           );
 
         allow delete: if isTripOwner(tripId) && docId in ['plan', 'progress'];
+      }
+
+      // Subcollection: Flat plan entries (travelers, legs, bookings, stays, days, rules, etc.)
+      match /planEntries/{entryId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isTripMember(tripId)
+          && isValidPlanEntryDoc(incoming(), entryId);
+        allow update: if isTripMember(tripId)
+          && isValidPlanEntryDoc(incoming(), entryId)
+          && areImmutableFieldsUnchanged(['kind']);
+        allow delete: if isTripMember(tripId);
+      }
+
+      // Subcollection: Flat itinerary stops
+      match /planStops/{stopId} {
+        allow get, list: if isTripMember(tripId);
+        allow create, update: if isTripMember(tripId)
+          && isValidPlanStopDoc(incoming(), stopId);
+        allow delete: if isTripMember(tripId);
+      }
+
+      // Subcollection: Per-stop user notes
+      match /stopNotes/{noteId} {
+        allow get, list: if isTripMember(tripId);
+        allow create, update: if isTripMember(tripId)
+          && isValidStopNoteDoc(incoming(), noteId);
+        allow delete: if isTripMember(tripId);
+      }
+
+      // Subcollection: Per-field wallet entries
+      match /wallet/{fieldDocId} {
+        allow get, list: if isTripMember(tripId);
+        allow create, update: if isTripMember(tripId)
+          && isValidWalletEntryDoc(incoming(), fieldDocId);
+        allow delete: if isTripMember(tripId);
+      }
+
+      // Subcollection: Per-item custom stops
+      match /customStops/{stopId} {
+        allow get, list: if isTripMember(tripId);
+        allow create, update: if isTripMember(tripId)
+          && isValidCustomStopDoc(incoming(), stopId);
+        allow delete: if isTripMember(tripId);
+      }
+
+      // Subcollection: Per-item custom packing list items
+      match /customPacking/{itemId} {
+        allow get, list: if isTripMember(tripId);
+        allow create, update: if isTripMember(tripId)
+          && isValidCustomPackingDoc(incoming(), itemId);
+        allow delete: if isTripMember(tripId);
+      }
+
+      // Subcollection: Per-item progress flags (checks, skips, tiers, payment modes, stop order)
+      match /progressFlags/{flagId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if isTripMember(tripId)
+          && isValidProgressFlagDoc(incoming(), flagId);
+        allow update: if isTripMember(tripId)
+          && isValidProgressFlagDoc(incoming(), flagId)
+          && areImmutableFieldsUnchanged(['kind']);
+        allow delete: if isTripMember(tripId);
       }
 
       // Subcollection: Individual expenses (zero concurrent overwrite conflicts)
@@ -949,10 +1344,14 @@ service cloud.firestore {
         allow get, list: if isTripMember(tripId);
         allow create: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
-          && incoming().createdByUid == request.auth.uid;
+          && incoming().createdByUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
           && isValidExpenseDoc(incoming(), expenseId)
-          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt']);
+          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'serverCreatedAt'])
+          && incoming().updatedAt >= existing().updatedAt
+          && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
       }
 
@@ -961,10 +1360,13 @@ service cloud.firestore {
         allow get, list: if isTripMember(tripId);
         allow create: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
-          && incoming().createdByUid == request.auth.uid;
+          && incoming().createdByUid == request.auth.uid
+          && incoming().serverCreatedAt == request.time
+          && incoming().serverUpdatedAt == request.time;
         allow update: if isTripMember(tripId)
           && isValidSettlementDoc(incoming(), settlementId)
-          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'settledAt']);
+          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'settledAt', 'serverCreatedAt'])
+          && incoming().serverUpdatedAt == request.time;
         allow delete: if isTripMember(tripId);
       }
     }

@@ -21,9 +21,11 @@ import {
   getDocs,
   getFirestore,
   initializeFirestore,
+  limit,
   onSnapshot,
   persistentLocalCache,
   persistentMultipleTabManager,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -66,13 +68,29 @@ import {
 } from './shared/invites.ts';
 import {
   TRIP_CODE_RE,
-  computeStateDiff,
   generateTripCode,
   normalizeTripCode,
   sanitizeExpenseForFirestore,
   sanitizeProgressForFirestore,
   sanitizeSettlementForFirestore,
 } from './shared/stateSchema.ts';
+import {
+  TRIP_DATA_SUBCOLLECTIONS,
+  diffRecordMap,
+  reassemblePlanFromSubcollections,
+  reassembleProgressFromSubcollections,
+  splitPlanForSubcollections,
+  splitProgressForSubcollections,
+  toSafeDocId,
+  type CustomPackingDoc,
+  type CustomStopDoc,
+  type PlanEntryDoc,
+  type PlanStopDoc,
+  type ProgressCoreDoc,
+  type ProgressFlagDoc,
+  type StopNoteDoc,
+  type WalletEntryDoc,
+} from './shared/firestoreSubcollections.ts';
 import {
   TRAVELER_COLORS,
   sanitizeTripDefinition,
@@ -81,6 +99,7 @@ import {
   type SettlementEntry,
   type Traveler,
   type TripDefinition,
+  type TripProgress,
 } from './shared/tripModel.ts';
 import { CLOUD_HINT_KEY } from './shared/tripStore.ts';
 
@@ -151,9 +170,12 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error:', errInfo.operationType, errInfo.path, errInfo.error);
+  const redactedPath = errInfo.path
+    ? errInfo.path.replace(/\/invites\/[ep]_[a-f0-9]{64}/gi, '/invites/[REDACTED]')
+    : '';
   recordClientError('firestore_error', errInfo.error, {
     code: errInfo.operationType,
-    source: errInfo.path || '',
+    source: redactedPath,
   });
   throw new Error(JSON.stringify(errInfo));
 }
@@ -234,12 +256,40 @@ export class GroupCloudSync {
   private unsubs: Unsubscribe[] = [];
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastProgressDigest = '';
-  private lastProgressState: Record<string, unknown> | null = null;
+  private lastProgressCore: ProgressCoreDoc | null = null;
+  private lastStopNotes: Record<string, StopNoteDoc> = {};
+  private lastWallet: Record<string, WalletEntryDoc> = {};
+  private lastCustomStops: Record<string, CustomStopDoc> = {};
+  private lastCustomPacking: Record<string, CustomPackingDoc> = {};
+  private lastProgressFlags: Record<string, ProgressFlagDoc> = {};
   private lastPlanDigest = '';
+  private lastPlanCore: Record<string, unknown> | null = null;
+  private lastPlanEntries: Record<string, PlanEntryDoc> = {};
+  private lastPlanStops: Record<string, PlanStopDoc> = {};
+  private knownExpenseUpdatedAt = new Map<string, number>();
+  private knownSettlementIds = new Set<string>();
+  private hasSubcollectionPlan = false;
   private applyingRemote = false;
   private pendingInvite: PendingInvitePayload | null = null;
   private authResolved = false;
   private lastAuthError: AuthErrorInfo | null = null;
+
+  private resetSubcollectionCaches(): void {
+    this.lastProgressDigest = '';
+    this.lastProgressCore = null;
+    this.lastStopNotes = {};
+    this.lastWallet = {};
+    this.lastCustomStops = {};
+    this.lastCustomPacking = {};
+    this.lastProgressFlags = {};
+    this.lastPlanDigest = '';
+    this.lastPlanCore = null;
+    this.lastPlanEntries = {};
+    this.lastPlanStops = {};
+    this.knownExpenseUpdatedAt.clear();
+    this.knownSettlementIds.clear();
+    this.hasSubcollectionPlan = false;
+  }
 
   constructor(callbacks: GroupCloudCallbacks) {
     this.cb = callbacks;
@@ -456,9 +506,7 @@ export class GroupCloudSync {
     this.ownerUid = '';
     this.memberUids = [];
     this.memberProfiles = {};
-    this.lastProgressDigest = '';
-    this.lastProgressState = null;
-    this.lastPlanDigest = '';
+    this.resetSubcollectionCaches();
     this.setCloudHint(Boolean(u));
 
     if (!u) {
@@ -533,7 +581,7 @@ export class GroupCloudSync {
     if (!this.user) return;
     const uid = this.user.uid;
     const userRef = doc(db, 'users', uid);
-    const displayName = (this.user.displayName || this.user.email || 'Traveler').slice(0, 80);
+    const displayName = (this.user.displayName || this.user.email || 'Traveler').trim().slice(0, 80) || 'Traveler';
 
     try {
       const existing = await getDoc(userRef);
@@ -637,7 +685,7 @@ export class GroupCloudSync {
     if (!plan) throw new Error('Create a trip first before starting live sync.');
 
     const uid = this.user.uid;
-    const displayName = (this.user.displayName || this.user.email || 'Organizer').slice(0, 60);
+    const displayName = (this.user.displayName || this.user.email || 'Organizer').trim().slice(0, 60) || 'Organizer';
     const code = generateTripCode(slugifyPrefix(plan.title));
     const legsSummary = plan.legs.map((l) => l.name).join(' → ').slice(0, 160);
     const myColor = TRAVELER_COLORS[0];
@@ -645,7 +693,11 @@ export class GroupCloudSync {
     this.emit('saving', 'Creating private Group Trip Space…');
 
     try {
-      // Atomic initial batch: meta + plan + progress (no partial trip space on network drop)
+      const splitPlan = splitPlanForSubcollections(plan);
+      const progressRaw = (this.cb.getLocalProgress() || {}) as unknown as TripProgress;
+      const splitProg = splitProgressForSubcollections(progressRaw);
+
+      // Atomic initial batch: trip meta + scalar plan core + scalar progress core
       const initBatch = writeBatch(db);
       initBatch.set(doc(db, 'trips', code), {
         ownerUid: uid,
@@ -655,63 +707,131 @@ export class GroupCloudSync {
         },
         inviteCode: code,
         lastInviteId: '',
-        title: plan.title.slice(0, 100),
+        title: plan.title.trim().slice(0, 100) || 'My Trip',
         dateLabel: plan.dateLabel.slice(0, 80),
         legsSummary,
         totalDays: plan.totalDays,
-        travelers: plan.travelers.slice(0, 20),
+        travelerCount: Math.max(1, Math.min(20, plan.travelers.length || 1)),
         updatedBy: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
       initBatch.set(doc(db, 'trips', code, 'meta', 'plan'), {
-        planPayload: plan,
-        schemaVersion: 3,
+        ...splitPlan.core,
         updatedBy: uid,
-        updatedAt: serverTimestamp(),
+        updatedAtServer: serverTimestamp(),
       });
 
-      const progressRaw = this.cb.getLocalProgress() || {};
-      const progressPayload = sanitizeProgressForFirestore(progressRaw);
       initBatch.set(doc(db, 'trips', code, 'meta', 'progress'), {
-        ...progressPayload,
+        ...splitProg.core,
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
 
       await initBatch.commit();
-      this.lastPlanDigest = JSON.stringify(plan);
-      this.lastProgressState = progressPayload;
-      this.lastProgressDigest = JSON.stringify(progressPayload);
 
-      // 4. Batch-push existing local expenses & settlements into subcollections
       const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      const entriesMap: Record<string, PlanEntryDoc> = {};
+      for (const entry of splitPlan.entries) {
+        entriesMap[entry.id] = entry;
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'planEntries', entry.id), {
+            ...entry,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      const stopsMap: Record<string, PlanStopDoc> = {};
+      for (const st of splitPlan.stops) {
+        stopsMap[st.id] = st;
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'planStops', st.id), {
+            ...st,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      for (const [id, note] of Object.entries(splitProg.stopNotes)) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'stopNotes', id), { ...note, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+      for (const [id, entry] of Object.entries(splitProg.wallet)) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'wallet', id), { ...entry, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+      for (const [id, cs] of Object.entries(splitProg.customStops)) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'customStops', id), { ...cs, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+      for (const [id, cp] of Object.entries(splitProg.customPacking)) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'customPacking', id), { ...cp, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+      for (const [id, fl] of Object.entries(splitProg.flags)) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'progressFlags', id), { ...fl, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+
+      const expMap = new Map<string, number>();
       for (const exp of Object.values(this.cb.getLocalExpenses())) {
         const clean = sanitizeExpenseForFirestore(exp, plan.totalDays);
         if (!clean) continue;
+        expMap.set(clean.id, clean.updatedAt);
         ops.push((b) =>
           b.set(doc(db, 'trips', code, 'expenses', clean.id), {
             ...clean,
             createdByUid: uid,
+            serverCreatedAt: serverTimestamp(),
+            serverUpdatedAt: serverTimestamp(),
           })
         );
       }
+
+      const stIds = new Set<string>();
       for (const st of Object.values(this.cb.getLocalSettlements())) {
         const clean = sanitizeSettlementForFirestore(st);
         if (!clean) continue;
+        stIds.add(clean.id);
         ops.push((b) =>
           b.set(doc(db, 'trips', code, 'settlements', clean.id), {
             ...clean,
             createdByUid: uid,
+            serverCreatedAt: serverTimestamp(),
+            serverUpdatedAt: serverTimestamp(),
           })
         );
       }
+
       for (let i = 0; i < ops.length; i += 400) {
         const batch = writeBatch(db);
         for (const fn of ops.slice(i, i + 400)) fn(batch);
         await batch.commit();
       }
+
+      this.lastPlanCore = splitPlan.core as unknown as Record<string, unknown>;
+      this.lastPlanEntries = entriesMap;
+      this.lastPlanStops = stopsMap;
+      this.lastPlanDigest = JSON.stringify(plan);
+      this.hasSubcollectionPlan = true;
+      this.lastProgressCore = splitProg.core;
+      this.lastStopNotes = splitProg.stopNotes;
+      this.lastWallet = splitProg.wallet;
+      this.lastCustomStops = splitProg.customStops;
+      this.lastCustomPacking = splitProg.customPacking;
+      this.lastProgressFlags = splitProg.flags;
+      this.lastProgressDigest = JSON.stringify(splitProg);
+      this.knownExpenseUpdatedAt = expMap;
+      this.knownSettlementIds = stIds;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `trips/${code}`);
     }
@@ -739,9 +859,27 @@ export class GroupCloudSync {
     const displayHint = maskEmail(email);
     const label = sanitizeInviteLabel(rawLabel);
     const expiresAt = Timestamp.fromMillis(Date.now() + INVITE_DEFAULT_TTL_MS);
+    const existingInvite = this.invites.find((i) => i.id === inviteId);
 
     try {
-      await setDoc(doc(db, 'trips', code, 'invites', inviteId), {
+      const inviteRef = doc(db, 'trips', code, 'invites', inviteId);
+      if (existingInvite && existingInvite.status === 'pending' && existingInvite.expiresAtMs > Date.now()) {
+        throw new Error(`${displayHint} already has an active pending invite.`);
+      }
+      if (existingInvite) {
+        // Delete prior revoked/accepted/expired invite doc first so rules see a fresh create
+        await deleteDoc(inviteRef);
+      } else {
+        const remoteSnap = await getDoc(inviteRef);
+        if (remoteSnap.exists()) {
+          const remote = sanitizeInviteDoc(inviteId, remoteSnap.data());
+          if (remote && remote.status === 'pending' && remote.expiresAtMs > Date.now()) {
+            throw new Error(`${displayHint} already has an active pending invite.`);
+          }
+          await deleteDoc(inviteRef);
+        }
+      }
+      await setDoc(inviteRef, {
         id: inviteId,
         kind: 'email',
         targetHash,
@@ -755,7 +893,8 @@ export class GroupCloudSync {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/${inviteId}`);
+      if (err instanceof Error && err.message.includes('already has an active pending invite')) throw err;
+      handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/[REDACTED]`);
     }
 
     const shareUrl =
@@ -802,7 +941,7 @@ export class GroupCloudSync {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/${inviteId}`);
+      handleFirestoreError(err, OperationType.CREATE, `trips/${code}/invites/[REDACTED]`);
     }
 
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -871,7 +1010,7 @@ export class GroupCloudSync {
     }
 
     const uid = this.user.uid;
-    const displayName = (this.user.displayName || this.user.email || 'Traveler').slice(0, 60);
+    const displayName = (this.user.displayName || this.user.email || 'Traveler').trim().slice(0, 60) || 'Traveler';
     const tripRef = doc(db, 'trips', normalized);
     this.emit('connecting', `Verifying invite for ${normalized}…`);
 
@@ -979,8 +1118,7 @@ export class GroupCloudSync {
       this.cleanupListeners();
       try {
         // Delete all subcollections first so no private trip data is ever orphaned
-        const subcollections = ['expenses', 'settlements', 'invites'] as const;
-        for (const sub of subcollections) {
+        for (const sub of TRIP_DATA_SUBCOLLECTIONS) {
           const snap = await getDocs(collection(db, 'trips', code, sub));
           const refs = snap.docs.map((d) => d.ref);
           for (let i = 0; i < refs.length; i += 400) {
@@ -1009,6 +1147,7 @@ export class GroupCloudSync {
       this.activeTripCode = '';
       this.ownerUid = '';
       this.memberUids = [];
+      this.resetSubcollectionCaches();
       this.emit('idle', `Permanently deleted Trip Space ${code}. Local copy stays saved on this device.`);
       return;
     }
@@ -1017,6 +1156,7 @@ export class GroupCloudSync {
       this.cleanupListeners();
       await this.upsertUserProfile('');
       this.activeTripCode = '';
+      this.resetSubcollectionCaches();
       this.emit('idle', 'Disconnected from this device. Shared trip stays active for other members.');
       return;
     }
@@ -1036,6 +1176,7 @@ export class GroupCloudSync {
     this.activeTripCode = '';
     this.ownerUid = '';
     this.memberUids = [];
+    this.resetSubcollectionCaches();
     this.emit('idle', 'Left that shared trip.');
   }
 
@@ -1054,12 +1195,47 @@ export class GroupCloudSync {
 
   public async pushTravelers(travelers: Traveler[]): Promise<void> {
     if (!this.user || !this.activeTripCode) return;
+    const uid = this.user.uid;
+    const code = this.activeTripCode;
+    const cleanList = travelers.slice(0, 20);
+    const nextTravelerEntries: Record<string, PlanEntryDoc> = {};
+    cleanList.forEach((t, i) => {
+      const json = JSON.stringify(t);
+      if (json.length > 8000) return;
+      const id = toSafeDocId('tr', t.id || String(i));
+      nextTravelerEntries[id] = {
+        id,
+        kind: 'traveler',
+        sortOrder: i,
+        payloadJson: json,
+      };
+    });
+    const prevTravelerEntries: Record<string, PlanEntryDoc> = {};
+    for (const [id, entry] of Object.entries(this.lastPlanEntries)) {
+      if (entry.kind === 'traveler') prevTravelerEntries[id] = entry;
+    }
+    const { upserts, deletes } = diffRecordMap(prevTravelerEntries, nextTravelerEntries);
+
     try {
-      await updateDoc(doc(db, 'trips', this.activeTripCode), {
-        travelers: travelers.slice(0, 20),
-        updatedBy: this.user.uid,
+      const batch = writeBatch(db);
+      for (const [id, entry] of upserts) {
+        batch.set(doc(db, 'trips', code, 'planEntries', id), {
+          ...entry,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const id of deletes) {
+        batch.delete(doc(db, 'trips', code, 'planEntries', id));
+      }
+      batch.update(doc(db, 'trips', code), {
+        travelerCount: Math.max(1, Math.min(20, cleanList.length || 1)),
+        updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
+      for (const id of deletes) delete this.lastPlanEntries[id];
+      for (const [id, entry] of upserts) this.lastPlanEntries[id] = entry;
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
@@ -1072,22 +1248,83 @@ export class GroupCloudSync {
     this.lastPlanDigest = digest;
     const uid = this.user.uid;
     const code = this.activeTripCode;
+
     try {
-      await setDoc(doc(db, 'trips', code, 'meta', 'plan'), {
-        planPayload: plan,
-        schemaVersion: 3,
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
-      await updateDoc(doc(db, 'trips', code), {
-        title: plan.title.slice(0, 100),
-        dateLabel: plan.dateLabel.slice(0, 80),
-        legsSummary: plan.legs.map((l) => l.name).join(' → ').slice(0, 160),
-        totalDays: plan.totalDays,
-        travelers: plan.travelers.slice(0, 20),
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
+      if (!this.lastPlanCore) {
+        const metaSnap = await getDoc(doc(db, 'trips', code, 'meta', 'plan'));
+        if (metaSnap.exists()) {
+          this.lastPlanCore = metaSnap.data() as Record<string, unknown>;
+        }
+      }
+
+      const splitPlan = splitPlanForSubcollections(plan);
+      const nextEntries: Record<string, PlanEntryDoc> = {};
+      for (const e of splitPlan.entries) nextEntries[e.id] = e;
+      const nextStops: Record<string, PlanStopDoc> = {};
+      for (const s of splitPlan.stops) nextStops[s.id] = s;
+
+      const entryDiff = diffRecordMap(this.lastPlanEntries, nextEntries);
+      const stopDiff = diffRecordMap(this.lastPlanStops, nextStops);
+
+      const prevCore = this.lastPlanCore && !('planPayload' in this.lastPlanCore) ? this.lastPlanCore : null;
+      const coreCreatedAt = typeof prevCore?.createdAt === 'number' ? prevCore.createdAt : splitPlan.core.createdAt;
+      const coreToWrite = {
+        ...splitPlan.core,
+        id: typeof prevCore?.id === 'string' && prevCore.id ? prevCore.id : splitPlan.core.id,
+        createdAt: coreCreatedAt,
+        updatedAt: Math.max(
+          coreCreatedAt,
+          splitPlan.core.updatedAt,
+          typeof prevCore?.updatedAt === 'number' ? prevCore.updatedAt : 0
+        ),
+      };
+
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      ops.push((b) =>
+        b.set(doc(db, 'trips', code, 'meta', 'plan'), {
+          ...coreToWrite,
+          updatedBy: uid,
+          updatedAtServer: serverTimestamp(),
+        })
+      );
+      ops.push((b) =>
+        b.update(doc(db, 'trips', code), {
+          title: splitPlan.core.title,
+          dateLabel: splitPlan.core.dateLabel,
+          legsSummary: plan.legs.map((l) => l.name).join(' → ').slice(0, 160),
+          totalDays: splitPlan.core.totalDays,
+          travelerCount: Math.max(1, Math.min(20, plan.travelers.length || 1)),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      for (const [id, e] of entryDiff.upserts) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'planEntries', id), { ...e, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+      for (const id of entryDiff.deletes) {
+        ops.push((b) => b.delete(doc(db, 'trips', code, 'planEntries', id)));
+      }
+      for (const [id, s] of stopDiff.upserts) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, 'planStops', id), { ...s, updatedBy: uid, updatedAt: serverTimestamp() })
+        );
+      }
+      for (const id of stopDiff.deletes) {
+        ops.push((b) => b.delete(doc(db, 'trips', code, 'planStops', id)));
+      }
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const fn of ops.slice(i, i + 400)) fn(batch);
+        await batch.commit();
+      }
+      this.lastPlanCore = coreToWrite as unknown as Record<string, unknown>;
+      this.lastPlanEntries = nextEntries;
+      this.lastPlanStops = nextStops;
+      this.hasSubcollectionPlan = true;
     } catch (err) {
       this.lastPlanDigest = '';
       this.emit('error', this.friendlyError(err));
@@ -1102,11 +1339,34 @@ export class GroupCloudSync {
       plan?.totalDays || 60
     );
     if (!clean) return;
+    const ref = doc(db, 'trips', this.activeTripCode, 'expenses', clean.id);
+    let prevUpdatedAt = this.knownExpenseUpdatedAt.get(clean.id);
     try {
-      await setDoc(doc(db, 'trips', this.activeTripCode, 'expenses', clean.id), {
-        ...clean,
-        createdByUid: clean.createdByUid || this.user.uid,
-      });
+      if (prevUpdatedAt === undefined) {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const remoteUpdatedAt = snap.data().updatedAt;
+          prevUpdatedAt = typeof remoteUpdatedAt === 'number' ? remoteUpdatedAt : clean.createdAt;
+        }
+      }
+      if (prevUpdatedAt !== undefined) {
+        const nextUpdatedAt = Math.max(clean.updatedAt, prevUpdatedAt);
+        const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
+        await updateDoc(ref, {
+          ...mutable,
+          updatedAt: nextUpdatedAt,
+          serverUpdatedAt: serverTimestamp(),
+        });
+        this.knownExpenseUpdatedAt.set(clean.id, nextUpdatedAt);
+      } else {
+        await setDoc(ref, {
+          ...clean,
+          createdByUid: clean.createdByUid || this.user.uid,
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        });
+        this.knownExpenseUpdatedAt.set(clean.id, clean.updatedAt);
+      }
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
@@ -1116,6 +1376,7 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || !expenseId) return;
     try {
       await deleteDoc(doc(db, 'trips', this.activeTripCode, 'expenses', expenseId));
+      this.knownExpenseUpdatedAt.delete(expenseId);
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
@@ -1128,11 +1389,29 @@ export class GroupCloudSync {
       createdByUid: settlement.createdByUid || this.user.uid,
     });
     if (!clean) return;
+    const ref = doc(db, 'trips', this.activeTripCode, 'settlements', clean.id);
     try {
-      await setDoc(doc(db, 'trips', this.activeTripCode, 'settlements', clean.id), {
-        ...clean,
-        createdByUid: clean.createdByUid || this.user.uid,
-      });
+      if (!this.knownSettlementIds.has(clean.id)) {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          this.knownSettlementIds.add(clean.id);
+        }
+      }
+      if (this.knownSettlementIds.has(clean.id)) {
+        const { id: _id, createdByUid: _cby, settledAt: _sat, ...mutable } = clean;
+        await updateDoc(ref, {
+          ...mutable,
+          serverUpdatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ...clean,
+          createdByUid: clean.createdByUid || this.user.uid,
+          serverCreatedAt: serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        });
+        this.knownSettlementIds.add(clean.id);
+      }
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
@@ -1142,6 +1421,7 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || !settlementId) return;
     try {
       await deleteDoc(doc(db, 'trips', this.activeTripCode, 'settlements', settlementId));
+      this.knownSettlementIds.delete(settlementId);
     } catch (err) {
       this.emit('error', this.friendlyError(err));
     }
@@ -1170,11 +1450,59 @@ export class GroupCloudSync {
     this.activeTripCode = '';
     this.ownerUid = '';
     this.memberUids = [];
+    this.resetSubcollectionCaches();
     this.emit('idle', 'Signed in — ready to plan or sync a trip.');
+  }
+
+  private emitAssembledPlan(code: string): void {
+    if (!this.lastPlanCore) return;
+    const assembled = reassemblePlanFromSubcollections(
+      this.lastPlanCore,
+      Object.values(this.lastPlanEntries),
+      Object.values(this.lastPlanStops)
+    );
+    if (!assembled) return;
+    const digest = JSON.stringify(assembled);
+    if (digest === this.lastPlanDigest) return;
+    this.lastPlanDigest = digest;
+    this.applyingRemote = true;
+    try {
+      this.cb.applyRemotePlan(assembled, code);
+    } finally {
+      this.applyingRemote = false;
+    }
+  }
+
+  private emitAssembledProgress(): void {
+    const assembled = reassembleProgressFromSubcollections({
+      core: this.lastProgressCore as unknown as Record<string, unknown> | null,
+      stopNotes: Object.values(this.lastStopNotes),
+      wallet: Object.values(this.lastWallet),
+      customStops: Object.values(this.lastCustomStops),
+      customPacking: Object.values(this.lastCustomPacking),
+      flags: Object.values(this.lastProgressFlags),
+    });
+    const digest = JSON.stringify({
+      core: this.lastProgressCore,
+      stopNotes: this.lastStopNotes,
+      wallet: this.lastWallet,
+      customStops: this.lastCustomStops,
+      customPacking: this.lastCustomPacking,
+      flags: this.lastProgressFlags,
+    });
+    if (digest === this.lastProgressDigest) return;
+    this.lastProgressDigest = digest;
+    this.applyingRemote = true;
+    try {
+      this.cb.applyRemoteProgress(assembled as Record<string, unknown>);
+    } finally {
+      this.applyingRemote = false;
+    }
   }
 
   private attachTripListeners(code: string): void {
     this.cleanupListeners();
+    this.resetSubcollectionCaches();
     this.activeTripCode = code;
 
     // 1. Metadata & Members
@@ -1193,7 +1521,8 @@ export class GroupCloudSync {
             string,
             { displayName: string; color: string }
           >;
-          if (Array.isArray(data.travelers)) {
+          // Legacy read fallback for trips created before travelers moved to planEntries
+          if (!this.hasSubcollectionPlan && Array.isArray(data.travelers)) {
             this.applyingRemote = true;
             try {
               this.cb.applyRemoteTravelers(data.travelers as Traveler[]);
@@ -1222,83 +1551,312 @@ export class GroupCloudSync {
       )
     );
 
-    // 2. Blueprint plan
+    const onSubError = (err: unknown) => {
+      this.emit('error', this.friendlyError(err));
+    };
+
+    // 2. Plan core (strict scalars) + legacy planPayload read fallback
     this.unsubs.push(
-      onSnapshot(doc(db, 'trips', code, 'meta', 'plan'), (snap) => {
-        if (!snap.exists()) return;
-        const payload = snap.data().planPayload;
-        const sanitized = sanitizeTripDefinition(payload);
-        if (!sanitized) return;
-        const digest = JSON.stringify(sanitized);
-        if (digest === this.lastPlanDigest) return;
-        this.lastPlanDigest = digest;
-        this.applyingRemote = true;
-        try {
-          this.cb.applyRemotePlan(sanitized, code);
-        } finally {
-          this.applyingRemote = false;
-        }
-      })
+      onSnapshot(
+        doc(db, 'trips', code, 'meta', 'plan'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as Record<string, unknown>;
+          if (data.planPayload && typeof data.planPayload === 'object') {
+            const sanitized = sanitizeTripDefinition(data.planPayload);
+            if (!sanitized) return;
+            const digest = JSON.stringify(sanitized);
+            if (digest === this.lastPlanDigest) return;
+            this.lastPlanDigest = digest;
+            this.applyingRemote = true;
+            try {
+              this.cb.applyRemotePlan(sanitized, code);
+            } finally {
+              this.applyingRemote = false;
+            }
+            return;
+          }
+          this.hasSubcollectionPlan = true;
+          this.lastPlanCore = data;
+          this.emitAssembledPlan(code);
+        },
+        onSubError
+      )
     );
 
-    // 3. Progress state (checks, notes, wallet, skips, order)
+    // 2b. Flat planEntries (travelers, legs, bookings, stays, days, rules, checklists, etc.)
     this.unsubs.push(
-      onSnapshot(doc(db, 'trips', code, 'meta', 'progress'), (snap) => {
-        if (!snap.exists()) return;
-        const raw = snap.data() as Record<string, unknown>;
-        const sanitized = sanitizeProgressForFirestore(raw);
-        const digest = JSON.stringify(sanitized);
-        if (digest === this.lastProgressDigest) return;
-        this.lastProgressState = sanitized;
-        this.lastProgressDigest = digest;
-        this.applyingRemote = true;
-        try {
-          this.cb.applyRemoteProgress(sanitized);
-        } finally {
-          this.applyingRemote = false;
-        }
-      })
+      onSnapshot(
+        query(collection(db, 'trips', code, 'planEntries'), limit(500)),
+        (snap) => {
+          const next: Record<string, PlanEntryDoc> = {};
+          snap.forEach((d) => {
+            const raw = d.data() as Partial<PlanEntryDoc>;
+            if (typeof raw.kind === 'string' && typeof raw.payloadJson === 'string') {
+              next[d.id] = {
+                id: d.id,
+                kind: raw.kind as PlanEntryDoc['kind'],
+                sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : 0,
+                payloadJson: raw.payloadJson,
+              };
+            }
+          });
+          if (Object.keys(next).length) this.hasSubcollectionPlan = true;
+          this.lastPlanEntries = next;
+          this.emitAssembledPlan(code);
+        },
+        onSubError
+      )
+    );
+
+    // 2c. Flat planStops (day itinerary stops)
+    this.unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trips', code, 'planStops'), limit(1500)),
+        (snap) => {
+          const next: Record<string, PlanStopDoc> = {};
+          snap.forEach((d) => {
+            const raw = d.data() as Partial<PlanStopDoc>;
+            if (typeof raw.title === 'string' && typeof raw.day === 'number') {
+              next[d.id] = {
+                id: d.id,
+                day: raw.day,
+                sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : 0,
+                slot: (raw.slot || 'Afternoon') as PlanStopDoc['slot'],
+                time: typeof raw.time === 'string' ? raw.time : '',
+                title: raw.title,
+                desc: typeof raw.desc === 'string' ? raw.desc : '',
+                highlights: Array.isArray(raw.highlights) ? raw.highlights : [],
+                tags: Array.isArray(raw.tags) ? raw.tags : [],
+                mapLabels: Array.isArray(raw.mapLabels) ? raw.mapLabels : [],
+                mapQueries: Array.isArray(raw.mapQueries) ? raw.mapQueries : [],
+                est: typeof raw.est === 'number' ? raw.est : 0,
+                estNote: typeof raw.estNote === 'string' ? raw.estNote : '',
+                transitAfter: typeof raw.transitAfter === 'string' ? raw.transitAfter : '',
+                bookingId: typeof raw.bookingId === 'string' ? raw.bookingId : '',
+                legId: typeof raw.legId === 'string' ? raw.legId : '',
+                isCustom: Boolean(raw.isCustom),
+              };
+            }
+          });
+          this.lastPlanStops = next;
+          this.emitAssembledPlan(code);
+        },
+        onSubError
+      )
+    );
+
+    // 3. Progress core (strict scalars) + legacy progress maps read fallback
+    this.unsubs.push(
+      onSnapshot(
+        doc(db, 'trips', code, 'meta', 'progress'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const raw = snap.data() as Record<string, unknown>;
+          const hasLegacyMaps =
+            'checkedStops' in raw || 'stopNotes' in raw || 'wallet' in raw || 'customStops' in raw;
+          if (hasLegacyMaps) {
+            const sanitized = sanitizeProgressForFirestore(raw);
+            const digest = JSON.stringify(sanitized);
+            if (digest === this.lastProgressDigest) return;
+            this.lastProgressDigest = digest;
+            this.applyingRemote = true;
+            try {
+              this.cb.applyRemoteProgress(sanitized);
+            } finally {
+              this.applyingRemote = false;
+            }
+            return;
+          }
+          this.lastProgressCore = {
+            version: typeof raw.version === 'number' ? raw.version : 3,
+            activeDay: typeof raw.activeDay === 'number' ? raw.activeDay : 1,
+            budgetCap: typeof raw.budgetCap === 'number' ? raw.budgetCap : 50000,
+            cashBuffer: typeof raw.cashBuffer === 'string' ? raw.cashBuffer : '',
+          };
+          this.emitAssembledProgress();
+        },
+        onSubError
+      )
+    );
+
+    // 3b. Per-item stopNotes
+    this.unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trips', code, 'stopNotes'), limit(450)),
+        (snap) => {
+          const next: Record<string, StopNoteDoc> = {};
+          snap.forEach((d) => {
+            const r = d.data() as Partial<StopNoteDoc>;
+            if (typeof r.stopId === 'string' && typeof r.note === 'string') {
+              next[d.id] = { stopId: r.stopId, note: r.note };
+            }
+          });
+          this.lastStopNotes = next;
+          this.emitAssembledProgress();
+        },
+        onSubError
+      )
+    );
+
+    // 3c. Per-item wallet entries
+    this.unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trips', code, 'wallet'), limit(100)),
+        (snap) => {
+          const next: Record<string, WalletEntryDoc> = {};
+          snap.forEach((d) => {
+            const r = d.data() as Partial<WalletEntryDoc>;
+            if (typeof r.fieldKey === 'string' && typeof r.value === 'string') {
+              next[d.id] = { fieldKey: r.fieldKey, value: r.value };
+            }
+          });
+          this.lastWallet = next;
+          this.emitAssembledProgress();
+        },
+        onSubError
+      )
+    );
+
+    // 3d. Per-item customStops
+    this.unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trips', code, 'customStops'), limit(150)),
+        (snap) => {
+          const next: Record<string, CustomStopDoc> = {};
+          snap.forEach((d) => {
+            const r = d.data() as Partial<CustomStopDoc>;
+            if (typeof r.title === 'string') {
+              next[d.id] = {
+                id: d.id,
+                day: typeof r.day === 'number' ? r.day : 1,
+                slot: (r.slot || 'Afternoon') as CustomStopDoc['slot'],
+                time: typeof r.time === 'string' ? r.time : '',
+                title: r.title,
+                desc: typeof r.desc === 'string' ? r.desc : '',
+                highlights: Array.isArray(r.highlights) ? r.highlights : [],
+                tags: Array.isArray(r.tags) ? r.tags : [],
+                mapQuery: typeof r.mapQuery === 'string' ? r.mapQuery : '',
+                est: typeof r.est === 'number' ? r.est : 0,
+                estNote: typeof r.estNote === 'string' ? r.estNote : '',
+                transitAfter: typeof r.transitAfter === 'string' ? r.transitAfter : '',
+                legId: typeof r.legId === 'string' ? r.legId : '',
+              };
+            }
+          });
+          this.lastCustomStops = next;
+          this.emitAssembledProgress();
+        },
+        onSubError
+      )
+    );
+
+    // 3e. Per-item customPacking
+    this.unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trips', code, 'customPacking'), limit(150)),
+        (snap) => {
+          const next: Record<string, CustomPackingDoc> = {};
+          snap.forEach((d) => {
+            const r = d.data() as Partial<CustomPackingDoc>;
+            if (typeof r.text === 'string') {
+              next[d.id] = {
+                id: d.id,
+                text: r.text,
+                phase: r.phase === 'mid' || r.phase === 'end' ? r.phase : 'pre',
+              };
+            }
+          });
+          this.lastCustomPacking = next;
+          this.emitAssembledProgress();
+        },
+        onSubError
+      )
+    );
+
+    // 3f. Per-item progressFlags
+    this.unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trips', code, 'progressFlags'), limit(2000)),
+        (snap) => {
+          const next: Record<string, ProgressFlagDoc> = {};
+          snap.forEach((d) => {
+            const r = d.data() as Partial<ProgressFlagDoc>;
+            if (typeof r.kind === 'string' && typeof r.key === 'string') {
+              next[d.id] = {
+                id: d.id,
+                kind: r.kind as ProgressFlagDoc['kind'],
+                key: r.key,
+                boolVal: Boolean(r.boolVal),
+                strVal: typeof r.strVal === 'string' ? r.strVal : '',
+                orderCsv: typeof r.orderCsv === 'string' ? r.orderCsv : '',
+              };
+            }
+          });
+          this.lastProgressFlags = next;
+          this.emitAssembledProgress();
+        },
+        onSubError
+      )
     );
 
     // 4. Expenses collection (live merge — zero concurrent overwrite!)
     this.unsubs.push(
-      onSnapshot(collection(db, 'trips', code, 'expenses'), (snap) => {
-        const map: Record<string, ExpenseEntry> = {};
-        snap.forEach((d) => {
-          const clean = sanitizeExpenseForFirestore({ ...d.data(), id: d.id });
-          if (clean) map[clean.id] = clean;
-        });
-        this.applyingRemote = true;
-        try {
-          this.cb.applyRemoteExpenses(map);
-        } finally {
-          this.applyingRemote = false;
-        }
-      })
+      onSnapshot(
+        query(collection(db, 'trips', code, 'expenses'), limit(600)),
+        (snap) => {
+          const map: Record<string, ExpenseEntry> = {};
+          const seen = new Map<string, number>();
+          snap.forEach((d) => {
+            const clean = sanitizeExpenseForFirestore({ ...d.data(), id: d.id });
+            if (clean) {
+              map[clean.id] = clean;
+              seen.set(clean.id, clean.updatedAt);
+            }
+          });
+          this.knownExpenseUpdatedAt = seen;
+          this.applyingRemote = true;
+          try {
+            this.cb.applyRemoteExpenses(map);
+          } finally {
+            this.applyingRemote = false;
+          }
+        },
+        onSubError
+      )
     );
 
     // 5. Settlements collection
     this.unsubs.push(
-      onSnapshot(collection(db, 'trips', code, 'settlements'), (snap) => {
-        const map: Record<string, SettlementEntry> = {};
-        snap.forEach((d) => {
-          const clean = sanitizeSettlementForFirestore({ ...d.data(), id: d.id });
-          if (clean) map[clean.id] = clean;
-        });
-        this.applyingRemote = true;
-        try {
-          this.cb.applyRemoteSettlements(map);
-        } finally {
-          this.applyingRemote = false;
-        }
-      })
+      onSnapshot(
+        query(collection(db, 'trips', code, 'settlements'), limit(400)),
+        (snap) => {
+          const map: Record<string, SettlementEntry> = {};
+          const seen = new Set<string>();
+          snap.forEach((d) => {
+            const clean = sanitizeSettlementForFirestore({ ...d.data(), id: d.id });
+            if (clean) {
+              map[clean.id] = clean;
+              seen.add(clean.id);
+            }
+          });
+          this.knownSettlementIds = seen;
+          this.applyingRemote = true;
+          try {
+            this.cb.applyRemoteSettlements(map);
+          } finally {
+            this.applyingRemote = false;
+          }
+        },
+        onSubError
+      )
     );
   }
 
   private attachInvitesListener(code: string): void {
     this.cleanupInvitesListener();
     this.invitesUnsub = onSnapshot(
-      collection(db, 'trips', code, 'invites'),
+      query(collection(db, 'trips', code, 'invites'), limit(50)),
       (snap) => {
         const list: TripInviteRecord[] = [];
         snap.forEach((d) => {
@@ -1341,41 +1899,88 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || this.applyingRemote) return;
     const raw = this.cb.getLocalProgress();
     if (!raw) return;
-    const payload = sanitizeProgressForFirestore(raw);
-    const digest = JSON.stringify(payload);
+    const split = splitProgressForSubcollections(raw as unknown as TripProgress);
+    const digest = JSON.stringify(split);
     if (digest === this.lastProgressDigest) return;
 
     const uid = this.user.uid;
     const code = this.activeTripCode;
-    const prev = this.lastProgressState;
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-    try {
-      const ref = doc(db, 'trips', code, 'meta', 'progress');
-      if (prev) {
-        const diff = computeStateDiff(prev, payload);
-        if (!diff.length) return;
-        const body: Record<string, unknown> = {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    if (!this.lastProgressCore || JSON.stringify(this.lastProgressCore) !== JSON.stringify(split.core)) {
+      ops.push((b) =>
+        b.set(doc(db, 'trips', code, 'meta', 'progress'), {
+          ...split.core,
           updatedBy: uid,
           updatedAt: serverTimestamp(),
-        };
-        for (const entry of diff) {
-          body[entry.path] = entry.isDelete ? deleteField() : entry.value;
-        }
-        this.lastProgressState = payload;
-        this.lastProgressDigest = digest;
-        await updateDoc(ref, body);
-      } else {
-        this.lastProgressState = payload;
-        this.lastProgressDigest = digest;
-        await setDoc(ref, { ...payload, updatedBy: uid, updatedAt: serverTimestamp() });
+        })
+      );
+    }
+
+    const pushDiff = <T extends Record<string, unknown>>(
+      sub: string,
+      prev: Record<string, T>,
+      next: Record<string, T>
+    ) => {
+      const { upserts, deletes } = diffRecordMap(prev, next);
+      for (const [id, val] of upserts) {
+        ops.push((b) =>
+          b.set(doc(db, 'trips', code, sub, id), {
+            ...val,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      for (const id of deletes) {
+        ops.push((b) => b.delete(doc(db, 'trips', code, sub, id)));
+      }
+    };
+
+    pushDiff('stopNotes', this.lastStopNotes as unknown as Record<string, Record<string, unknown>>, split.stopNotes as unknown as Record<string, Record<string, unknown>>);
+    pushDiff('wallet', this.lastWallet as unknown as Record<string, Record<string, unknown>>, split.wallet as unknown as Record<string, Record<string, unknown>>);
+    pushDiff('customStops', this.lastCustomStops as unknown as Record<string, Record<string, unknown>>, split.customStops as unknown as Record<string, Record<string, unknown>>);
+    pushDiff('customPacking', this.lastCustomPacking as unknown as Record<string, Record<string, unknown>>, split.customPacking as unknown as Record<string, Record<string, unknown>>);
+    pushDiff('progressFlags', this.lastProgressFlags as unknown as Record<string, Record<string, unknown>>, split.flags as unknown as Record<string, Record<string, unknown>>);
+
+    if (!ops.length) return;
+
+    const prevSnapshot = {
+      core: this.lastProgressCore,
+      stopNotes: this.lastStopNotes,
+      wallet: this.lastWallet,
+      customStops: this.lastCustomStops,
+      customPacking: this.lastCustomPacking,
+      flags: this.lastProgressFlags,
+      digest: this.lastProgressDigest,
+    };
+
+    this.lastProgressCore = split.core;
+    this.lastStopNotes = split.stopNotes;
+    this.lastWallet = split.wallet;
+    this.lastCustomStops = split.customStops;
+    this.lastCustomPacking = split.customPacking;
+    this.lastProgressFlags = split.flags;
+    this.lastProgressDigest = digest;
+
+    try {
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const fn of ops.slice(i, i + 400)) fn(batch);
+        await batch.commit();
       }
       if (!isOffline) {
         this.emit('synced', `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`);
       }
     } catch (err) {
-      this.lastProgressState = prev;
-      this.lastProgressDigest = '';
+      this.lastProgressCore = prevSnapshot.core;
+      this.lastStopNotes = prevSnapshot.stopNotes;
+      this.lastWallet = prevSnapshot.wallet;
+      this.lastCustomStops = prevSnapshot.customStops;
+      this.lastCustomPacking = prevSnapshot.customPacking;
+      this.lastProgressFlags = prevSnapshot.flags;
+      this.lastProgressDigest = prevSnapshot.digest;
       this.emit('error', this.friendlyError(err));
     }
   }

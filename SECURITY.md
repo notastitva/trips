@@ -65,13 +65,14 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 | `/users/{userId}` | Self (verified Google) | Denied | Self, validated profile, `createdAt == updatedAt == request.time` | Self, immutable `uid`/`createdAt`, `updatedAt == request.time` | Self |
 | `/trips/{tripId}` | Verified member, not tombstoned | Denied | Verified Google, sole member `[uid]`, not in `/deletedTrips` | Verified Google via strict Actions 1–4 (see below) | Owner only, atomic tombstone created in `/deletedTrips/{tripId}` |
 | `/deletedTrips/{tripId}` | Denied | Denied | Owner only, atomic with deleting `/trips/{tripId}` | Denied | Denied |
-| `/trips/{tripId}/invites/{inviteId}` | Owner, email-hash match, or `acceptedByUid` (no pending phone reads) | Owner only | Owner only, `pending`, `acceptedByUid == ''`, `expiresAt <= +30d` | Owner revoke/label edit **or** atomic single-use invite redemption | Owner only |
-| `/trips/{tripId}/meta/{docId}` (`plan`, `progress`) | Verified member | Denied | Verified member, strict schema + `updatedBy == uid` + `updatedAt == request.time` | Same as `create` | Owner only |
-| `/trips/{tripId}/expenses/{expenseId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, valid epoch ms | Verified member, immutable `id`/`createdByUid`/`createdAt` | Verified member |
-| `/trips/{tripId}/settlements/{settlementId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, `from != to`, valid epoch ms | Verified member, immutable `id`/`createdByUid`/`settledAt` | Verified member |
+| `/trips/{tripId}/invites/{inviteId}` | Owner, email-hash match (active pending or member, non-deleted trip), or `acceptedByUid` (active member, non-deleted trip) | Owner only | Owner only, `pending`, `acceptedByUid == ''`, `expiresAt <= +30d` | Owner revoke/label edit **or** atomic single-use invite redemption (not tombstoned) | Owner only |
+| `/trips/{tripId}/meta/{docId}` (`plan`, `progress`) | Verified member (legacy docs readable) | Denied | Verified member **or** atomic creator-init batch (`!exists(trips) && existsAfter(trips)`) with strict scalar schema | `plan`: immutable `id`/`createdAt`, monotonic `updatedAt >= createdAt`, ISO dates & digits-only buffer (one-way bypass only for legacy `planPayload`); `progress`: strict schema & digits-only `cashBuffer` | Owner only |
+| `/trips/{tripId}/{planEntries,planStops,stopNotes,wallet,customStops,customPacking,progressFlags}/{docId}` | Verified member | Verified member | Verified member, strict per-item schema, trimmed non-blank strings & size bounds | Same as `create` (`kind` immutable on `planEntries`/`progressFlags`) | Verified member |
+| `/trips/{tripId}/expenses/{expenseId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, `updatedAt >= createdAt`, `serverCreatedAt`/`serverUpdatedAt == request.time` | Verified member, immutable `id`/`createdByUid`/`createdAt`/`serverCreatedAt`, monotonic `updatedAt >= createdAt`, `serverUpdatedAt == request.time` | Verified member |
+| `/trips/{tripId}/settlements/{settlementId}` | Verified member | Verified member | Verified member, `createdByUid == uid`, `from != to`, valid epoch ms, `serverCreatedAt`/`serverUpdatedAt == request.time` | Verified member, immutable `id`/`createdByUid`/`settledAt`/`serverCreatedAt`, monotonic `updatedAt`, `serverUpdatedAt == request.time` | Verified member |
 
 ### Trip Update Actions (`/trips/{tripId}`)
-- **Action 1 (Member Edit):** Existing member updates `title`, `dateLabel`, `legsSummary`, `totalDays`, `travelers`, or **only their own** `memberProfiles[request.auth.uid]` entry.
+- **Action 1 (Member Edit):** Existing member updates `title`, `dateLabel`, `legsSummary`, `totalDays`, `travelerCount`, or **only their own** `memberProfiles[request.auth.uid]` entry (`displayName` 1..80, hex `color`).
 - **Action 2 (Invite-Only Join):** Non-member joins up to the 12-member cap via `.toSet().union(...)`, writing only their own `memberProfiles[uid]` entry and referencing an unexpired `pending` invite doc transitioning atomically to `accepted` (`acceptedByUid == uid`).
 - **Action 3 (Leave):** Non-owner removes their own UID via `.toSet().difference(...)` and **must delete** their own `memberProfiles[uid]` entry (`!(uid in incoming().memberProfiles)`).
 - **Action 4 (Owner Remove):** Owner removes a non-owner member (keeping `ownerUid` in `memberUids`) and may remove at most the corresponding UID key from `memberProfiles`.
@@ -79,10 +80,11 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 ### Data Hygiene & Bounds
 - `rules_version = '2';` with **zero ternary (`? :`) operators** and **zero backslash escapes**.
 - `memberUids` (1..12) and `tripIds` (0..20) are unrolled and validated element-by-element; `memberUids` enforces uniqueness (`toSet().size() == size()`).
-- `planPayload` validates exact keys (`TripDefinition`), `schemaVersion == 3`, `size() <= 30`, and array bounds (`days <= 60`, `bookings <= 120`, `stays <= 60`, `legs <= 20`, `travelers <= 20`).
-- `progress` requires `updatedBy`/`updatedAt` server checks and bounds all maps/lists (`customStops`/`customPacking <= 120`).
-- Epoch ms fields (`createdAt`, `updatedAt`, `settledAt` on expenses/settlements) are bounded to `2020–2100` (`1577836800000..4102444800000`).
-- Client `handleFirestoreError()` omits user email and `providerData` from thrown payloads.
+- Plan & progress data are split across flat per-item subcollections (`src/shared/firestoreSubcollections.ts`) with strict per-document validators (keeping legacy `planPayload` / map docs readable via `get` for smooth upgrades).
+- `meta/plan` enforces immutable `id`/`createdAt` and monotonic `updatedAt` on update (with client cold-cache hydration + `Math.max` clamping); `planEntries` skips records > 8,000 chars instead of truncating mid-JSON.
+- `memberProfiles` enforces non-empty `displayName` (`1..80`) and hex color (`^#[0-9a-fA-F]{3,8}$`).
+- Epoch ms fields (`createdAt`, `updatedAt`, `settledAt` on expenses/settlements) are bounded to `2020–2100` (`1577836800000..4102444800000`), paired with server timestamps (`serverCreatedAt`/`serverUpdatedAt`).
+- Client `handleFirestoreError()` omits user email and `providerData` and redacts `/invites/[ep]_<64-hex>` hashes from telemetry paths.
 
 ---
 
@@ -130,15 +132,16 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 
 ## 6. Independent Audit Status & Known Trade-Offs
 
-- **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical or Major findings; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `c1b32bf5-b5c8-4b2b-8396-4a7850d63c88`).
+- **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical, Major, or Moderate findings across 6 rounds; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `c07678d1-9b92-4824-91c6-742d18cd5304`).
+- **Hardening Highlights Verified Live:** Safe `.get()` token checks on `email_verified`/`email`, trimmed non-blank string validators (`isBoundedStr`), unique `tripIds`/`memberUids`, exact 3/4/6/8-digit hex `memberProfiles.color`, ISO-date & digits-only `defaultCashBuffer`/`cashBuffer` regexes, atomic `createTripSpace()` creator-init batch via `existsAfter`/`getAfter`, post-removal invite receipt cutoffs (both email & phone invites), immutable `kind` on `planEntries`/`progressFlags`, `updatedAt >= createdAt` on `meta/plan` and `expenses`, bounded listener `limit()` caps, and cold-cache `getDoc` guards on `pushPlan`/`pushExpense`/`pushSettlement`/`createEmailInvite`.
 - **Live Cloud Hardening Applied:** Firebase Authentication authorized domains updated for all `trips` Vercel production domains; Firebase browser API key restricted by HTTP referrer; Vercel `ALLOWED_ORIGINS` set and verified live (`403` on unauthorized/missing origin).
 - **Residual Trade-Offs (Intentional Free-Tier Choices):**
   - **Contact-number bearer links:** Without paid SMS OTP, a `#invite=` link acts as a single-use bearer capability redeemable by the first verified Google account that opens it before expiry. Owners should not forward links, and can inspect connected members, revoke pending links, or remove anyone anytime.
   - **Redirect sign-in invite handoff:** When users opt into redirect sign-in after a blocked popup, pending invite payloads are stored briefly in `sessionStorage` (10-minute TTL) and removed immediately upon return, sign-out, or cancellation — never written to `localStorage`. `parseJoinInput()` also rejects arbitrary non-invite URLs.
-  - **Rules array-loop limit:** CEL cannot loop over arbitrary-length lists; large arrays (`customStops`, `customPacking`, `travelers`, `payers`, `participants`) validate size bounds and sampled entries (`first`/`middle`/`last`), while `memberUids` and `tripIds` are fully unrolled.
+  - **Inherent Starter Tier limits (no Cloud Functions):** `planEntries.payloadJson` validates bounds (`2..8000` chars) and outer braces (`^[{].*[}]$`) with full client-side sanitization (no JSON parser in CEL); Firestore rules cannot count total subcollection docs, enforce `sum(payers.amount) == amount`, or run server-side cascading deletes. Moving to a strict **5/5** would require Blaze billing/Cloud Functions plus splitting all 14 `PlanEntryKind` shapes into separate typed subcollections.
   - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended for self-hosted deployments.
   - **Report-only CSP:** Shipped in report-only mode with `report-uri /api/report` first to validate Google Sign-In and PDF Blob previews before flipping to blocking mode.
-  - **Minor backlog items:** Deeper nested element validation inside `planPayload`/`progress` dynamic maps, `resource != null` on `trips` `get` (currently fails closed as `permission-denied`), Action 4 profile-orphan cleanup guard, and clamping imported timestamps to `2020–2100` in `src/shared/tripModel.ts`.
+  - **Minor backlog items:** Optional `updatedByUid` attribution on `expenses`/`settlements`, locking natural keys (`stopId`/`fieldKey`/`key`) on update for `stopNotes`/`wallet`/`progressFlags`, and emulator testing of a worst-case 20-payer + 20-participant expense against the 1,000-expression CEL budget.
 
 ---
 
@@ -147,9 +150,9 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 Run the full check suite locally before deploying any change:
 
 ```bash
-npm test              # 70 unit tests (authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
+npm test              # 74 unit tests (firestoreSubcollections, authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
 npm run lint          # tsc --noEmit + eslint firestore.rules
-npm run test:rules    # 9 static Firestore security rules invariant tests
+npm run test:rules    # 10 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest
 ```
 

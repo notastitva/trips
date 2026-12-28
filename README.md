@@ -24,7 +24,7 @@ A calm, private, offline-first Progressive Web App (PWA) for planning single- an
   - **Two Zero-PII Invite Methods:**
     - **Google Email Allowlist:** Stores only a domain-separated SHA-256 hash (`e_<sha256(tripCode:email)>`) and a masked hint (`pr•••@gmail.com`). Firestore Rules verify the caller's Google-verified email cryptographically at join time.
     - **Contact Number Private Link:** Mints a **single-use, 7-day expiring, 256-bit CSPRNG link** placed in the URL fragment (`#invite=<CODE>.<TOKEN>`) with one-tap **WhatsApp**, **SMS**, and **Copy Link** share buttons. Neither the raw phone number nor the secret token is stored in Firestore; the recipient opens the link and signs in with Google to redeem it atomically.
-  - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe subcollections (`/meta/plan`, `/meta/progress`, `/expenses/{id}`, `/settlements/{id}`). Only the owner can create/revoke/delete invites, remove members, or delete the trip space. Clearing expenses/settlements in the Reset modal also clears cloud subcollections when synced.
+  - **Equal Edit Access / Owner Controls:** All verified trip members can edit the plan, progress, expenses, and settlements across concurrent-safe flat subcollections (`meta/plan`, `meta/progress`, `planEntries`, `planStops`, `stopNotes`, `wallet`, `customStops`, `customPacking`, `progressFlags`, `expenses`, `settlements`). Only the owner can create/revoke/delete invites, remove members, or delete the trip space. Clearing expenses/settlements in the Reset modal also clears cloud subcollections when synced.
   - **Resilient Sign-In & Joining:** Preloads Firebase Auth for popup-friendly Google Sign-In, shows clear inline errors, offers a **Use Redirect Sign-In Instead** fallback (preserving pending single-use invites in short-lived `sessionStorage` across reloads), and lets you paste bare trip codes or full `?join=` / `#invite=` links directly in the Join box. Clicking **Next →** in **Paste Text Only** mode auto-parses pasted text if you haven't clicked **Build from Text** yet.
   - **Permanent Deletion Tombstones:** Deleting a solo-owned trip wipes all subcollections first and atomically records a non-readable tombstone under `/deletedTrips/{tripId}` so old codes can never be recreated or hijacked. Local trip removal uses two-tap inline confirmation.
   - Full `.json` backup/restore and offline-first caching included.
@@ -65,8 +65,8 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 70 unit tests (`tests/*.test.ts`, including `authHelpers`, `invites`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
-| `npm run test:rules` | Run 9 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
+| `npm test` | Run 74 unit tests (`tests/*.test.ts`, including `firestoreSubcollections`, `authHelpers`, `invites`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
+| `npm run test:rules` | Run 10 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
 
@@ -100,6 +100,7 @@ src/
   shared/
     authHelpers.ts       # Pure Firebase Auth error classification & redirect retry metadata
     docVault.ts          # Local-only IndexedDB document vault + data URL / Blob safety
+    firestoreSubcollections.ts # Flat per-item subcollection packers, unpackers & diff helpers
     invites.ts           # SHA-256 hashing, E.164 normalization, PII masking & fragment URL builders
     stateSchema.ts       # CSPRNG trip codes, progress sanitization & field-level diffing
     telemetry.ts         # PII-scrubbed diagnostic ring buffer, global crash hooks & report beacon
@@ -111,7 +112,7 @@ src/
   styles/app.css         # Calm light/dark design system
 firestore.rules          # Hardened strict Google-only invite-allowlist rules
 firestore.rules.test.ts  # Static rules invariant tests
-tests/                   # Unit tests (AI guards, auth helpers, core, features, invites, splits, schema, telemetry, planner, text parser, wizard validation)
+tests/                   # Unit tests (AI guards, auth helpers, core, features, firestoreSubcollections, invites, splits, schema, telemetry, planner, text parser, wizard validation)
 SECURITY.md              # Full security architecture, threat model & reporting policy
 security_spec.md         # Compact security invariants reference
 ```
