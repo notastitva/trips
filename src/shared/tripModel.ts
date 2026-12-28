@@ -350,6 +350,7 @@ export interface TripSummaryMeta {
   totalDays: number;
   travelerCount: number;
   cloudCode?: string;
+  ownerUid?: string;
   updatedAt: number;
 }
 
@@ -597,6 +598,45 @@ export function sanitizeTravelers(raw: unknown): Traveler[] {
     });
   }
   return out.length ? out : [createTraveler('Me', 0, { id: 'tr_me', isGuest: false })];
+}
+
+/**
+ * Keeps legacy unverified (`!uid`) travelers strictly read-only when referenced
+ * by an existing expense or settlement so historical "Who Paid What" math stays intact.
+ * Unreferenced unverified guest entries are dropped on JSON backup restore.
+ */
+export function pruneUnreferencedGuestTravelers(
+  travelers: Traveler[],
+  expenses: Record<string, ExpenseEntry>,
+  settlements: Record<string, SettlementEntry>
+): { travelers: Traveler[]; droppedCount: number } {
+  const referencedIds = new Set<string>();
+  for (const ex of Object.values(expenses)) {
+    for (const p of ex.payers || []) referencedIds.add(p.travelerId);
+    for (const p of ex.participants || []) referencedIds.add(p.travelerId);
+  }
+  for (const st of Object.values(settlements)) {
+    referencedIds.add(st.fromTravelerId);
+    referencedIds.add(st.toTravelerId);
+  }
+
+  let droppedCount = 0;
+  const kept: Traveler[] = [];
+  for (let i = 0; i < travelers.length; i++) {
+    const t = travelers[i];
+    const isVerifiedOrMe = Boolean(t.uid) || t.id === 'tr_me' || i === 0;
+    if (isVerifiedOrMe) {
+      kept.push(t);
+    } else if (referencedIds.has(t.id)) {
+      kept.push({ ...t, isGuest: true, isFormer: true });
+    } else {
+      droppedCount += 1;
+    }
+  }
+  return {
+    travelers: kept.length ? kept : [createTraveler('Me', 0, { id: 'tr_me', isGuest: false })],
+    droppedCount,
+  };
 }
 
 export function sanitizeBookingItem(raw: unknown): BookingItem | null {

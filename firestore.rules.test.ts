@@ -139,4 +139,12 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     const updatedByChecks = rules.match(/updatedByUid/g) || [];
     assert.ok(updatedByChecks.length >= 6);
   });
+
+  it('enforces strictly verified Google email invites only (zero phone or contact-link paths)', () => {
+    assert.match(rules, /function isValidInviteId\(id\)[\s\S]*?\^e_\[a-f0-9\]\{64\}\$/);
+    assert.equal(/\[ep\]_/.test(rules), false, 'firestore.rules must not allow p_ invite prefixes');
+    assert.equal(/'phone'/.test(rules), false, 'firestore.rules must not allow phone invite kind');
+    assert.match(rules, /allow create:[\s\S]*?incoming\(\)\.kind == 'email'/);
+    assert.match(rules, /existing\(\)\.kind == 'email'[\s\S]*?emailInviteTargetHash/);
+  });
 });

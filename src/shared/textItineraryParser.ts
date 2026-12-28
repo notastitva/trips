@@ -25,7 +25,9 @@ export interface ParsedTextTripResult {
   locations: string[];
   bookings: BookingItem[];
   budgetCap: number; // 0 if not found
-  travelers: Traveler[]; // [] if not found
+  travelers: Traveler[]; // Always [] — users must be invited by verified Google email
+  travelerCountHint: number; // 0 if not mentioned in text
+  travelerNamesHint: string[]; // Informational names mentioned in text (never auto-added as travelers)
   vibes: string[];
   pace?: TripPace;
   mustDos: string;
@@ -365,7 +367,7 @@ function parseCostInLine(line: string): number {
   return Math.round(m[2] ? num * 1000 : num);
 }
 
-function parseTravelers(text: string): Traveler[] {
+function parseTravelerHints(text: string): { countHint: number; namesHint: string[] } {
   // Explicit names: "with Aman, Priya, and Rohan" or "travelers: Aman, Priya"
   const nameListMatch = text.match(/\b(?:with|travelers|travellers|group)\s*(?::|\bare\b)?\s*([A-Z][a-z]+(?:\s*(?:,|&|\band\b)\s*[A-Z][a-z]+){1,10})\b/);
   if (nameListMatch) {
@@ -378,9 +380,8 @@ function parseTravelers(text: string): Traveler[] {
       for (const n of names) {
         if (!unique.some((u) => u.toLowerCase() === n.toLowerCase())) unique.push(n);
       }
-      return unique.slice(0, 20).map((name, idx) =>
-        createTraveler(name, idx, { isGuest: idx > 0 })
-      );
+      const namesHint = unique.slice(0, 12);
+      return { countHint: namesHint.length, namesHint };
     }
   }
 
@@ -388,25 +389,17 @@ function parseTravelers(text: string): Traveler[] {
   const countMatch = text.match(/\b(?:for|group\s+of)\s+(\d{1,2})\s*(?:people|persons|friends|adults|travelers|travellers|pax|guests)\b/i)
     || text.match(/\b(\d{1,2})\s*(?:people|persons|friends|adults|travelers|travellers|pax)\b/i);
   if (countMatch) {
-    const n = Math.min(20, Math.max(1, Number(countMatch[1])));
-    return Array.from({ length: n }, (_, idx) =>
-      createTraveler(idx === 0 ? 'Me' : `Traveler ${idx + 1}`, idx, {
-        id: idx === 0 ? 'tr_me' : makeSafeId('tr'),
-        isGuest: idx > 0,
-      })
-    );
+    const n = Math.min(12, Math.max(1, Number(countMatch[1])));
+    return { countHint: n, namesHint: [] };
   }
   if (/\bcouple\b/i.test(text)) {
-    return [
-      { id: 'tr_me', name: 'Me', color: TRAVELER_COLORS[0], isGuest: false },
-      { id: makeSafeId('tr'), name: 'Partner', color: TRAVELER_COLORS[1], isGuest: true },
-    ];
+    return { countHint: 2, namesHint: [] };
   }
   if (/\bsolo\b/i.test(text)) {
-    return [{ id: 'tr_me', name: 'Me', color: TRAVELER_COLORS[0], isGuest: false }];
+    return { countHint: 1, namesHint: [] };
   }
 
-  return [];
+  return { countHint: 0, namesHint: [] };
 }
 
 function cleanPlaceCandidate(raw: string): string {
@@ -694,7 +687,8 @@ export function parseTextOnlyTripOffline(rawText: string, refIso?: string): Pars
   const { importedDays, extractedBookings } = parseStructuredDays(text, startDate, primaryLocation);
 
   const budgetCap = parseBudgetCap(text);
-  const travelers = parseTravelers(text);
+  const { countHint: travelerCountHint, namesHint: travelerNamesHint } = parseTravelerHints(text);
+  const travelers: Traveler[] = [];
   const { vibes, pace } = parseVibesAndPace(text);
   const { mustDos, constraints } = parseConstraintsAndMustDos(text);
 
@@ -726,7 +720,7 @@ export function parseTextOnlyTripOffline(rawText: string, refIso?: string): Pars
   if (!startDate) missingFields.push('startDate');
   if (!finalEndDate) missingFields.push('endDate');
   if (budgetCap < 1000) missingFields.push('budgetCap');
-  if (!travelers.length) missingFields.push('travelers');
+  if (!travelerCountHint) missingFields.push('travelers');
   if (!vibes.length) missingFields.push('vibes');
 
   const stopCount = importedDays.reduce((s, d) => s + d.stops.length, 0);
@@ -735,7 +729,7 @@ export function parseTextOnlyTripOffline(rawText: string, refIso?: string): Pars
   if (durationDays > 0) summaryParts.push(`${durationDays} day${durationDays === 1 ? '' : 's'}`);
   if (stopCount > 0) summaryParts.push(`${stopCount} stop${stopCount === 1 ? '' : 's'} imported`);
   if (budgetCap >= 1000) summaryParts.push(`₹${budgetCap.toLocaleString('en-IN')} budget`);
-  if (travelers.length) summaryParts.push(`${travelers.length} traveler${travelers.length === 1 ? '' : 's'}`);
+  if (travelerCountHint) summaryParts.push(`${travelerCountHint} traveler${travelerCountHint === 1 ? '' : 's'} (invite by email)`);
 
   return {
     kind,
@@ -747,6 +741,8 @@ export function parseTextOnlyTripOffline(rawText: string, refIso?: string): Pars
     bookings: extractedBookings,
     budgetCap,
     travelers,
+    travelerCountHint,
+    travelerNamesHint,
     vibes,
     ...(pace ? { pace } : {}),
     mustDos,

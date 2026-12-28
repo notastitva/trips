@@ -7137,19 +7137,90 @@ html[data-theme="dark"] .cloud-invite-error {
   border-color: #dc2626;
 }
 
-.cloud-phone-share-box {
-  margin-top: 10px;
+.tools-account-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
+  margin: 2px 0 4px;
   border-radius: 10px;
-  border: 1px solid var(--teal-border);
-  background: var(--teal-soft);
+  background: var(--surface-warm);
+  border: 1px solid var(--border);
 }
 
-.cloud-phone-share-actions {
+.tools-account-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tools-account-meta strong {
+  font-size: 13px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tools-account-meta span {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tools-account-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+}
+
+.tools-account-actions .btn {
+  flex: 1 1 auto;
+}
+
+.wizard-account-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.welcome-signed-in-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.welcome-incoming-box {
+  width: 100%;
+  max-width: 560px;
+  margin: 10px auto 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--teal-border);
+  background: var(--teal-soft);
+  text-align: left;
+}
+
+.incoming-invite-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--teal-border);
+  background: var(--teal-soft);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .invite-meta-col {

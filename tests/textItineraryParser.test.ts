@@ -29,7 +29,10 @@ describe('textItineraryParser', () => {
     assert.equal(res.durationDays, 5);
     assert.ok(res.locations.includes('Goa'));
     assert.equal(res.budgetCap, 48000);
-    assert.equal(res.travelers.length, 4);
+    assert.equal(res.travelers.length, 0);
+    assert.equal(res.travelerCountHint, 4);
+    assert.ok(res.travelerNamesHint.includes('Aman'));
+    assert.ok(res.travelerNamesHint.includes('Priya'));
     assert.ok(res.vibes.includes('sunset'));
     assert.ok(res.vibes.includes('cafes'));
     assert.ok(res.vibes.includes('nightlife'));

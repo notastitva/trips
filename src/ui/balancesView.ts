@@ -22,6 +22,8 @@ export interface BalancesViewOptions {
   getSettlements: () => SettlementEntry[];
   getDefaultPayerId: () => string;
   getMemberName?: (uid: string) => string;
+  getPendingInviteCount?: () => number;
+  openManageMembers?: () => void;
   saveExpense: (exp: ExpenseEntry) => void;
   deleteExpense: (id: string) => void;
   saveSettlement: (st: SettlementEntry) => void;
@@ -55,9 +57,17 @@ export class BalancesViewController {
     const totalSpend = expenses.reduce((s, e) => s + (e.amount || 0), 0);
 
     if (trip.travelers.length <= 1 && !expenses.length) {
+      const pendingCount = this.opts.getPendingInviteCount?.() || 0;
+      const msg =
+        pendingCount > 0
+          ? `<strong>${pendingCount} email invite${pendingCount === 1 ? '' : 's'} pending confirmation.</strong> Invited friends appear in splits automatically once they accept with Google.`
+          : 'Invite friends or family by Google email to split expenses and track who paid what.';
       root.innerHTML =
         '<div class="balances-empty">' +
-          '<p class="m-0">Add friends or family to this trip in <strong>Sync / Group</strong> to split expenses and track who paid what.</p>' +
+          `<p class="m-0">${msg}</p>` +
+          (this.opts.openManageMembers
+            ? `<button type="button" class="btn btn-sm btn-teal mt-sm" data-bal-action="manage-members">${pendingCount > 0 ? 'Manage Pending Invites' : 'Invite by Email'}</button>`
+            : '') +
         '</div>';
       return;
     }
@@ -489,6 +499,10 @@ export class BalancesViewController {
       const balBtn = target?.closest('[data-bal-action]') as HTMLElement | null;
       if (balBtn) {
         const action = balBtn.getAttribute('data-bal-action');
+        if (action === 'manage-members') {
+          this.opts.openManageMembers?.();
+          return;
+        }
         if (action === 'mark-settled') {
           const from = balBtn.getAttribute('data-from') || '';
           const to = balBtn.getAttribute('data-to') || '';

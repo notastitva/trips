@@ -12,8 +12,9 @@ Trip Pocket Guide is designed for private group travel planning with minimal PII
 | --- | --- |
 | **Strict identity verification** | Only verified Google Sign-In accounts (`email_verified == true` and `sign_in_provider == 'google.com'`) can read or write any cloud document. |
 | **Zero open join-by-code** | Knowing a trip code or scanning a QR never grants access. Every join requires redeeming an owner-issued, unexpired, single-use invite atomically. |
-| **Contact-number invites without SMS billing** | Avoids Firebase Blaze/SMS OTP fees and SMS-pumping risk by issuing a 256-bit CSPRNG fragment link (`#invite=...`) shared via WhatsApp or SMS; the recipient signs in with Google to redeem it once. |
-| **Zero raw email/phone PII in Firestore** | Invite records and `/emailInboxes/` cards store only domain-separated SHA-256 hashes and masked display hints (`pr•••@gmail.com`, `+91 ••••••3210`). |
+| **Strict email-only invites** | Contact-number / phone (`p_<hash>`) bearer links are completely removed from Firestore Rules, client code, UI, and tests; every collaborator must be invited by email and sign in with that exact verified Google account. |
+| **Always-locked on sign-out & per-UID isolation** | Private trips, bookings, PNRs, and expenses are locked and hidden whenever signed out (`filterTripsForUser`) without deleting offline caches; switching Google accounts never exposes another user's trips. |
+| **Zero raw email PII in Firestore** | Invite records and `/emailInboxes/` cards store only domain-separated SHA-256 hashes and masked display hints (`pr•••@gmail.com`). |
 | **No orphaned data hijacks** | Deleting a solo-owned trip removes known inbox cards and all subcollections first and atomically creates a non-readable `/deletedTrips/{tripId}` tombstone so the code can never be recreated. |
 | **Offline docs stay local** | Boarding passes, IDs, tickets, and PDFs live exclusively in browser IndexedDB (`docVault.ts`) — never uploaded to Firestore or serialized into JSON backups. |
 
@@ -24,9 +25,10 @@ Trip Pocket Guide is designed for private group travel planning with minimal PII
 ### Supported Providers & Planner Gate
 - **Allowed:** Google Sign-In (`google.com`) with `email_verified == true` and a valid `email` claim (`3..320` chars).
 - **Blocked (in client and Firestore Rules):** Anonymous auth, email/password, phone/SMS auth, unverified emails, and any other provider.
-- **Mandatory Step 1 Planner Gate:** Creating a new trip (from bookings *or* text only) and running **Adapt Bookings** both require a verified Google session as Step 1 (`src/shared/wizardValidation.ts`). Wizard drafts are scoped to `ownerUid` to prevent leakage across accounts on shared devices, and newly created trips auto-create a private Firestore Trip Space when online. Existing saved trips remain readable offline so travelers are never locked out mid-trip.
+- **Mandatory Step 1 Planner Gate:** Creating a new trip (from bookings *or* text only) and running **Adapt Bookings** both require a verified Google session as Step 1 (`src/shared/wizardValidation.ts`). Wizard drafts are scoped to `ownerUid`, and newly created trips auto-create a private Firestore Trip Space when online.
+- **Shared-Device Sign-Out Locking:** **Sign Out** is accessible in the header `⋯` **Options** menu, Welcome hero, **Trip Switcher**, **Wizard Step 1**, and the Group modal. Signing out immediately clears in-memory trip data, closes private modals, and hides cached trips via `filterTripsForUser()` until the owner signs back in.
 
-### Two-Sided Atomic Invite Handshake
+### Two-Sided Atomic Email-Only Invite Handshake
 
 ```mermaid
 sequenceDiagram
@@ -34,25 +36,15 @@ sequenceDiagram
     participant FS as Firestore (Rules Enforced)
     participant Guest as Invitee (Google)
 
-    alt Google Email Invite
-        Owner->>FS: writeBatch: /trips/{code}/invites/e_{sha256(code:email)} + /emailInboxes/{sha256('tpg-inbox-v1:' + email)}/invites/{code}
-        Owner-->>Guest: Optional Brevo email via POST /api/invite-email (or mailto: fallback) + In-App Inbox
-        Guest->>FS: writeBatch: mark invite & inbox accepted + append uid to memberUids & lastInviteId
-        FS-->>FS: Verify hashing.sha256(code:token.email.lower()) matches + get()/getAfter() all sides
-    else Contact-Number Private Link
-        Owner->>Owner: Generate 256-bit CSPRNG secretToken in browser
-        Owner->>FS: Create /trips/{code}/invites/p_{sha256(code:phone:token)} (no raw phone/token)
-        Owner-->>Guest: WhatsApp / SMS link with #invite={code}.{token} (fragment only)
-        Guest->>Guest: Strip #invite= from URL immediately via history.replaceState
-        Guest->>FS: writeBatch: mark invite accepted + append uid to memberUids & lastInviteId
-        FS-->>FS: Verify pending + unexpired + get()/getAfter() atomic join
-    end
+    Owner->>FS: writeBatch: /trips/{code}/invites/e_{sha256(code:email)} + /emailInboxes/{sha256('tpg-inbox-v1:' + email)}/invites/{code}
+    Owner-->>Guest: Optional Brevo email via POST /api/invite-email (or mailto: fallback) + In-App Inbox
+    Guest->>FS: writeBatch: mark invite & inbox accepted + append uid to memberUids & lastInviteId
+    FS-->>FS: Verify hashing.sha256(code:token.email.lower()) matches + get()/getAfter() all sides
 ```
 
-### Why Fragments (`#invite=...`) Matter
-- URL fragments are **never** transmitted to web servers, CDNs, proxies, or HTTP `Referer` headers.
-- `GroupCloudSync` parses `#invite=` in memory on boot and immediately clears it from the address bar and browser history via `window.history.replaceState`.
-- Generated one-time phone links live only in memory (`lastPhoneInviteUrl` in `src/main.ts`) and are cleared on modal close, `Escape`, sign-out, or leave.
+### Safe Join Handling & Legacy Guest Hygiene
+- `?join=` links carry only the trip code (never a bearer secret). The invitee's verified Google email is always verified server-side by Firestore Rules against `e_<sha256(tripCode:email)>`.
+- Text itinerary parsing no longer constructs unverified `isGuest: true` placeholder travelers; JSON backup restore uses `pruneUnreferencedGuestTravelers()` to keep legacy unverified travelers read-only as `Former` *only* when referenced by existing expenses or settlements.
 
 ---
 

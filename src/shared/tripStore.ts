@@ -59,7 +59,7 @@ export function createBrowserStorageAdapter(): StorageAdapter {
   };
 }
 
-export function buildSummaryMeta(trip: TripDefinition, cloudCode?: string): TripSummaryMeta {
+export function buildSummaryMeta(trip: TripDefinition, cloudCode?: string, ownerUid?: string): TripSummaryMeta {
   return {
     id: trip.id,
     title: trip.title,
@@ -68,8 +68,34 @@ export function buildSummaryMeta(trip: TripDefinition, cloudCode?: string): Trip
     totalDays: trip.totalDays,
     travelerCount: trip.travelers.length,
     ...(cloudCode ? { cloudCode } : {}),
+    ...(ownerUid ? { ownerUid } : {}),
     updatedAt: trip.updatedAt || Date.now(),
   };
+}
+
+/**
+ * Returns only the trips visible to the given signed-in Google UID.
+ * When signed out (empty/null UID), returns [] so private bookings, PNRs, and expenses
+ * stay locked on shared devices without deleting offline caches.
+ */
+export function filterTripsForUser(
+  trips: TripSummaryMeta[],
+  currentUid: string | null | undefined,
+  memberCloudCodes?: ReadonlySet<string>
+): TripSummaryMeta[] {
+  const uid = String(currentUid || '').trim();
+  if (!uid) return [];
+  return trips.filter((t) => {
+    if (t.ownerUid && t.ownerUid === uid) return true;
+    if (t.cloudCode && memberCloudCodes?.has(t.cloudCode)) return true;
+    // Do not expose trips owned by a different UID
+    if (t.ownerUid && t.ownerUid !== uid) return false;
+    // Do not expose cloud-synced trips unless membership is confirmed
+    if (t.cloudCode) return false;
+    // Unowned legacy local-only trips (pre-isolation) remain inaccessible once signed out;
+    // once signed in, allow the user to see/adopt them only if no other ownerUid exists.
+    return true;
+  });
 }
 
 export function loadHubIndex(store: StorageAdapter): TripHubIndex {
@@ -105,12 +131,22 @@ export function loadTripPlan(store: StorageAdapter, tripId: string): TripDefinit
   }
 }
 
-export function saveTripPlan(store: StorageAdapter, trip: TripDefinition, cloudCode?: string): void {
+export function saveTripPlan(
+  store: StorageAdapter,
+  trip: TripDefinition,
+  cloudCode?: string,
+  ownerUid?: string
+): void {
   store.set(PLAN_PREFIX + trip.id, JSON.stringify(trip));
   const index = loadHubIndex(store);
   const existingIdx = index.trips.findIndex((t) => t.id === trip.id);
   const existingCloud = existingIdx >= 0 ? index.trips[existingIdx].cloudCode : undefined;
-  const meta = buildSummaryMeta(trip, cloudCode !== undefined ? cloudCode : existingCloud);
+  const existingOwner = existingIdx >= 0 ? index.trips[existingIdx].ownerUid : undefined;
+  const meta = buildSummaryMeta(
+    trip,
+    cloudCode !== undefined ? cloudCode : existingCloud,
+    ownerUid !== undefined ? ownerUid : existingOwner
+  );
   if (existingIdx >= 0) {
     index.trips[existingIdx] = meta;
   } else {
@@ -132,6 +168,15 @@ export function updateTripCloudCode(store: StorageAdapter, tripId: string, cloud
   const meta = index.trips.find((t) => t.id === tripId);
   if (meta) {
     meta.cloudCode = cloudCode || undefined;
+    saveHubIndex(store, index);
+  }
+}
+
+export function updateTripOwnerUid(store: StorageAdapter, tripId: string, ownerUid: string): void {
+  const index = loadHubIndex(store);
+  const meta = index.trips.find((t) => t.id === tripId);
+  if (meta && ownerUid) {
+    meta.ownerUid = ownerUid;
     saveHubIndex(store, index);
   }
 }

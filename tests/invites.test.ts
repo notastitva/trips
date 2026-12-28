@@ -5,26 +5,17 @@ import {
   INVITE_TOKEN_RE,
   buildEmailInviteMailtoUrl,
   buildEmailInviteUrl,
-  buildPhoneInviteUrl,
-  buildSmsInviteUrl,
-  buildWhatsAppInviteUrl,
   canReissueInvite,
   canResendPendingInvite,
   clearTripSentInviteDrafts,
   computeEmailInviteId,
   computeEmailInviteTargetHash,
   computeInboxEmailHash,
-  computePhoneInviteId,
-  computePhoneInviteTargetHash,
-  generateInviteSecretToken,
   isInviteAlreadyActiveMember,
   loadSentInviteDrafts,
   loadSuggestedEmails,
   maskEmail,
-  maskPhone,
   normalizeInviteEmail,
-  normalizePhoneE164,
-  parseInviteFragment,
   parseJoinInput,
   parseJoinSearch,
   removeSentInviteDraft,
@@ -35,35 +26,22 @@ import {
   saveSuggestedEmail,
 } from '../src/shared/invites.ts';
 
-describe('invites (strict allowlist & zero-PII tokens)', () => {
+describe('invites (strict verified Google email-only allowlist & zero-PII hashes)', () => {
   it('normalizes and validates Google email addresses', () => {
     assert.equal(normalizeInviteEmail('  Priya.Sharma@Gmail.COM '), 'priya.sharma@gmail.com');
     assert.equal(normalizeInviteEmail('not-an-email'), null);
+    assert.equal(normalizeInviteEmail('Rahul'), null);
     assert.equal(normalizeInviteEmail('user@localhost'), null);
     assert.equal(normalizeInviteEmail(''), null);
   });
 
-  it('normalizes contact numbers to E.164 (defaulting 10-digit Indian mobiles to +91)', () => {
-    assert.equal(normalizePhoneE164('98765 43210'), '+919876543210');
-    assert.equal(normalizePhoneE164('+91-98765-43210'), '+919876543210');
-    assert.equal(normalizePhoneE164('+1 415 555 2671'), '+14155552671');
-    assert.equal(normalizePhoneE164('0044 7911 123456'), '+447911123456');
-    assert.equal(normalizePhoneE164('12345'), null);
-    assert.equal(normalizePhoneE164('abc'), null);
-  });
-
-  it('masks raw email and phone PII before storing display hints', () => {
+  it('masks raw email PII before storing display hints', () => {
     const emailHint = maskEmail('priya.sharma@gmail.com');
     assert.equal(emailHint, 'pr•••@gmail.com');
     assert.equal(emailHint.includes('priya.sharma'), false);
-
-    const phoneHint = maskPhone('+919876543210');
-    assert.ok(phoneHint.startsWith('+91 '));
-    assert.ok(phoneHint.endsWith('3210'));
-    assert.equal(phoneHint.includes('98765'), false);
   });
 
-  it('computes domain-separated lowercase SHA-256 invite IDs for email and phone links', async () => {
+  it('computes domain-separated lowercase SHA-256 invite IDs for email invites only', async () => {
     const e1 = await computeEmailInviteId('GOA-123456789012', 'Priya@gmail.com');
     const e2 = await computeEmailInviteId('GOA-123456789012', 'priya@gmail.com');
     const eOtherTrip = await computeEmailInviteId('LEH-123456789012', 'priya@gmail.com');
@@ -71,37 +49,23 @@ describe('invites (strict allowlist & zero-PII tokens)', () => {
     assert.ok(e1.startsWith('e_'));
     assert.equal(e1, e2);
     assert.notEqual(e1, eOtherTrip);
-
-    const tok = generateInviteSecretToken();
-    assert.match(tok, INVITE_TOKEN_RE);
-    const pHash = await computePhoneInviteTargetHash('GOA-123456789012', tok);
-    const pId = await computePhoneInviteId('GOA-123456789012', tok);
-    assert.equal(pId, `p_${pHash}`);
-    assert.match(pId, INVITE_ID_RE);
-    assert.notEqual(e1, await computeEmailInviteTargetHash('GOA-123456789012', 'priya@gmail.com'));
+    assert.equal(INVITE_ID_RE.test(`p_${'a'.repeat(64)}`), false);
   });
 
-  it('builds and parses fragment-only phone invite URLs without putting secrets in query string', () => {
-    const tok = generateInviteSecretToken();
-    const url = buildPhoneInviteUrl('https://trips.example', '/', 'GOA-123456789012', tok);
-    const parsed = new URL(url);
-    assert.equal(parsed.search, '');
-    assert.ok(parsed.hash.startsWith('#invite='));
-
-    const frag = parseInviteFragment(parsed.hash);
-    assert.deepEqual(frag, { tripCode: 'GOA-123456789012', secretToken: tok });
-    assert.equal(parseInviteFragment('#invite=bad'), null);
-
+  it('builds and parses ?join= email invite URLs and rejects legacy fragment links', () => {
     const emailUrl = buildEmailInviteUrl('https://trips.example', '/', 'GOA-123456789012');
     assert.deepEqual(parseJoinSearch(new URL(emailUrl).search), { tripCode: 'GOA-123456789012' });
 
-    const wa = buildWhatsAppInviteUrl('9876543210', 'Goa Trip', url);
-    assert.ok(wa.startsWith('https://wa.me/919876543210?text='));
-    const sms = buildSmsInviteUrl('9876543210', 'Goa Trip', url);
-    assert.ok(sms.startsWith('sms:+919876543210?body='));
+    const tok = 'a'.repeat(64);
+    assert.equal(parseJoinInput(`https://trips.example/#invite=GOA-123456789012.${tok}`), null);
+    assert.equal(parseJoinInput(`GOA-123456789012.${tok}`), null);
+    assert.deepEqual(parseJoinInput('goa-123456789012'), { tripCode: 'GOA-123456789012' });
+    assert.deepEqual(parseJoinInput(emailUrl), { tripCode: 'GOA-123456789012' });
+    assert.equal(parseJoinInput('https://evil.example/?foo=bar'), null);
+    assert.equal(parseJoinInput(''), null);
   });
 
-  it('validates invite document integrity and rejects mismatched prefix/hash', async () => {
+  it('validates email invite document integrity and rejects phone/mismatched records', async () => {
     const hash = await computeEmailInviteTargetHash('GOA-123456789012', 'friend@gmail.com');
     const good = sanitizeInviteDoc(`e_${hash}`, {
       kind: 'email',
@@ -117,33 +81,31 @@ describe('invites (strict allowlist & zero-PII tokens)', () => {
     assert.ok(good);
     assert.equal(good.kind, 'email');
 
-    // Mismatched prefix must fail
-    const bad = sanitizeInviteDoc(`p_${hash}`, {
-      kind: 'email',
-      targetHash: hash,
-      displayHint: 'fr•••@gmail.com',
-      label: 'Friend',
-      status: 'pending',
-      createdByUid: 'owner_1',
-      acceptedByUid: '',
-    });
-    assert.equal(bad, null);
-  });
-
-  it('parses bare trip codes, ?join= URLs, and #invite= fragment links via parseJoinInput', () => {
-    const tok = generateInviteSecretToken();
-    const fragUrl = buildPhoneInviteUrl('https://trips-one-brown.vercel.app', '/', 'GOA-123456789012', tok);
-    const emailUrl = buildEmailInviteUrl('https://trips-one-brown.vercel.app', '/', 'GOA-123456789012');
-
-    assert.deepEqual(parseJoinInput('goa-123456789012'), { tripCode: 'GOA-123456789012' });
-    assert.deepEqual(parseJoinInput(emailUrl), { tripCode: 'GOA-123456789012' });
-    assert.deepEqual(parseJoinInput(fragUrl), { tripCode: 'GOA-123456789012', secretToken: tok });
-    assert.deepEqual(parseJoinInput(`GOA-123456789012.${tok}`), {
-      tripCode: 'GOA-123456789012',
-      secretToken: tok,
-    });
-    assert.equal(parseJoinInput('https://evil.example/?foo=bar'), null);
-    assert.equal(parseJoinInput(''), null);
+    // Legacy phone invite IDs and kind: 'phone' must be rejected
+    assert.equal(
+      sanitizeInviteDoc(`p_${hash}`, {
+        kind: 'phone',
+        targetHash: hash,
+        displayHint: '+91 ••••••3210',
+        label: 'Friend',
+        status: 'pending',
+        createdByUid: 'owner_1',
+        acceptedByUid: '',
+      }),
+      null
+    );
+    assert.equal(
+      sanitizeInviteDoc(`e_${hash}`, {
+        kind: 'phone',
+        targetHash: hash,
+        displayHint: '+91 ••••••3210',
+        label: 'Friend',
+        status: 'pending',
+        createdByUid: 'owner_1',
+        acceptedByUid: '',
+      }),
+      null
+    );
   });
 
   it('builds a safe mailto invite URL with pending confirmation messaging', () => {
@@ -227,7 +189,6 @@ describe('invites (strict allowlist & zero-PII tokens)', () => {
     assert.equal(canReissueInvite({ ...base, status: 'declined' }, now), true);
     assert.equal(canReissueInvite({ ...base, status: 'revoked' }, now), true);
     assert.equal(canReissueInvite({ ...base, status: 'pending', expiresAtMs: 4000 }, now), true);
-    assert.equal(canReissueInvite({ ...base, kind: 'phone', id: `p_${hash}`, status: 'revoked' }, now), false);
     assert.equal(isInviteAlreadyActiveMember({ ...base, status: 'accepted', acceptedByUid: 'u2' }, ['owner_1', 'u2']), true);
     assert.equal(isInviteAlreadyActiveMember({ ...base, status: 'accepted', acceptedByUid: 'u2' }, ['owner_1']), false);
 

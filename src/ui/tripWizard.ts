@@ -582,7 +582,7 @@ export class TripWizardController {
       this.draft.bookings = [...parsed.bookings];
     }
     if (parsed.budgetCap >= 1000) this.draft.budgetCap = parsed.budgetCap;
-    if (parsed.travelers.length) {
+    if (parsed.travelers.length || parsed.travelerCountHint > 0 || parsed.travelerNamesHint.length > 0) {
       const user = this.opts.getCurrentUser();
       if (user) {
         this.draft.travelers = [
@@ -595,10 +595,16 @@ export class TripWizardController {
           },
         ];
       }
-      if (parsed.travelers.length > 1) {
+      if (parsed.travelerNamesHint.length > 0) {
+        const preview = parsed.travelerNamesHint.slice(0, 5).join(', ');
         this.inlineNotice = {
           target: 'traveler',
-          message: 'Invite friends by their Google email below so they can verify and join — names from pasted text are not added automatically.',
+          message: `Found names (${preview}) in text — invite them by Google email below so they can confirm and join.`,
+        };
+      } else if (parsed.travelerCountHint > 1 || parsed.travelers.length > 1) {
+        this.inlineNotice = {
+          target: 'traveler',
+          message: `Mentioned ${parsed.travelerCountHint || parsed.travelers.length} travelers — invite friends by their Google email below so they can verify and join.`,
         };
       }
     }
@@ -878,7 +884,10 @@ export class TripWizardController {
               '<span class="wizard-verified-pill">✓ Verified Google Account</span>' +
             '</div>' +
           '</div>' +
-          '<button type="button" class="btn btn-sm" data-wiz-action="google-switch">Switch</button>' +
+          '<div class="wizard-account-actions">' +
+            '<button type="button" class="btn btn-sm" data-wiz-action="google-switch">Switch</button>' +
+            '<button type="button" class="btn btn-sm" data-wiz-action="google-sign-out">Sign Out</button>' +
+          '</div>' +
         '</div>' +
         '<p class="wizard-muted-note m-0">Your account is linked as the trip organizer. Tap <strong>Next →</strong> to add bookings, paste a text-only itinerary, or enter dates and destinations.</p>' +
       '</div>'
@@ -1692,6 +1701,16 @@ export class TripWizardController {
             this.errorMsg = 'Could not start redirect sign-in. Please try again.';
             this.render();
           });
+        return;
+      }
+      if (action === 'google-sign-out') {
+        if (this.busyMsg) return;
+        this.advanceAfterSignIn = false;
+        this.errorMsg = '';
+        this.authError = null;
+        void this.opts.requestGoogleSignOut().then(() => {
+          this.render();
+        });
         return;
       }
       if (action === 'google-switch') {

@@ -113,9 +113,25 @@
                 <span>Options</span>
                 <button type="button" class="btn btn-sm" data-app-action="close-tools-menu">Done</button>
               </div>
+              <div class="tools-account-section" id="tools-account-section">
+                <div class="tools-account-meta" id="tools-account-meta">
+                  <strong id="tools-account-name">Not signed in</strong>
+                  <span id="tools-account-email">Sign in with Google to unlock trips</span>
+                </div>
+                <div class="tools-account-actions">
+                  <button type="button" class="btn btn-sm btn-teal w-full" id="btn-tools-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
+                  <button type="button" class="btn btn-sm is-hidden" id="btn-tools-switch-account" data-app-action="cloud-switch-account">Switch</button>
+                  <button type="button" class="btn btn-sm is-hidden" id="btn-tools-sign-out" data-app-action="cloud-sign-out">Sign Out</button>
+                </div>
+              </div>
+              <div class="tools-menu-sep" role="separator"></div>
               <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-wizard">
                 <span class="tools-menu-left"><span>+ Plan New Trip</span></span>
                 <span class="tools-menu-right">Wizard</span>
+              </button>
+              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-manage-members">
+                <span class="tools-menu-left"><span>Manage Members</span></span>
+                <span class="tools-menu-right">Invites</span>
               </button>
               <button type="button" class="tools-menu-item" role="menuitem" data-app-action="adapt-trip">
                 <span class="tools-menu-left"><span>Adapt Bookings</span></span>
@@ -152,14 +168,27 @@
       <div><span class="status-notice-lead">Offline</span>Your trips, saved tickets, and budgets work without signal.</div>
     </div>
 
-    <!-- Empty-State Welcome Hero (shown when no trip exists yet) -->
+    <!-- Incoming Trip Invitations Banner (visible across tabs when signed in with pending invites) -->
+    <div class="incoming-invite-banner is-hidden no-print" id="global-incoming-invite-banner" role="status" aria-live="polite">
+      <div id="global-incoming-invite-text"></div>
+      <button type="button" class="btn btn-sm btn-teal" data-app-action="open-incoming-invites">View Invites</button>
+    </div>
+
+    <!-- Empty-State Welcome Hero (shown when no trip is open or signed out / locked) -->
     <section id="empty-trip-welcome" class="welcome-hero is-hidden" aria-label="Welcome to Trip Pocket Guide">
-      <div class="welcome-hero-badge">Google Sign-In · Text or Bookings · Live Group Sync · ₹ Splits</div>
+      <div class="welcome-hero-badge">Google Sign-In · Email-Only Invites · Live Sync · ₹ Splits</div>
       <h2 class="welcome-hero-title">Sign in once.<br />Plan from bookings or text only.</h2>
       <p class="welcome-hero-desc">
-        Start with your Google account, then upload tickets <strong>or</strong> paste a plain-text trip prompt or day-by-day itinerary. Step-by-step checks ensure nothing essential gets missed.
+        Start with your Google account, then upload tickets <strong>or</strong> paste a plain-text trip prompt or day-by-day itinerary. Your trips stay locked when you sign out.
       </p>
-      <p class="welcome-signed-in-bar is-hidden" id="welcome-signed-in-bar"></p>
+      <div class="welcome-signed-in-bar is-hidden" id="welcome-signed-in-bar">
+        <span id="welcome-signed-in-text"></span>
+        <button type="button" class="btn btn-sm" data-app-action="cloud-sign-out">Sign Out</button>
+      </div>
+      <div class="welcome-incoming-box is-hidden" id="welcome-incoming-box">
+        <p class="cloud-code-label m-0 mb-xs">Invitations for You</p>
+        <div id="welcome-incoming-list" class="member-list"></div>
+      </div>
       <div class="welcome-hero-actions">
         <button type="button" class="btn btn-teal welcome-cta" id="welcome-plan-cta" data-app-action="open-wizard">Sign in with Google &amp; Plan Trip</button>
         <button type="button" class="btn welcome-cta-secondary" data-app-action="open-wizard-text">Paste Text Itinerary</button>
@@ -516,13 +545,22 @@
       <div class="upgrade-modal-head">
         <div>
           <h2 class="ios-install-title m-0" id="trip-switcher-title">Your Trips</h2>
-          <p class="ios-install-desc m-0">Switch trips, adapt bookings, or start planning a new journey.</p>
+          <p class="ios-install-desc m-0">Switch trips, accept invites, recover synced trips, or plan something new.</p>
         </div>
         <button type="button" class="btn btn-sm" data-app-action="close-trip-switcher">Close</button>
       </div>
+      <div class="cloud-invites-section is-hidden mb-sm" id="switcher-incoming-section">
+        <p class="cloud-code-label m-0 mb-xs">Invitations for You</p>
+        <div id="switcher-incoming-list" class="member-list"></div>
+      </div>
       <div id="trip-switcher-list" class="trip-switcher-list"></div>
-      <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-teal w-full" data-app-action="open-wizard">+ Plan a New Trip</button>
+      <div class="cloud-invites-section is-hidden mt-sm" id="switcher-cloud-section">
+        <p class="cloud-code-label m-0 mb-xs">Synced Cloud Trips (Recover on This Device)</p>
+        <div id="switcher-cloud-list" class="member-list"></div>
+      </div>
+      <div class="add-stop-actions mt-md" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-teal" style="flex:1;" data-app-action="open-wizard">+ Plan a New Trip</button>
+        <button type="button" class="btn is-hidden" id="btn-switcher-sign-out" data-app-action="cloud-sign-out">Sign Out</button>
       </div>
     </div>
   </div>
@@ -563,7 +601,7 @@
       <div class="upgrade-modal-head">
         <div>
           <h2 class="ios-install-title m-0" id="sync-sheet-title">Group Collaboration &amp; Sync</h2>
-          <p class="ios-install-desc m-0">Private, invite-only live sync (up to 12 verified Google accounts).</p>
+          <p class="ios-install-desc m-0">Private, verified Google email invite-only sync (up to 12 accounts).</p>
         </div>
         <button type="button" class="btn btn-sm" data-app-action="close-sync-sheet">Close</button>
       </div>
@@ -574,7 +612,7 @@
           <button type="button" class="btn btn-teal w-full" id="btn-cloud-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
           <button type="button" class="btn w-full mt-xs is-hidden" id="btn-cloud-sign-in-redirect" data-app-action="cloud-sign-in-redirect">Use Redirect Sign-In Instead</button>
           <p class="cloud-status-msg is-hidden" id="cloud-signed-out-status" role="alert" aria-live="polite"></p>
-          <p class="cloud-helper-note">Google Sign-In only — only invited Google emails or single-use private contact links can join.</p>
+          <p class="cloud-helper-note">Verified Google Sign-In only — only invited Google emails can join a trip.</p>
         </div>
 
         <div id="cloud-signed-in-pane" class="is-hidden">
@@ -607,42 +645,20 @@
           </div>
 
           <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
-            <p class="cloud-code-label">Manage Trip Members</p>
-            <div class="invite-mode-tabs" role="tablist" aria-label="Invite method">
-              <button type="button" class="invite-mode-tab is-active" role="tab" aria-selected="true" id="tab-invite-email" data-app-action="invite-mode" data-mode="email">Google Email</button>
-              <button type="button" class="invite-mode-tab" role="tab" aria-selected="false" id="tab-invite-phone" data-app-action="invite-mode" data-mode="phone">Contact Link</button>
-            </div>
+            <p class="cloud-code-label">Manage Trip Members (Email-Only)</p>
 
             <form class="cloud-invite-form" id="cloud-invite-email-form" data-cloud-invite-email-form novalidate>
               <label for="cloud-invite-email-input" class="sr-only">Google email address</label>
               <input type="email" id="cloud-invite-email-input" list="group-suggested-emails" class="text-input" placeholder="friend@gmail.com" maxlength="320" autocomplete="email" aria-invalid="false" data-error="cloud-invite-error" required />
               <datalist id="group-suggested-emails"></datalist>
               <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
-              <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
+              <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Label (optional)" maxlength="40" autocomplete="off" />
               <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Send Invite</button>
             </form>
             <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
 
-            <form class="cloud-invite-form is-hidden" id="cloud-invite-phone-form" data-cloud-invite-phone-form novalidate>
-              <label for="cloud-invite-phone-input" class="sr-only">Contact number</label>
-              <input type="tel" id="cloud-invite-phone-input" class="text-input" placeholder="98765 43210 or +1…" maxlength="24" inputmode="tel" autocomplete="off" aria-invalid="false" data-error="cloud-invite-error" required />
-              <label for="cloud-invite-phone-label" class="sr-only">Label (optional)</label>
-              <input type="text" id="cloud-invite-phone-label" class="text-input invite-label-input" placeholder="Name (optional)" maxlength="40" autocomplete="off" />
-              <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-phone">Create Link</button>
-            </form>
-
-            <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Sends an invite request to their in-app inbox (and email when configured). Raw emails are hashed before saving.</p>
+            <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Must match the email they use with Sign in with Google. Sends an in-app inbox request (plus email when configured); raw emails are hashed before saving.</p>
             <p class="cloud-invite-error is-hidden" id="cloud-invite-error" role="alert"></p>
-
-            <div class="cloud-phone-share-box is-hidden" id="cloud-phone-share-box">
-              <div class="cloud-code-label" id="cloud-phone-share-title">One-time private link ready</div>
-              <p class="cloud-helper-note">Shown once only — expires in 7 days or on first use. Do not forward: the first verified Google account to open it joins.</p>
-              <div class="cloud-phone-share-actions">
-                <a class="btn btn-sm btn-teal" id="cloud-phone-wa-link" href="#" target="_blank" rel="noopener noreferrer">Send on WhatsApp</a>
-                <a class="btn btn-sm" id="cloud-phone-sms-link" href="#">Send SMS</a>
-                <button type="button" class="btn btn-sm" data-app-action="copy-phone-invite-link">Copy Link</button>
-              </div>
-            </div>
 
             <div id="cloud-invites-list" class="member-list mt-sm"></div>
           </div>
@@ -651,7 +667,7 @@
 
           <form class="cloud-join-form" data-cloud-join-form novalidate>
             <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
-            <input type="text" id="cloud-join-input" class="text-input" placeholder="Have a trip code or invite link?" maxlength="320" autocomplete="off" aria-invalid="false" />
+            <input type="text" id="cloud-join-input" class="text-input" placeholder="Have a trip code or ?join= link?" maxlength="320" autocomplete="off" aria-invalid="false" />
             <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
           </form>
           <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
@@ -664,7 +680,7 @@
 
       <div class="upgrade-modal-section" id="cloud-travelers-section">
         <p class="cloud-code-label">Trip Expense Roster</p>
-        <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
+        <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed or referenced legacy members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
         <div id="cloud-travelers-root" class="member-list mt-sm"></div>
       </div>
 

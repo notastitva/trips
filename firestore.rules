@@ -40,10 +40,10 @@ rules_version = '2';
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
 // Subcollection: /trips/{tripId}/invites/{inviteId}
-// Document ID: ^[ep]_[a-f0-9]{64}$ (prefix matches kind + targetHash)
-// Fields (no raw email or phone numbers stored — hashes and masked hints only):
+// Document ID: ^e_[a-f0-9]{64}$ (matches 'e_' + targetHash)
+// Fields (no raw email addresses stored — hashes and masked hints only):
 //   - id: string (required, immutable, == inviteId)
-//   - kind: string (required, immutable, 'email' | 'phone')
+//   - kind: string (required, immutable, 'email')
 //   - targetHash: string (required, immutable, ^[a-f0-9]{64}$)
 //   - displayHint: string (required, immutable, 1..80 chars)
 //   - label: string (required, <= 40 chars)
@@ -60,7 +60,7 @@ rules_version = '2';
 //
 // Subcollection: /emailInboxes/{emailHash}/invites/{tripCode}
 // Document ID: Uppercase trip code (^[A-Z0-9-]{6,32}$)
-// Privacy-safe in-app "Invitations for You" inbox card (no raw email or phone stored):
+// Privacy-safe in-app "Invitations for You" inbox card (no raw email stored):
 //   - tripCode: string (required, immutable, == tripCode, valid trip code)
 //   - inviteId: string (required, immutable, ^e_[a-f0-9]{64}$)
 //   - tripTitle: string (required, 1..100 chars)
@@ -288,7 +288,7 @@ service cloud.firestore {
     }
 
     function isValidInviteId(id) {
-      return id is string && id.size() == 66 && id.matches('^[ep]_[a-f0-9]{64}$');
+      return id is string && id.size() == 66 && id.matches('^e_[a-f0-9]{64}$');
     }
 
     // Realistic epoch millisecond range: 2020-01-01 to 2100-01-01
@@ -510,13 +510,10 @@ service cloud.firestore {
         ])
         && data.id == inviteId
         && isValidInviteId(data.id)
-        && data.kind in ['email', 'phone']
+        && data.kind == 'email'
         && data.targetHash is string
         && data.targetHash.matches('^[a-f0-9]{64}$')
-        && (
-          (data.kind == 'email' && inviteId == 'e_' + data.targetHash)
-          || (data.kind == 'phone' && inviteId == 'p_' + data.targetHash)
-        )
+        && inviteId == 'e_' + data.targetHash
         && isBoundedStr(data.displayHint, 1, 80)
         && isBoundedStr(data.label, 0, 40)
         && data.status in ['pending', 'accepted', 'declined', 'revoked']
@@ -1285,7 +1282,10 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'lastInviteId', 'updatedBy', 'updatedAt'])
             && incoming().lastInviteId is string
             && isValidInviteId(incoming().lastInviteId)
+            && incoming().lastInviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
             && exists(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId))
+            && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.kind == 'email'
+            && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.targetHash == emailInviteTargetHash(tripId, request.auth.token.email)
             && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.status == 'pending'
             && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.expiresAt > request.time
             && getAfter(/databases/$(database)/documents/trips/$(tripId)/invites/$(incoming().lastInviteId)).data.status == 'accepted'
@@ -1359,13 +1359,18 @@ service cloud.firestore {
                   || request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
                 )
               )
-              || (existing().acceptedByUid == request.auth.uid && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids)
+              || (
+                existing().kind == 'email'
+                && existing().acceptedByUid == request.auth.uid
+                && request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
+              )
             )
           );
 
         allow create: if isTripOwner(tripId)
           && isValidInviteId(inviteId)
           && isValidInviteDoc(incoming(), inviteId)
+          && incoming().kind == 'email'
           && incoming().status == 'pending'
           && incoming().acceptedByUid == ''
           && incoming().createdByUid == request.auth.uid
@@ -1408,22 +1413,17 @@ service cloud.firestore {
               )
             )
             ||
-            // Two-sided atomic invite redemption by invitee
+            // Two-sided atomic verified Google email invite redemption by invitee
             (
-              existing().status == 'pending'
+              existing().kind == 'email'
+              && existing().status == 'pending'
               && existing().expiresAt > request.time
+              && existing().targetHash == emailInviteTargetHash(tripId, request.auth.token.email)
+              && inviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
               && incoming().status == 'accepted'
               && incoming().acceptedByUid == request.auth.uid
               && incoming().expiresAt == existing().expiresAt
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
-              && (
-                existing().kind == 'phone'
-                || (
-                  existing().kind == 'email'
-                  && existing().targetHash == emailInviteTargetHash(tripId, request.auth.token.email)
-                  && inviteId == 'e_' + emailInviteTargetHash(tripId, request.auth.token.email)
-                )
-              )
               && exists(/databases/$(database)/documents/trips/$(tripId))
               && !(request.auth.uid in get(/databases/$(database)/documents/trips/$(tripId)).data.memberUids)
               && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
