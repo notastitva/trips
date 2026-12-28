@@ -89,6 +89,14 @@ import {
   installGlobalErrorHandlers,
   recordClientError,
 } from './shared/telemetry.ts';
+import {
+  MAX_GROUP_MEMBERS,
+  buildEmailInviteMailtoUrl,
+  buildEmailInviteUrl,
+  loadSuggestedEmails,
+  normalizeInviteEmail,
+  saveSuggestedEmail,
+} from './shared/invites.ts';
 import { TripWizardController } from './ui/tripWizard.ts';
 
 (function bootstrapTripPocketGuide() {
@@ -131,6 +139,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let inviteMode: 'email' | 'phone' = 'email';
   let lastPhoneInviteUrl = '';
   let lastPhoneInviteHint = '';
+  const sentInviteEmails = new Map<string, string>(); // session-only inviteId -> raw email for mailto:
 
   /* ---------- Toast & Undo ---------- */
   function showToast(msg: string, opts?: { undoable?: boolean; duration?: number }): void {
@@ -331,7 +340,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     requestGoogleSignOut: async () => {
       await cloudSync?.signOutUser();
     },
-    onTripCreated: (trip, isAdapt) => {
+    onTripCreated: (trip, isAdapt, pendingInviteEmails) => {
       activeTrip = trip;
       saveTripPlan(storage, trip);
       setActiveTripId(storage, trip.id);
@@ -357,6 +366,26 @@ import { TripWizardController } from './ui/tripWizard.ts';
       void fetchAllLegWeather();
       showToast(isAdapt ? 'Trip adapted to updated bookings!' : `Created "${trip.title}"!`);
 
+      const sendQueuedInvites = async (s: GroupCloudSync, uid: string) => {
+        if (!pendingInviteEmails.length) return;
+        let sentCount = 0;
+        for (const em of pendingInviteEmails) {
+          try {
+            const res = await s.createEmailInvite(em);
+            sentInviteEmails.set(res.inviteId, em);
+            saveSuggestedEmail(storage, uid, em);
+            sentCount += 1;
+          } catch {
+            /* Duplicate or already-pending invite — skip gracefully */
+          }
+        }
+        renderGroupUI();
+        if (sentCount > 0) {
+          openManagedModal(document.getElementById('sync-sheet-modal'));
+          showToast(`Created ${sentCount} pending invite${sentCount === 1 ? '' : 's'} — send the link so they can confirm.`);
+        }
+      };
+
       // Automatically create a private Firestore Trip Space when online & signed in
       if (!isAdapt && navigator.onLine !== false) {
         void ensureCloudSync().then((s) => {
@@ -368,10 +397,17 @@ import { TripWizardController } from './ui/tripWizard.ts';
               hubIndex = loadHubIndex(storage);
               renderGroupUI();
               showToast(`Created & synced "${trip.title}" (${code})!`);
+              void sendQueuedInvites(s, u.uid);
             })
             .catch(() => {
               showToast(`Saved "${trip.title}" locally — cloud sync paused.`);
             });
+        });
+      } else if (isAdapt && pendingInviteEmails.length && navigator.onLine !== false) {
+        void ensureCloudSync().then((s) => {
+          const u = s?.getCurrentUser();
+          if (!s || !u?.isGoogleVerified || !s.getCurrentTripCode()) return;
+          void sendQueuedInvites(s, u.uid);
         });
       }
     },
@@ -1497,10 +1533,19 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const shareBox = document.getElementById('cloud-phone-share-box');
     const shareTitle = document.getElementById('cloud-phone-share-title');
 
+    const nowMs = Date.now();
+    const activePendingCount = (status?.invites || []).filter(
+      (i) => i.status === 'pending' && i.expiresAtMs > nowMs
+    ).length;
+
     if (headerLabel) {
       headerLabel.textContent =
         status?.signedIn && status.tripCode
-          ? `Live (${status.memberCount})`
+          ? activePendingCount > 0 && status.memberCount <= 1
+            ? `Pending (${activePendingCount})`
+            : activePendingCount > 0
+              ? `Live (${status.memberCount}) · ${activePendingCount} pending`
+              : `Live (${status.memberCount})`
           : status?.signedIn
             ? 'Signed in'
             : 'Group';
@@ -1626,6 +1671,21 @@ import { TripWizardController } from './ui/tripWizard.ts';
                   `<span class="invite-sub-line"><span class="invite-status-pill ${statusCls}">${statusTextLabel}</span><span>${kindLabel}${escapeHtml(expText)}</span></span>` +
                 '</div>' +
                 '<div class="member-row-actions">' +
+                  (inv.status === 'pending' && !isExpired && inv.kind === 'email' && status?.tripCode
+                    ? (() => {
+                        const rawEm = sentInviteEmails.get(inv.id) || '';
+                        const shareUrl = buildEmailInviteUrl(window.location.origin, window.location.pathname, status.tripCode);
+                        const mailtoHref = rawEm
+                          ? buildEmailInviteMailtoUrl(rawEm, activeTrip?.title || 'Trip', shareUrl, status.tripCode)
+                          : '';
+                        return (
+                          (mailtoHref
+                            ? `<a class="btn btn-sm btn-teal" href="${escapeHtml(mailtoHref)}">Email</a>`
+                            : '') +
+                          `<button type="button" class="btn btn-sm" data-app-action="copy-email-invite-link" data-code="${escapeHtml(status.tripCode)}">Link</button>`
+                        );
+                      })()
+                    : '') +
                   (inv.status === 'pending' && !isExpired
                     ? `<button type="button" class="btn btn-sm" data-app-action="revoke-invite" data-id="${escapeHtml(inv.id)}">Revoke</button>`
                     : `<button type="button" class="btn btn-sm" data-app-action="delete-invite" data-id="${escapeHtml(inv.id)}" aria-label="Delete invite">×</button>`) +
@@ -1660,11 +1720,16 @@ import { TripWizardController } from './ui/tripWizard.ts';
       travelersRoot.innerHTML = activeTrip.travelers
         .map((t) => {
           const isMe = Boolean(myUid && t.uid === myUid);
+          const badge = isMe
+            ? ' <span class="me-pill">You · Verified</span>'
+            : t.uid
+              ? ' <span class="me-pill">Verified</span>'
+              : ' <span class="guest-pill">Legacy</span>';
           return (
             '<div class="member-row">' +
-              `<div class="member-row-left">${renderAvatar(t.name, t.color)}<span>${escapeHtml(t.name)}${t.isGuest ? ' <span class="guest-pill">Guest</span>' : ''}${isMe ? ' <span class="me-pill">You</span>' : ''}</span></div>` +
+              `<div class="member-row-left">${renderAvatar(t.name, t.color)}<span>${escapeHtml(t.name)}${badge}</span></div>` +
               '<div class="member-row-actions">' +
-                (myUid && !isMe && status?.tripCode
+                (myUid && !isMe && !t.uid && status?.tripCode
                   ? `<button type="button" class="btn btn-sm" data-app-action="claim-traveler" data-id="${escapeHtml(t.id)}">This is me</button>`
                   : '') +
                 (activeTrip!.travelers.length > 1
@@ -1675,6 +1740,36 @@ import { TripWizardController } from './ui/tripWizard.ts';
           );
         })
         .join('');
+    }
+
+    const groupDatalist = document.getElementById('group-suggested-emails');
+    const groupChips = document.getElementById('group-suggested-emails-chips');
+    if (groupDatalist || groupChips) {
+      const uid = status?.uid || '';
+      const myEmail = status?.email ? normalizeInviteEmail(status.email) : null;
+      const suggestions = uid
+        ? loadSuggestedEmails(storage, uid).filter((em) => em !== myEmail)
+        : [];
+      if (groupDatalist) {
+        groupDatalist.innerHTML = suggestions.map((em) => `<option value="${escapeHtml(em)}"></option>`).join('');
+      }
+      if (groupChips) {
+        if (suggestions.length && status?.signedIn) {
+          groupChips.innerHTML =
+            '<span class="wizard-muted-note" style="font-size:12px;">Suggested:</span>' +
+            suggestions
+              .slice(0, 5)
+              .map(
+                (em) =>
+                  `<button type="button" class="btn btn-sm" data-app-action="use-suggested-invite-email" data-email="${escapeHtml(em)}">+ ${escapeHtml(em)}</button>`
+              )
+              .join('');
+          groupChips.classList.remove('is-hidden');
+        } else {
+          groupChips.innerHTML = '';
+          groupChips.classList.add('is-hidden');
+        }
+      }
     }
   }
 
@@ -2284,6 +2379,23 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       return;
     }
+    if (action === 'copy-email-invite-link') {
+      const code = btn.getAttribute('data-code') || '';
+      if (code) {
+        const shareUrl = buildEmailInviteUrl(window.location.origin, window.location.pathname, code);
+        void copyToClipboard(shareUrl).then(() => showToast('Invite link copied — recipient confirms with Google.'));
+      }
+      return;
+    }
+    if (action === 'use-suggested-invite-email') {
+      const em = normalizeInviteEmail(btn.getAttribute('data-email') || '');
+      const inp = document.getElementById('group-new-traveler-email') as HTMLInputElement | null;
+      if (em && inp) {
+        inp.value = em;
+        inp.focus();
+      }
+      return;
+    }
     if (action === 'revoke-invite') {
       const id = btn.getAttribute('data-id') || '';
       if (id) void cloudSync?.revokeInvite(id).then(() => showToast('Invite revoked.'));
@@ -2291,7 +2403,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     if (action === 'delete-invite') {
       const id = btn.getAttribute('data-id') || '';
-      if (id) void cloudSync?.deleteInvite(id).then(() => showToast('Invite removed.'));
+      if (id) {
+        sentInviteEmails.delete(id);
+        void cloudSync?.deleteInvite(id).then(() => showToast('Invite removed.'));
+      }
       return;
     }
     if (action === 'remove-member') {
@@ -2718,9 +2833,16 @@ import { TripWizardController } from './ui/tripWizard.ts';
         })
         .then((res) => {
           if (!res) return;
+          const norm = normalizeInviteEmail(email);
+          if (norm) {
+            sentInviteEmails.set(res.inviteId, norm);
+            const uid = latestCloudStatus?.uid || '';
+            if (uid) saveSuggestedEmail(storage, uid, norm);
+          }
           if (emailInp) emailInp.value = '';
           if (labelInp) labelInp.value = '';
-          showToast(`Allowed ${res.displayHint} — share the trip link or QR.`);
+          renderGroupUI();
+          showToast(`Invite pending for ${res.displayHint} — send the Email or Link so they can confirm.`);
         })
         .catch((err: unknown) => {
           setErr(err instanceof Error ? err.message : 'Could not create invite.');
@@ -2821,8 +2943,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     if (form.hasAttribute('data-add-traveler-form') && activeTrip) {
       e.preventDefault();
-      const inp = document.getElementById('group-new-traveler-name') as HTMLInputElement | null;
+      const inp = document.getElementById('group-new-traveler-email') as HTMLInputElement | null;
       const errEl = document.getElementById('group-traveler-error');
+      const submitBtn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
       const setErr = (msg: string) => {
         if (errEl) {
           errEl.textContent = msg;
@@ -2830,29 +2953,59 @@ import { TripWizardController } from './ui/tripWizard.ts';
         }
         inp?.classList.toggle('is-invalid', Boolean(msg));
       };
-      const name = inp?.value.trim() || '';
-      if (!name) {
-        setErr('Enter a traveler name.');
+      const rawVal = inp?.value.trim() || '';
+      const email = normalizeInviteEmail(rawVal);
+      if (!email) {
+        setErr('Enter a valid Google email address (e.g., friend@gmail.com). Names alone cannot be verified.');
         inp?.focus();
         return;
       }
-      if (activeTrip.travelers.length >= 20) {
-        setErr('Maximum 20 travelers allowed per trip.');
+      if (!latestCloudStatus?.signedIn || !latestCloudStatus.isGoogleVerified) {
+        setErr('Sign in with Google first to send verified invite requests.');
         return;
       }
-      if (activeTrip.travelers.some((t) => t.name.trim().toLowerCase() === name.toLowerCase())) {
-        setErr(`"${name}" is already in this trip.`);
+      const myEmail = latestCloudStatus.email ? normalizeInviteEmail(latestCloudStatus.email) : null;
+      if (myEmail && email === myEmail) {
+        setErr('You are already on this trip as a verified member.');
         inp?.focus();
+        return;
+      }
+      if ((latestCloudStatus.memberCount || 1) >= MAX_GROUP_MEMBERS) {
+        setErr(`Maximum ${MAX_GROUP_MEMBERS} verified Google accounts allowed per trip.`);
+        return;
+      }
+      if (latestCloudStatus.tripCode && !latestCloudStatus.isOwner) {
+        setErr('Only the trip owner can send new invite requests.');
         return;
       }
       setErr('');
-      activeTrip.travelers.push(createTraveler(name, activeTrip.travelers.length));
-      if (inp) inp.value = '';
-      persistPlan();
-      if (cloudSync?.getCurrentTripCode()) void cloudSync.pushTravelers(activeTrip.travelers);
-      renderGroupUI();
-      renderBudgetTab();
-      showToast(`Added ${name} to trip.`);
+      if (submitBtn) submitBtn.disabled = true;
+      void ensureCloudSync()
+        .then(async (s) => {
+          if (!s) throw new Error(cloudLoadErrorMsg || 'Cloud sync unavailable right now.');
+          if (!s.getCurrentTripCode()) {
+            const code = await s.createTripSpace(activeTrip!);
+            updateTripCloudCode(storage, activeTrip!.id, code);
+            hubIndex = loadHubIndex(storage);
+          }
+          return s.createEmailInvite(email);
+        })
+        .then((res) => {
+          if (!res) return;
+          sentInviteEmails.set(res.inviteId, email);
+          const uid = latestCloudStatus?.uid || '';
+          if (uid) saveSuggestedEmail(storage, uid, email);
+          if (inp) inp.value = '';
+          renderGroupUI();
+          showToast(`Request pending for ${res.displayHint} — tap Email or Link to invite them.`);
+        })
+        .catch((err: unknown) => {
+          setErr(err instanceof Error ? err.message : 'Could not send invite request.');
+          inp?.focus();
+        })
+        .finally(() => {
+          if (submitBtn) submitBtn.disabled = false;
+        });
     }
   });
 

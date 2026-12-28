@@ -52,6 +52,12 @@ import {
 } from '../shared/wizardValidation.ts';
 import type { AuthErrorInfo, AuthSignInResult } from '../shared/authHelpers.ts';
 import {
+  MAX_GROUP_MEMBERS,
+  loadSuggestedEmails,
+  normalizeInviteEmail,
+  saveSuggestedEmail,
+} from '../shared/invites.ts';
+import {
   buildBookingIconLabel,
   compressImageForAi,
   escapeHtml,
@@ -67,7 +73,7 @@ export interface WizardControllerOptions {
   requestGoogleSignIn: () => Promise<AuthSignInResult>;
   requestGoogleSignInRedirect?: () => Promise<AuthSignInResult>;
   requestGoogleSignOut: () => Promise<void>;
-  onTripCreated: (trip: TripDefinition, isAdapt: boolean) => void;
+  onTripCreated: (trip: TripDefinition, isAdapt: boolean, pendingInviteEmails: string[]) => void;
   showToast: (msg: string) => void;
   refreshVaultList: () => Promise<void>;
 }
@@ -578,11 +584,23 @@ export class TripWizardController {
     if (parsed.budgetCap >= 1000) this.draft.budgetCap = parsed.budgetCap;
     if (parsed.travelers.length) {
       const user = this.opts.getCurrentUser();
-      this.draft.travelers = parsed.travelers.map((t, idx) =>
-        idx === 0 && user
-          ? { ...t, id: 'tr_me', uid: user.uid, isGuest: false, name: t.name === 'Me' ? user.displayName.slice(0, 40) : t.name }
-          : t
-      );
+      if (user) {
+        this.draft.travelers = [
+          {
+            id: 'tr_me',
+            uid: user.uid,
+            isGuest: false,
+            name: (user.displayName || user.email || 'Me').trim().slice(0, 40) || 'Me',
+            color: TRAVELER_COLORS[0],
+          },
+        ];
+      }
+      if (parsed.travelers.length > 1) {
+        this.inlineNotice = {
+          target: 'traveler',
+          message: 'Invite friends by their Google email below so they can verify and join — names from pasted text are not added automatically.',
+        };
+      }
     }
     if (parsed.vibes.length) this.draft.preferences.vibes = [...parsed.vibes];
     if (parsed.pace) this.draft.preferences.pace = parsed.pace;
@@ -753,6 +771,9 @@ export class TripWizardController {
       }
 
       const isAdapt = Boolean(this.adaptSource);
+      const pendingInviteEmails = (this.draft.pendingInviteEmails || [])
+        .map((e) => normalizeInviteEmail(e))
+        .filter((e): e is string => Boolean(e));
       saveWizardDraft(this.opts.storage, null);
       this.draft = createEmptyDraft(this.opts.getCurrentUser());
       this.uploadedDocsMeta = [];
@@ -764,7 +785,7 @@ export class TripWizardController {
 
       this.isFinalizing = false;
       this.close();
-      this.opts.onTripCreated(trip, isAdapt);
+      this.opts.onTripCreated(trip, isAdapt, pendingInviteEmails);
       void this.opts.refreshVaultList();
     } finally {
       this.isFinalizing = false;
@@ -1214,32 +1235,72 @@ export class TripWizardController {
         '<div class="wizard-card">' +
           '<div class="wizard-subhead">' +
             '<h3 class="wizard-card-title m-0">Who is going? <span class="req-star" aria-hidden="true">*</span></h3>' +
-            `<span class="wizard-char-count tabular">${this.draft.travelers.length} / ${MAX_TRAVELERS}</span>` +
+            `<span class="wizard-char-count tabular">${this.draft.travelers.length} confirmed${(this.draft.pendingInviteEmails?.length || 0) > 0 ? ` · ${this.draft.pendingInviteEmails!.length} pending` : ''} / ${MAX_GROUP_MEMBERS}</span>` +
           '</div>' +
-          '<p class="wizard-muted-note m-0 mt-xs">Add everyone for "Who Paid What" splits. Friends can join via invite later and claim their name.</p>' +
+          '<p class="wizard-muted-note m-0 mt-xs">Add friends by their Google email — names alone cannot be verified. Invitees stay <strong>Pending</strong> until they confirm and join with Google.</p>' +
           '<div class="wizard-traveler-list mt-sm">' +
             this.draft.travelers
               .map(
                 (t, idx) =>
                   '<div class="wizard-traveler-chip">' +
                     renderAvatar(t.name, t.color) +
-                    `<span>${escapeHtml(t.name)}${user && (t.uid === user.uid || idx === 0) ? ' <span class="me-pill">You</span>' : ''}</span>` +
+                    `<span>${escapeHtml(t.name)}${user && (t.uid === user.uid || idx === 0) ? ' <span class="me-pill">You · Verified</span>' : t.uid ? ' <span class="me-pill">Verified</span>' : ' <span class="guest-pill">Legacy</span>'}</span>` +
                     (this.draft.travelers.length > 1 && idx > 0
                       ? `<button type="button" class="chip-x" data-wiz-action="remove-traveler" data-id="${escapeHtml(t.id)}" aria-label="Remove ${escapeHtml(t.name)}">×</button>`
                       : '') +
                   '</div>'
               )
               .join('') +
+            (this.draft.pendingInviteEmails || [])
+              .map(
+                (em) =>
+                  '<div class="wizard-traveler-chip">' +
+                    renderAvatar(em, '#64748b') +
+                    `<span>${escapeHtml(em)} <span class="invite-status-pill is-pending">Pending</span></span>` +
+                    `<button type="button" class="chip-x" data-wiz-action="remove-pending-email" data-email="${escapeHtml(em)}" aria-label="Cancel invite for ${escapeHtml(em)}">×</button>` +
+                  '</div>'
+              )
+              .join('') +
           '</div>' +
           '<form class="wizard-add-traveler-row mt-sm" data-wiz-traveler-form novalidate>' +
-            '<input id="wiz-traveler-name" type="text" class="text-input" maxlength="40" placeholder="Add traveler name (e.g., Priya, Rohan)…" />' +
-            '<button type="submit" class="btn btn-sm btn-teal">+ Add</button>' +
+            '<input id="wiz-invite-email" type="email" list="wiz-suggested-emails" class="text-input" maxlength="320" autocomplete="email" placeholder="Invite by Google email (e.g., friend@gmail.com)…" />' +
+            '<datalist id="wiz-suggested-emails">' +
+              (user
+                ? loadSuggestedEmails(this.opts.storage, user.uid)
+                    .filter((em) => em !== normalizeInviteEmail(user.email || '') && !(this.draft.pendingInviteEmails || []).includes(em))
+                    .map((em) => `<option value="${escapeHtml(em)}"></option>`)
+                    .join('')
+                : '') +
+            '</datalist>' +
+            '<button type="submit" class="btn btn-sm btn-teal">+ Invite</button>' +
           '</form>' +
+          (() => {
+            if (!user) return '';
+            const myEmail = normalizeInviteEmail(user.email || '');
+            const added = new Set(this.draft.pendingInviteEmails || []);
+            const suggestions = loadSuggestedEmails(this.opts.storage, user.uid)
+              .filter((em) => em !== myEmail && !added.has(em))
+              .slice(0, 6);
+            if (!suggestions.length) return '';
+            return (
+              '<div class="wizard-chip-row mt-xs">' +
+                '<span class="wizard-muted-note" style="font-size:12px;">Suggested:</span>' +
+                suggestions
+                  .map(
+                    (em) =>
+                      `<button type="button" class="btn btn-sm" data-wiz-action="add-suggested-email" data-email="${escapeHtml(em)}">+ ${escapeHtml(em)}</button>`
+                  )
+                  .join('') +
+              '</div>'
+            );
+          })() +
           (this.inlineNotice?.target === 'traveler'
             ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.inlineNotice.message)}</p>`
-            : fe['wiz-traveler-name']
-              ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-traveler-name'])}</p>`
-              : '') +
+            : fe['wiz-invite-email']
+              ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-invite-email'])}</p>`
+              : fe['wiz-traveler-name']
+                ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-traveler-name'])}</p>`
+                : '') +
         '</div>' +
       '</div>'
     );
@@ -1328,7 +1389,7 @@ export class TripWizardController {
           `<div><span class="wizard-sum-k">Route</span><strong>${escapeHtml(inferred.legs.map((l) => l.name).join(' → '))}</strong></div>` +
           `<div><span class="wizard-sum-k">Dates</span><strong>${escapeHtml(formatDateRangeLabel(inferred.startDate, inferred.endDate, inferred.totalDays))}</strong></div>` +
           `<div><span class="wizard-sum-k">Budget</span><strong>${escapeHtml(formatINR(this.draft.budgetCap))}</strong></div>` +
-          `<div><span class="wizard-sum-k">Group</span><strong>${this.draft.travelers.length} traveler${this.draft.travelers.length === 1 ? '' : 's'} · ${escapeHtml(this.draft.preferences.pace)}</strong></div>` +
+          `<div><span class="wizard-sum-k">Group</span><strong>${this.draft.travelers.length} confirmed${(this.draft.pendingInviteEmails?.length || 0) > 0 ? ` · ${this.draft.pendingInviteEmails!.length} pending invite${this.draft.pendingInviteEmails!.length === 1 ? '' : 's'}` : ''} · ${escapeHtml(this.draft.preferences.pace)}</strong></div>` +
         '</div>' +
       '</div>';
 
@@ -1772,6 +1833,23 @@ export class TripWizardController {
         this.render();
         return;
       }
+      if (action === 'remove-pending-email') {
+        this.syncStepInputsToDraft();
+        const em = normalizeInviteEmail(btn.getAttribute('data-email') || '');
+        if (em) {
+          this.draft.pendingInviteEmails = (this.draft.pendingInviteEmails || []).filter((e) => e !== em);
+          this.inlineNotice = null;
+          this.persistDraft();
+          this.render();
+        }
+        return;
+      }
+      if (action === 'add-suggested-email') {
+        this.syncStepInputsToDraft();
+        const em = btn.getAttribute('data-email') || '';
+        this.queuePendingInviteEmail(em);
+        return;
+      }
       if (action === 'toggle-vibe') {
         this.syncStepInputsToDraft();
         const vibe = btn.getAttribute('data-vibe') || '';
@@ -2027,37 +2105,59 @@ export class TripWizardController {
       if (form.hasAttribute('data-wiz-traveler-form')) {
         e.preventDefault();
         this.syncStepInputsToDraft();
-        const input = document.getElementById('wiz-traveler-name') as HTMLInputElement | null;
-        const name = input?.value.trim() || '';
-        if (!name) {
-          this.inlineNotice = { target: 'traveler', message: 'Enter a traveler name before clicking Add.' };
-          this.render();
-          document.getElementById('wiz-traveler-name')?.focus();
-          return;
-        }
-        if (this.draft.travelers.length >= MAX_TRAVELERS) {
-          this.inlineNotice = { target: 'traveler', message: `Maximum ${MAX_TRAVELERS} travelers reached.` };
-          this.render();
-          return;
-        }
-        if (this.draft.travelers.some((t) => t.name.trim().toLowerCase() === name.toLowerCase())) {
-          this.inlineNotice = { target: 'traveler', message: `"${name}" is already in your group.` };
-          this.render();
-          document.getElementById('wiz-traveler-name')?.focus();
-          return;
-        }
-        this.inlineNotice = null;
-        const nextIdx = this.draft.travelers.length;
-        this.draft.travelers.push({
-          id: makeSafeId('tr'),
-          name: name.slice(0, 40),
-          color: TRAVELER_COLORS[nextIdx % TRAVELER_COLORS.length],
-          isGuest: true,
-        });
-        this.persistDraft();
-        this.render();
-        document.getElementById('wiz-traveler-name')?.focus();
+        const input = document.getElementById('wiz-invite-email') as HTMLInputElement | null;
+        this.queuePendingInviteEmail(input?.value || '');
       }
     });
+  }
+
+  private queuePendingInviteEmail(raw: string): void {
+    const email = normalizeInviteEmail(raw);
+    if (!email) {
+      this.inlineNotice = {
+        target: 'traveler',
+        message: 'Enter a valid Google email address (e.g., friend@gmail.com). Friends must confirm via Google — names alone cannot be verified.',
+      };
+      this.render();
+      document.getElementById('wiz-invite-email')?.focus();
+      return;
+    }
+    const user = this.opts.getCurrentUser();
+    const myEmail = user?.email ? normalizeInviteEmail(user.email) : null;
+    if (myEmail && email === myEmail) {
+      this.inlineNotice = {
+        target: 'traveler',
+        message: 'You are already on this trip as the verified organizer.',
+      };
+      this.render();
+      document.getElementById('wiz-invite-email')?.focus();
+      return;
+    }
+    const pending = this.draft.pendingInviteEmails || [];
+    if (pending.includes(email)) {
+      this.inlineNotice = {
+        target: 'traveler',
+        message: `"${email}" is already in your pending invite list.`,
+      };
+      this.render();
+      document.getElementById('wiz-invite-email')?.focus();
+      return;
+    }
+    if (pending.length >= MAX_GROUP_MEMBERS - 1) {
+      this.inlineNotice = {
+        target: 'traveler',
+        message: `Maximum ${MAX_GROUP_MEMBERS - 1} collaborator invites allowed (${MAX_GROUP_MEMBERS} total Google accounts including you).`,
+      };
+      this.render();
+      return;
+    }
+    this.inlineNotice = null;
+    this.draft.pendingInviteEmails = [...pending, email];
+    if (user?.uid) {
+      saveSuggestedEmail(this.opts.storage, user.uid, email);
+    }
+    this.persistDraft();
+    this.render();
+    document.getElementById('wiz-invite-email')?.focus();
   }
 }

@@ -1125,6 +1125,7 @@ export class GroupCloudSync {
       /* Expected when not yet a member — proceed to atomic invite acceptance */
     }
 
+    let assignedColor: string = TRAVELER_COLORS[0];
     if (!alreadyMember) {
       let inviteId = '';
       try {
@@ -1144,6 +1145,7 @@ export class GroupCloudSync {
       }
 
       try {
+        assignedColor = TRAVELER_COLORS[Math.floor(Math.random() * TRAVELER_COLORS.length)];
         // Two-sided atomic batch: Rules enforce both sides together (no replay, no open join!)
         const batch = writeBatch(db);
         const inviteRef = doc(db, 'trips', normalized, 'invites', inviteId);
@@ -1156,7 +1158,7 @@ export class GroupCloudSync {
           memberUids: arrayUnion(uid),
           [`memberProfiles.${uid}`]: {
             displayName,
-            color: TRAVELER_COLORS[Math.floor(Math.random() * TRAVELER_COLORS.length)],
+            color: assignedColor,
           },
           lastInviteId: inviteId,
           updatedBy: uid,
@@ -1183,9 +1185,66 @@ export class GroupCloudSync {
       }
     }
 
+    // Only once verified & joined do we add the collaborator as a trip traveler
+    if (!alreadyMember) {
+      await this.ensureVerifiedTravelerEntry(normalized, uid, displayName, assignedColor);
+    }
+
     await this.upsertUserProfile(normalized, normalized);
     this.attachTripListeners(normalized);
     return { ok: true };
+  }
+
+  private async ensureVerifiedTravelerEntry(
+    tripCode: string,
+    uid: string,
+    displayName: string,
+    color: string
+  ): Promise<void> {
+    try {
+      const entriesSnap = await getDocs(query(collection(db, 'trips', tripCode, 'planEntries'), limit(500)));
+      let travelerCount = 0;
+      let alreadyListed = false;
+      entriesSnap.forEach((d) => {
+        const raw = d.data() as { kind?: unknown; payloadJson?: unknown };
+        if (raw.kind !== 'traveler' || typeof raw.payloadJson !== 'string') return;
+        travelerCount += 1;
+        try {
+          const parsed = JSON.parse(raw.payloadJson) as { uid?: unknown };
+          if (parsed && parsed.uid === uid) alreadyListed = true;
+        } catch {
+          /* skip malformed legacy JSON */
+        }
+      });
+      if (alreadyListed || travelerCount >= 20) return;
+      const id = toSafeDocId('tr', uid);
+      const traveler: Traveler = {
+        id,
+        name: displayName.trim().slice(0, 40) || 'Traveler',
+        uid,
+        color,
+        isGuest: false,
+      };
+      const json = JSON.stringify(traveler);
+      if (json.length > 8000) return;
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'trips', tripCode, 'planEntries', id), {
+        id,
+        kind: 'traveler',
+        sortOrder: travelerCount,
+        payloadJson: json,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'trips', tripCode), {
+        travelerCount: Math.max(1, Math.min(20, travelerCount + 1)),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch {
+      /* Non-fatal: collaborator is already a verified member; traveler entry syncs on next update */
+    }
   }
 
   public async switchToTripSpace(code: string): Promise<void> {

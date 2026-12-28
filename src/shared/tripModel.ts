@@ -381,6 +381,7 @@ export interface TripWizardDraft {
   cashBuffer: string;
   hasCashHeavyLeg: boolean;
   travelers: Traveler[];
+  pendingInviteEmails?: string[]; // Local-only raw emails queued during wizard creation; hashed in Firestore on submit
   preferences: TripPreferences;
   uploadedDocIds: string[];
   updatedAt: number;

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   INVITE_ID_RE,
   INVITE_TOKEN_RE,
+  buildEmailInviteMailtoUrl,
   buildEmailInviteUrl,
   buildPhoneInviteUrl,
   buildSmsInviteUrl,
@@ -12,6 +13,7 @@ import {
   computePhoneInviteId,
   computePhoneInviteTargetHash,
   generateInviteSecretToken,
+  loadSuggestedEmails,
   maskEmail,
   maskPhone,
   normalizeInviteEmail,
@@ -19,7 +21,9 @@ import {
   parseInviteFragment,
   parseJoinInput,
   parseJoinSearch,
+  removeSuggestedEmail,
   sanitizeInviteDoc,
+  saveSuggestedEmail,
 } from '../src/shared/invites.ts';
 
 describe('invites (strict allowlist & zero-PII tokens)', () => {
@@ -131,5 +135,36 @@ describe('invites (strict allowlist & zero-PII tokens)', () => {
     });
     assert.equal(parseJoinInput('https://evil.example/?foo=bar'), null);
     assert.equal(parseJoinInput(''), null);
+  });
+
+  it('builds a safe mailto invite URL with pending confirmation messaging', () => {
+    const mailto = buildEmailInviteMailtoUrl(
+      'Priya@Gmail.com',
+      'Goa Escape',
+      'https://trips-one-brown.vercel.app/?join=GOA-123456789012',
+      'goa-123456789012'
+    );
+    assert.ok(mailto.startsWith('mailto:priya%40gmail.com?'));
+    assert.ok(mailto.includes('GOA-123456789012'));
+    assert.ok(mailto.includes('Pending'));
+  });
+
+  it('stores, deduplicates, isolates per ownerUid, and removes local suggested emails', () => {
+    const map = new Map<string, string>();
+    const storage = {
+      get: (k: string) => map.get(k) ?? null,
+      set: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+    assert.deepEqual(loadSuggestedEmails(storage, 'uid_a'), []);
+    saveSuggestedEmail(storage, 'uid_a', 'Priya@Gmail.com');
+    saveSuggestedEmail(storage, 'uid_a', 'rohan@gmail.com');
+    saveSuggestedEmail(storage, 'uid_a', 'priya@gmail.com');
+    saveSuggestedEmail(storage, 'uid_a', 'not-an-email');
+    assert.deepEqual(loadSuggestedEmails(storage, 'uid_a'), ['priya@gmail.com', 'rohan@gmail.com']);
+    assert.deepEqual(loadSuggestedEmails(storage, 'uid_b'), []);
+    removeSuggestedEmail(storage, 'uid_a', 'priya@gmail.com');
+    assert.deepEqual(loadSuggestedEmails(storage, 'uid_a'), ['rohan@gmail.com']);
   });
 });

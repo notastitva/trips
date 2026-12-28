@@ -655,12 +655,15 @@
       </div>
 
       <div class="upgrade-modal-section" id="cloud-travelers-section">
-        <p class="cloud-code-label">Trip Travelers (for Who Paid What)</p>
+        <p class="cloud-code-label">Who Is Going (Verified Google Accounts)</p>
+        <p class="cloud-helper-note m-0 mt-xs">Only verified Google accounts join the trip. Add friends by email — they stay <strong>Pending</strong> until they confirm and join.</p>
         <div id="cloud-travelers-root" class="member-list mt-sm"></div>
         <form class="wizard-add-traveler-row mt-sm" data-add-traveler-form novalidate>
-          <input id="group-new-traveler-name" type="text" class="text-input" maxlength="40" placeholder="Add traveler or guest name…" />
-          <button type="submit" class="btn btn-sm btn-teal">+ Add</button>
+          <input id="group-new-traveler-email" type="email" list="group-suggested-emails" class="text-input" maxlength="320" autocomplete="email" placeholder="Invite by Google email (e.g., friend@gmail.com)…" />
+          <datalist id="group-suggested-emails"></datalist>
+          <button type="submit" class="btn btn-sm btn-teal">Send Invite</button>
         </form>
+        <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
         <p class="wizard-field-error is-hidden" id="group-traveler-error" role="alert"></p>
       </div>
 

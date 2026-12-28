@@ -10,6 +10,8 @@ export const E164_PHONE_RE = /^\+[1-9][0-9]{7,14}$/;
 export const INVITE_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const INVITE_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const MAX_PENDING_INVITES = 30;
+export const MAX_GROUP_MEMBERS = 12;
+export const SUGGESTED_EMAILS_KEY_PREFIX = 'tpg_suggested_emails_v1_';
 
 export interface TripInviteRecord {
   id: string;
@@ -316,4 +318,88 @@ export function sanitizeInviteDoc(id: string, raw: unknown): TripInviteRecord | 
     createdAtMs: toMs(d.createdAt),
     expiresAtMs: toMs(d.expiresAt),
   };
+}
+
+/**
+ * Builds a free mailto: invite request URL so organizers can email a pending
+ * Google invite directly from their mail app (zero paid SMTP backend required).
+ */
+export function buildEmailInviteMailtoUrl(
+  email: string,
+  tripTitle: string,
+  shareUrl: string,
+  tripCode: string
+): string {
+  const cleanEmail = normalizeInviteEmail(email) || '';
+  const cleanTitle = String(tripTitle || 'our trip').trim().slice(0, 80) || 'our trip';
+  const cleanCode = normalizeTripCode(tripCode);
+  const subject = `Join "${cleanTitle}" on Trip Pocket Guide`;
+  const body =
+    `Hi!\n\n` +
+    `You're invited to join "${cleanTitle}" on Trip Pocket Guide.\n\n` +
+    `Open this link and sign in with this exact Google account (${cleanEmail || 'your invited email'}) to confirm and join:\n` +
+    `${shareUrl}\n\n` +
+    (cleanCode ? `Trip code: ${cleanCode}\n\n` : '') +
+    `Your spot stays Pending until you confirm and join.`;
+  return `mailto:${encodeURIComponent(cleanEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+interface MiniStorageAdapter {
+  get: (key: string) => string | null;
+  set: (key: string, value: string) => void;
+}
+
+const MAX_SUGGESTED_EMAILS = 20;
+
+export function suggestedEmailsStorageKey(ownerUid: string): string {
+  const cleanUid = String(ownerUid || 'anon').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'anon';
+  return `${SUGGESTED_EMAILS_KEY_PREFIX}${cleanUid}`;
+}
+
+export function loadSuggestedEmails(storage: MiniStorageAdapter, ownerUid: string): string[] {
+  try {
+    const raw = storage.get(suggestedEmailsStorageKey(ownerUid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      const norm = normalizeInviteEmail(typeof item === 'string' ? item : '');
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+      if (out.length >= MAX_SUGGESTED_EMAILS) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveSuggestedEmail(storage: MiniStorageAdapter, ownerUid: string, rawEmail: string): string[] {
+  const norm = normalizeInviteEmail(rawEmail);
+  const current = loadSuggestedEmails(storage, ownerUid);
+  if (!norm) return current;
+  const next = [norm, ...current.filter((e) => e !== norm)].slice(0, MAX_SUGGESTED_EMAILS);
+  try {
+    storage.set(suggestedEmailsStorageKey(ownerUid), JSON.stringify(next));
+  } catch {
+    /* ignore quota errors */
+  }
+  return next;
+}
+
+export function removeSuggestedEmail(storage: MiniStorageAdapter, ownerUid: string, rawEmail: string): string[] {
+  const norm = normalizeInviteEmail(rawEmail);
+  const current = loadSuggestedEmails(storage, ownerUid);
+  if (!norm) return current;
+  const next = current.filter((e) => e !== norm);
+  try {
+    storage.set(suggestedEmailsStorageKey(ownerUid), JSON.stringify(next));
+  } catch {
+    /* ignore quota errors */
+  }
+  return next;
 }

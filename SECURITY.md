@@ -147,10 +147,10 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 
 ## 7. Automated Verification
 
-Run the full check suite locally before deploying any change:
+- **Automated Verification:**
 
 ```bash
-npm test              # 77 unit tests (firestoreSubcollections, authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
+npm test              # 79 unit tests (firestoreSubcollections, authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
 npm run lint          # tsc --noEmit + eslint firestore.rules
 npm run test:rules    # 10 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest

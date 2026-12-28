@@ -122,6 +122,22 @@ describe('wizardValidation stop checks', () => {
       ],
     });
     assert.equal(validateStep3BudgetGroup(dupTraveler, inferDateRangeAndLegs([], ['Goa'], '2027-02-12', '2027-02-16')).valid, false);
+
+    const badEmail = makeDraft({ pendingInviteEmails: ['Priya'] });
+    const badRes = validateStep3BudgetGroup(badEmail, inf);
+    assert.equal(badRes.valid, false);
+    assert.ok(badRes.fieldErrors['wiz-invite-email']);
+
+    const dupEmail = makeDraft({ pendingInviteEmails: ['priya@gmail.com', 'PRIYA@gmail.com'] });
+    assert.equal(validateStep3BudgetGroup(dupEmail, inf).valid, false);
+
+    const tooManyEmails = makeDraft({
+      pendingInviteEmails: Array.from({ length: 12 }, (_, i) => `user${i}@gmail.com`),
+    });
+    assert.equal(validateStep3BudgetGroup(tooManyEmails, inf).valid, false);
+
+    const okEmails = makeDraft({ pendingInviteEmails: ['priya@gmail.com', 'rohan@gmail.com'] });
+    assert.equal(validateStep3BudgetGroup(okEmails, inf).valid, true);
   });
 
   it('Step 4 requires at least 1 vibe and valid pace', () => {

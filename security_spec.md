@@ -51,6 +51,6 @@
 ## 5. Automated Verification
 - Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 10 checks).
 - Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests (`74` total via `npm test`, including `tests/firestoreSubcollections.test.ts`, `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/telemetry.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
+- Unit tests (`79` total via `npm test`, including `tests/firestoreSubcollections.test.ts`, `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/telemetry.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
 - Production build + precache manifest: `npm run build`.
 - Deployed ruleset: `c07678d1-9b92-4824-91c6-742d18cd5304` on `cloud.firestore/trip-pocket-guide-db` (`4/5` independent audit across 6 rounds; zero critical/major/moderate findings).

@@ -8,6 +8,7 @@ import {
   type TripDefinition,
   type TripWizardDraft,
 } from './tripModel.ts';
+import { MAX_GROUP_MEMBERS, normalizeInviteEmail } from './invites.ts';
 import type { InferredPlanSummary } from './tripPlannerEngine.ts';
 
 export type WizardStep = 1 | 2 | 3 | 4 | 5;
@@ -331,6 +332,30 @@ export function validateStep3BudgetGroup(
         break;
       }
       seen.add(key);
+    }
+  }
+
+  const pendingEmails = Array.isArray(draft.pendingInviteEmails) ? draft.pendingInviteEmails : [];
+  if (pendingEmails.length > 0) {
+    if (pendingEmails.length > MAX_GROUP_MEMBERS - 1) {
+      fieldErrors['wiz-invite-email'] = `You can invite up to ${MAX_GROUP_MEMBERS - 1} collaborators (${MAX_GROUP_MEMBERS} total Google accounts including you).`;
+      blockers.push(`Max ${MAX_GROUP_MEMBERS - 1} pending email invites`);
+    } else {
+      const seenEmails = new Set<string>();
+      for (const rawEmail of pendingEmails) {
+        const norm = normalizeInviteEmail(rawEmail);
+        if (!norm) {
+          fieldErrors['wiz-invite-email'] = 'Every pending invite must be a valid Google email address.';
+          blockers.push('Valid pending invite emails');
+          break;
+        }
+        if (seenEmails.has(norm)) {
+          fieldErrors['wiz-invite-email'] = `Duplicate invite email "${norm}". Remove duplicates before continuing.`;
+          blockers.push('Unique pending invite emails');
+          break;
+        }
+        seenEmails.add(norm);
+      }
     }
   }
 
