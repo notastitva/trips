@@ -117,3 +117,57 @@ export function classifyAuthError(err: unknown, currentHost = ''): AuthErrorInfo
     canRetryWithRedirect: true,
   };
 }
+
+export const REDIRECT_IN_PROGRESS_KEY = 'tpg_redirect_in_progress_v1';
+export const REDIRECT_IN_PROGRESS_TTL_MS = 10 * 60 * 1000;
+
+export type RedirectResumeTarget = 'sync' | 'wizard';
+
+export interface RedirectInProgressState {
+  target: RedirectResumeTarget;
+  savedAt: number;
+}
+
+/**
+ * Resolves the Firebase authDomain safely. Only uses the current hostname (via the
+ * same-origin `/__/auth/` reverse proxy) when explicitly opted in via
+ * `VITE_SAME_ORIGIN_AUTH=true` on a non-localhost HTTPS origin.
+ */
+export function resolveFirebaseAuthDomain(
+  currentHost: string,
+  protocol: string,
+  fallbackAuthDomain: string,
+  sameOriginEnabled: boolean
+): string {
+  if (!sameOriginEnabled) return fallbackAuthDomain;
+  const host = String(currentHost || '').trim().toLowerCase();
+  if (!host || protocol !== 'https:') return fallbackAuthDomain;
+  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) {
+    return fallbackAuthDomain;
+  }
+  return host;
+}
+
+export function parseRedirectInProgress(raw: string | null | undefined, nowMs = Date.now()): RedirectInProgressState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { target?: unknown; savedAt?: unknown };
+    const savedAt = typeof parsed.savedAt === 'number' ? parsed.savedAt : 0;
+    if (!savedAt || nowMs - savedAt > REDIRECT_IN_PROGRESS_TTL_MS || nowMs + 60_000 < savedAt) {
+      return null;
+    }
+    const target: RedirectResumeTarget = parsed.target === 'wizard' ? 'wizard' : 'sync';
+    return { target, savedAt };
+  } catch {
+    return null;
+  }
+}
+
+export function createRedirectSessionDroppedError(): AuthErrorInfo {
+  return {
+    code: 'auth/redirect-session-dropped',
+    message:
+      'Google redirected back, but this browser blocked the sign-in session (common when cross-site tracking protection blocks firebaseapp.com). Tap "Sign in with Google" to use popup sign-in instead, or allow site data for this app.',
+    canRetryWithRedirect: false,
+  };
+}

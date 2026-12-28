@@ -137,7 +137,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **Live Cloud Hardening Applied:** Firebase Authentication authorized domains updated for all `trips` Vercel production domains; Firebase browser API key restricted by HTTP referrer; Vercel `ALLOWED_ORIGINS` set and verified live (`403` on unauthorized/missing origin).
 - **Residual Trade-Offs (Intentional Free-Tier Choices):**
   - **Contact-number bearer links:** Without paid SMS OTP, a `#invite=` link acts as a single-use bearer capability redeemable by the first verified Google account that opens it before expiry. Owners should not forward links, and can inspect connected members, revoke pending links, or remove anyone anytime.
-  - **Redirect sign-in invite handoff:** When users opt into redirect sign-in after a blocked popup, pending invite payloads are stored briefly in `sessionStorage` (10-minute TTL) and removed immediately upon return, sign-out, or cancellation — never written to `localStorage`. `parseJoinInput()` also rejects arbitrary non-invite URLs.
+  - **Redirect sign-in invite handoff & storage partitioning:** When users opt into redirect sign-in, pending invite payloads and a `tpg_redirect_in_progress_v1` resume target are stored briefly in `sessionStorage` (10-minute TTL) and cleared immediately upon return, sign-out, or cancellation — never written to `localStorage`. On boot, `GroupCloudSync` awaits `getRedirectResult()` before resolving signed-out state and surfaces an explicit error pointing to popup sign-in if third-party storage partitioning silently drops the session. `vercel.json` transparently proxies `/__/auth/` and `/__/firebase/` (bypassed by `public/sw.js`) so setting `VITE_SAME_ORIGIN_AUTH=true` after adding the OAuth redirect URI enables first-party redirect auth.
   - **Inherent Starter Tier limits (no Cloud Functions):** `planEntries.payloadJson` validates bounds (`2..8000` chars) and outer braces (`^[{].*[}]$`) with full client-side sanitization (no JSON parser in CEL); Firestore rules cannot count total subcollection docs, enforce `sum(payers.amount) == amount`, or run server-side cascading deletes. Moving to a strict **5/5** would require Blaze billing/Cloud Functions plus splitting all 14 `PlanEntryKind` shapes into separate typed subcollections.
   - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended for self-hosted deployments.
   - **Report-only CSP:** Shipped in report-only mode with `report-uri /api/report` first to validate Google Sign-In and PDF Blob previews before flipping to blocking mode.
@@ -150,7 +150,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 Run the full check suite locally before deploying any change:
 
 ```bash
-npm test              # 74 unit tests (firestoreSubcollections, authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
+npm test              # 77 unit tests (firestoreSubcollections, authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
 npm run lint          # tsc --noEmit + eslint firestore.rules
 npm run test:rules    # 10 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest

@@ -54,6 +54,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `GEMINI_API_KEY` | Optional | Enables ticket/permit scanning, receipt parsing, text-to-trip AI extraction, and AI itinerary generation via `POST /api/ai` |
 | `GEMINI_MODEL` | Optional | Overrides the default Gemini model (`gemini-4-hydrogen`) |
 | `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai` and app reports to `POST /api/report` |
+| `VITE_SAME_ORIGIN_AUTH` | Optional | Set to `true` **after** adding `https://<your-domain>/__/auth/handler` to Google Cloud OAuth Authorized Redirect URIs to enable first-party same-origin `signInWithRedirect` via the `vercel.json` `/__/auth/` proxy |
 | `APP_URL` | Optional | Public URL where the app is hosted |
 
 ## Scripts
@@ -65,7 +66,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 74 unit tests (`tests/*.test.ts`, including `firestoreSubcollections`, `authHelpers`, `invites`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
+| `npm test` | Run 77 unit tests (`tests/*.test.ts`, including `firestoreSubcollections`, `authHelpers`, `invites`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
 | `npm run test:rules` | Run 10 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
@@ -79,8 +80,9 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
      --quiet
    ```
 3. In **Firebase Console → Authentication → Settings → Authorized domains**, ensure your production domain (`trips-one-brown.vercel.app`) and `localhost` (for local testing) are listed — without protocol or port.
-4. Restrict browser Firebase API keys in Google Cloud Console by **HTTP referrer** (production domain + `localhost`).
-5. On Vercel, set `GEMINI_API_KEY` (if using AI) and `ALLOWED_ORIGINS` to your exact HTTPS origin (e.g. `https://trips-one-brown.vercel.app`).
+4. For **same-origin `signInWithRedirect`** on browsers that partition third-party storage (Chrome 115+, Safari 16.1+, Firefox 109+): add `https://<your-domain>/__/auth/handler` to your Web OAuth 2.0 Client ID's **Authorized redirect URIs** in Google Cloud Console (`APIs & Services → Credentials`), then set `VITE_SAME_ORIGIN_AUTH=true` in Vercel and redeploy (`vercel.json` already proxies `/__/auth/` and `/__/firebase/` transparently, and `public/sw.js` bypasses `/__/`).
+5. Restrict browser Firebase API keys in Google Cloud Console by **HTTP referrer** (production domain + `localhost`).
+6. On Vercel, set `GEMINI_API_KEY` (if using AI) and `ALLOWED_ORIGINS` to your exact HTTPS origin (e.g. `https://trips-one-brown.vercel.app`).
 
 ## Project Structure
 

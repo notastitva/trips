@@ -1,4 +1,10 @@
-import type { AuthErrorInfo, AuthSignInResult } from './shared/authHelpers.ts';
+import {
+  REDIRECT_IN_PROGRESS_KEY,
+  parseRedirectInProgress,
+  type AuthErrorInfo,
+  type AuthSignInResult,
+  type RedirectResumeTarget,
+} from './shared/authHelpers.ts';
 import type { CloudSyncStatus, GroupCloudSync } from './firebaseCloud.ts';
 import {
   CURRENCY_SYMBOL,
@@ -120,6 +126,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let cloudLoadFailed = false;
   let cloudLoadErrorMsg = '';
   let cloudSignInBusy = false;
+  let returningFromRedirect = false;
   let latestCloudStatus: CloudSyncStatus | null = null;
   let inviteMode: 'email' | 'phone' = 'email';
   let lastPhoneInviteUrl = '';
@@ -280,7 +287,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     showToast,
   });
 
-  function triggerGoogleSignIn(useRedirect = false): Promise<AuthSignInResult> {
+  function triggerGoogleSignIn(useRedirect = false, target: RedirectResumeTarget = 'sync'): Promise<AuthSignInResult> {
     const startWith = (s: GroupCloudSync | null): Promise<AuthSignInResult> => {
       if (!s) {
         const info: AuthErrorInfo = {
@@ -296,7 +303,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       cloudSignInBusy = true;
       renderGroupUI();
-      const promise = useRedirect ? s.signInWithRedirectFlow() : s.signIn();
+      const promise = useRedirect ? s.signInWithRedirectFlow(target) : s.signIn();
       return promise.finally(() => {
         if (!useRedirect) {
           cloudSignInBusy = false;
@@ -319,8 +326,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
     getCurrentUser: () => cloudSync?.getCurrentUser() || null,
     isAuthResolved: () =>
       cloudLoadFailed || (cloudSync ? cloudSync.isAuthResolved() : storage.get(CLOUD_HINT_KEY) !== '1'),
-    requestGoogleSignIn: () => triggerGoogleSignIn(false),
-    requestGoogleSignInRedirect: () => triggerGoogleSignIn(true),
+    requestGoogleSignIn: () => triggerGoogleSignIn(false, 'wizard'),
+    requestGoogleSignInRedirect: () => triggerGoogleSignIn(true, 'wizard'),
     requestGoogleSignOut: async () => {
       await cloudSync?.signOutUser();
     },
@@ -1406,6 +1413,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
           },
           onStatus: (status) => {
             latestCloudStatus = status;
+            if (returningFromRedirect && status.authResolved) {
+              returningFromRedirect = false;
+              cloudSignInBusy = false;
+              if (status.signedIn) {
+                showToast('Signed in with Google.');
+              }
+            }
             wizard.handleAuthStatus(
               status.signedIn
                 ? {
@@ -1430,6 +1444,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
       .catch((err: unknown) => {
         cloudLoadPromise = null;
         cloudLoadFailed = true;
+        returningFromRedirect = false;
+        cloudSignInBusy = false;
         cloudLoadErrorMsg =
           navigator.onLine === false
             ? 'You are offline — reconnect to sign in with Google or sync live.'
@@ -1508,7 +1524,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     if (signInBtn) {
       signInBtn.disabled = cloudSignInBusy;
-      signInBtn.textContent = cloudSignInBusy ? 'Opening Google Sign-In…' : 'Sign in with Google';
+      signInBtn.textContent = returningFromRedirect
+        ? 'Completing Google Sign-In…'
+        : cloudSignInBusy
+          ? 'Opening Google Sign-In…'
+          : 'Sign in with Google';
     }
 
     if (redirectBtn) {
@@ -2905,7 +2925,24 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
   const params = new URLSearchParams(window.location.search);
   const hasInviteHash = /(?:^#|&)invite=/.test(window.location.hash || '');
-  if (params.get('join') || hasInviteHash) {
+  let redirectResume: ReturnType<typeof parseRedirectInProgress> = null;
+  try {
+    redirectResume = parseRedirectInProgress(window.sessionStorage.getItem(REDIRECT_IN_PROGRESS_KEY));
+  } catch {
+    redirectResume = null;
+  }
+
+  if (redirectResume) {
+    returningFromRedirect = true;
+    cloudSignInBusy = true;
+    renderGroupUI();
+    if (redirectResume.target === 'wizard') {
+      wizard.openNew(false);
+    } else {
+      openManagedModal(document.getElementById('sync-sheet-modal'));
+    }
+    void ensureCloudSync();
+  } else if (params.get('join') || hasInviteHash) {
     void ensureCloudSync();
     openManagedModal(document.getElementById('sync-sheet-modal'));
   } else if (storage.get(CLOUD_HINT_KEY) === '1') {

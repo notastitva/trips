@@ -1,9 +1,11 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -35,9 +37,14 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
+  REDIRECT_IN_PROGRESS_KEY,
   classifyAuthError,
+  createRedirectSessionDroppedError,
+  parseRedirectInProgress,
+  resolveFirebaseAuthDomain,
   type AuthErrorInfo,
   type AuthSignInResult,
+  type RedirectResumeTarget,
 } from './shared/authHelpers.ts';
 import { recordClientError } from './shared/telemetry.ts';
 import {
@@ -130,7 +137,19 @@ export interface FirestoreErrorInfo {
   };
 }
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const effectiveAuthDomain =
+  typeof window !== 'undefined'
+    ? resolveFirebaseAuthDomain(
+        window.location.hostname,
+        window.location.protocol,
+        firebaseConfig.authDomain,
+        import.meta.env.VITE_SAME_ORIGIN_AUTH === 'true'
+      )
+    : firebaseConfig.authDomain;
+
+const app = getApps().length
+  ? getApp()
+  : initializeApp({ ...firebaseConfig, authDomain: effectiveAuthDomain });
 
 function createDb(): Firestore {
   try {
@@ -150,6 +169,11 @@ function createDb(): Firestore {
 
 export const db = createDb();
 export const auth = getAuth(app);
+if (typeof window !== 'undefined') {
+  void setPersistence(auth, browserLocalPersistence).catch(() => {
+    /* Fall back to default SDK persistence if local storage is blocked */
+  });
+}
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -295,19 +319,56 @@ export class GroupCloudSync {
     this.cb = callbacks;
     this.detectPendingJoinFromUrl();
 
-    // Surface errors from signInWithRedirect returns (e.g., unauthorized domain or account conflict)
-    void getRedirectResult(auth).catch((err: unknown) => {
-      const info = classifyAuthError(err, this.getCurrentHost());
-      this.lastAuthError = info;
-      this.clearRedirectPendingInvite();
-      if (!info.isCancellation) {
-        recordClientError('auth_error', info.message, { code: info.code, source: 'redirect' });
-      }
-      this.emit(info.isCancellation ? 'idle' : 'error', info.message);
-    });
+    const redirectState = this.consumeRedirectInProgressFlag();
+    let redirectSettled = !redirectState;
+    if (redirectState) {
+      this.emit('connecting', 'Completing Google Sign-In…');
+    }
+
+    // Properly await getRedirectResult so we never flash signed-out before token exchange finishes,
+    // and surface a clear error when third-party storage partitioning silently returns null.
+    void getRedirectResult(auth)
+      .then((cred) => {
+        redirectSettled = true;
+        if (cred?.user) {
+          this.authResolved = true;
+          this.lastAuthError = null;
+          if (this.user?.uid !== cred.user.uid) {
+            void this.handleAuthChanged(cred.user);
+          }
+          return;
+        }
+        if (redirectState && !auth.currentUser) {
+          const info = createRedirectSessionDroppedError();
+          this.lastAuthError = info;
+          this.authResolved = true;
+          this.clearRedirectPendingInvite();
+          recordClientError('auth_error', info.message, {
+            code: info.code,
+            source: 'redirect_return',
+          });
+          this.emit('error', info.message);
+        }
+      })
+      .catch((err: unknown) => {
+        redirectSettled = true;
+        const info = classifyAuthError(err, this.getCurrentHost());
+        this.lastAuthError = info;
+        this.authResolved = true;
+        this.clearRedirectPendingInvite();
+        if (!info.isCancellation) {
+          recordClientError('auth_error', info.message, { code: info.code, source: 'redirect' });
+        }
+        this.emit(info.isCancellation ? 'idle' : 'error', info.message);
+      });
 
     onAuthStateChanged(auth, (u) => {
+      // On redirect return, defer signed-out emission until getRedirectResult settles
+      if (!u && !redirectSettled) {
+        return;
+      }
       this.authResolved = true;
+      if (u && this.user?.uid === u.uid) return;
       void this.handleAuthChanged(u);
     });
 
@@ -379,6 +440,37 @@ export class GroupCloudSync {
   private clearRedirectPendingInvite(): void {
     try {
       window.sessionStorage.removeItem(PENDING_INVITE_SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private saveRedirectInProgressFlag(target: RedirectResumeTarget): void {
+    try {
+      window.sessionStorage.setItem(
+        REDIRECT_IN_PROGRESS_KEY,
+        JSON.stringify({ target, savedAt: Date.now() })
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private consumeRedirectInProgressFlag() {
+    try {
+      const raw = window.sessionStorage.getItem(REDIRECT_IN_PROGRESS_KEY);
+      if (!raw) return null;
+      window.sessionStorage.removeItem(REDIRECT_IN_PROGRESS_KEY);
+      return parseRedirectInProgress(raw);
+    } catch {
+      this.clearRedirectInProgressFlag();
+      return null;
+    }
+  }
+
+  private clearRedirectInProgressFlag(): void {
+    try {
+      window.sessionStorage.removeItem(REDIRECT_IN_PROGRESS_KEY);
     } catch {
       /* ignore */
     }
@@ -621,11 +713,16 @@ export class GroupCloudSync {
   public async signIn(): Promise<AuthSignInResult> {
     try {
       this.lastAuthError = null;
+      this.clearRedirectInProgressFlag();
       this.emit('connecting', 'Opening Google Sign-In…');
       // Call signInWithPopup immediately without awaiting anything prior so user activation is preserved
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred?.user && this.isGoogleVerifiedUser(cred.user)) {
         this.lastAuthError = null;
+        this.authResolved = true;
+        if (this.user?.uid !== cred.user.uid) {
+          void this.handleAuthChanged(cred.user);
+        }
         return { ok: true };
       }
       const info: AuthErrorInfo = {
@@ -647,18 +744,20 @@ export class GroupCloudSync {
     }
   }
 
-  public async signInWithRedirectFlow(): Promise<AuthSignInResult> {
+  public async signInWithRedirectFlow(target: RedirectResumeTarget = 'sync'): Promise<AuthSignInResult> {
     try {
       this.lastAuthError = null;
-      // Preserve single-use pending invite across the redirect reload in short-lived sessionStorage
+      // Preserve single-use pending invite & resume target across the redirect reload in short-lived sessionStorage
       if (this.pendingInvite) {
         this.saveRedirectPendingInvite(this.pendingInvite);
       }
+      this.saveRedirectInProgressFlag(target);
       this.emit('connecting', 'Redirecting to Google Sign-In…');
       await signInWithRedirect(auth, googleProvider);
       return { ok: true, redirected: true };
     } catch (err: unknown) {
       this.clearRedirectPendingInvite();
+      this.clearRedirectInProgressFlag();
       const info = classifyAuthError(err, this.getCurrentHost());
       this.lastAuthError = info;
       if (!info.isCancellation) {
@@ -672,6 +771,7 @@ export class GroupCloudSync {
   public async signOutUser(): Promise<void> {
     this.cleanupListeners();
     this.clearRedirectPendingInvite();
+    this.clearRedirectInProgressFlag();
     this.lastAuthError = null;
     await signOut(auth);
     this.emit('idle', 'Signed out. Local trips remain saved safely on this device.');
