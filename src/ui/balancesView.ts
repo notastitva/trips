@@ -49,6 +49,7 @@ export class BalancesViewController {
   private modal: HTMLElement | null;
   private editingDraft: ExpenseEntry | null = null;
   private isEditingExisting = false;
+  private dayChosen = false;
   private multiPayerOpen = false;
   private settledDrawerOpen = false;
   private editorErrors: Record<string, string> = {};
@@ -304,6 +305,7 @@ export class BalancesViewController {
 
     if (existing) {
       this.isEditingExisting = true;
+      this.dayChosen = true;
       this.editingDraft = {
         ...existing,
         payers: existing.payers.map((p) => ({ ...p })),
@@ -312,6 +314,7 @@ export class BalancesViewController {
       this.multiPayerOpen = existing.payers.length > 1;
     } else {
       this.isEditingExisting = false;
+      this.dayChosen = prefill?.day !== undefined || Boolean(prefill?.linkedItemId);
       const activeTravelers = trip.travelers.filter((t) => !t.isFormer);
       const defaultPool = activeTravelers.length ? activeTravelers : trip.travelers;
       const defaultActivePayer = defaultPool.some((t) => t.id === defaultPayerId)
@@ -351,6 +354,7 @@ export class BalancesViewController {
   public closeEditor(): void {
     this.editingDraft = null;
     this.isEditingExisting = false;
+    this.dayChosen = false;
     this.editorErrors = {};
     closeManagedModal(this.modal);
   }
@@ -454,34 +458,50 @@ export class BalancesViewController {
     }
 
     const dayOpts = [
-      `<option value="0"${draft.day === 0 ? ' selected' : ''}>Pre-Trip / Fixed Stay</option>`,
+      ...(!this.dayChosen ? ['<option value="" selected>Choose a day…</option>'] : []),
+      `<option value="0"${this.dayChosen && draft.day === 0 ? ' selected' : ''}>Pre-Trip / Fixed Stay</option>`,
       ...trip.days.map(
-        (d) => `<option value="${d.day}"${draft.day === d.day ? ' selected' : ''}>Day ${d.day} · ${escapeHtml(d.shortDate)} (${escapeHtml(d.region)})</option>`
+        (d) => `<option value="${d.day}"${this.dayChosen && draft.day === d.day ? ' selected' : ''}>Day ${d.day} · ${escapeHtml(d.shortDate)} (${escapeHtml(d.region)})</option>`
       ),
     ].join('');
 
-    const dayStops = draft.day > 0
+    const dayStops = this.dayChosen && draft.day > 0
       ? this.opts.getStopsForDay
         ? this.opts.getStopsForDay(draft.day)
         : trip.days.find((d) => d.day === draft.day)?.stops || []
       : [];
-    const linkedStopHtml = dayStops.length
-      ? '<div class="form-field span-2">' +
-          '<label for="exp-ed-linked-stop">Link to a specific stop (optional)</label>' +
-          '<select id="exp-ed-linked-stop" class="form-select">' +
-            `<option value=""${!draft.linkedItemId ? ' selected' : ''}>Standalone item (not linked to a stop)</option>` +
-            dayStops
-              .map(
-                (st) =>
-                  `<option value="${escapeHtml(st.id)}"${draft.linkedItemId === st.id ? ' selected' : ''}>${escapeHtml(st.title)}${st.est ? ` (~${escapeHtml(formatINR(st.est))})` : ''}</option>`
-              )
-              .join('') +
-          '</select>' +
-        '</div>'
-      : '';
+    const canPickStop = this.dayChosen && draft.day > 0 && dayStops.length > 0;
+    let stopPlaceholder = 'Choose a day first…';
+    let stopHint = 'Select a day above to link this expense to a specific stop.';
+    if (this.dayChosen && draft.day === 0) {
+      stopPlaceholder = 'Not available for Pre-Trip expenses';
+      stopHint = 'Pre-Trip items are logged standalone.';
+    } else if (this.dayChosen && draft.day > 0 && !dayStops.length) {
+      stopPlaceholder = `No stops saved on Day ${draft.day}`;
+      stopHint = 'Add stops on this day or log this as a standalone expense.';
+    } else if (canPickStop) {
+      stopHint = '';
+    }
+    const linkedStopHtml =
+      '<div class="form-field span-2">' +
+        '<label for="exp-ed-linked-stop">Link to a specific stop (optional)</label>' +
+        `<select id="exp-ed-linked-stop" class="form-select"${canPickStop ? '' : ' disabled'}>` +
+          (canPickStop
+            ? `<option value=""${!draft.linkedItemId ? ' selected' : ''}>Standalone item (not linked to a stop)</option>` +
+              dayStops
+                .map(
+                  (st) =>
+                    `<option value="${escapeHtml(st.id)}"${draft.linkedItemId === st.id ? ' selected' : ''}>${escapeHtml(st.title)}${st.est ? ` (~${escapeHtml(formatINR(st.est))})` : ''}</option>`
+                )
+                .join('')
+            : `<option value="" selected>${escapeHtml(stopPlaceholder)}</option>`) +
+        '</select>' +
+        (stopHint ? `<p class="exp-stop-hint">${escapeHtml(stopHint)}</p>` : '') +
+      '</div>';
 
     const titleErr = this.editorErrors['exp-ed-title'] || '';
     const amtErr = this.editorErrors['exp-ed-amount'] || '';
+    const dayErr = this.editorErrors['exp-ed-day'] || '';
 
     body.innerHTML =
       '<div class="wizard-grid-2">' +
@@ -504,8 +524,9 @@ export class BalancesViewController {
           '</select>' +
         '</div>' +
         '<div class="form-field">' +
-          '<label for="exp-ed-day">Day</label>' +
-          `<select id="exp-ed-day" class="form-select">${dayOpts}</select>` +
+          '<label for="exp-ed-day">Day <span class="req-star" aria-hidden="true">*</span></label>' +
+          `<select id="exp-ed-day" class="form-select${dayErr ? ' is-invalid' : ''}" aria-invalid="${dayErr ? 'true' : 'false'}">${dayOpts}</select>` +
+          (dayErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(dayErr)}</p>` : '') +
         '</div>' +
         '<div class="form-field">' +
           '<label for="exp-ed-cat">Category</label>' +
@@ -528,11 +549,11 @@ export class BalancesViewController {
 
       '<div class="exp-section-box mt-md">' +
         '<div class="wizard-subhead"><span>Split between</span></div>' +
-        '<div class="phase-tabs mb-sm" role="tablist">' +
+        '<div class="phase-tabs exp-split-tabs mb-sm" role="tablist">' +
           (
             [
               ['equal', 'Equal'],
-              ['selected', 'Select / Exclude'],
+              ['selected', 'Select'],
               ['exact', 'Exact ₹'],
               ['shares', 'Shares'],
             ] as Array<[SplitMode, string]>
@@ -582,9 +603,16 @@ export class BalancesViewController {
     if (titleEl) draft.title = titleEl.value.trim();
     if (amtEl) draft.amount = Math.max(0, Math.round(Number(amtEl.value) || 0));
     if (modeEl) draft.paymentMode = modeEl.value;
-    if (dayEl) draft.day = Number(dayEl.value) || 0;
+    if (dayEl) {
+      if (dayEl.value === '') {
+        this.dayChosen = false;
+      } else {
+        this.dayChosen = true;
+        draft.day = Number(dayEl.value) || 0;
+      }
+    }
     if (catEl) draft.category = catEl.value;
-    if (stopEl) {
+    if (stopEl && !stopEl.disabled) {
       if (stopEl.value) draft.linkedItemId = stopEl.value;
       else delete draft.linkedItemId;
     }
@@ -779,6 +807,9 @@ export class BalancesViewController {
           if (this.editingDraft.amount <= 0) {
             this.editorErrors['exp-ed-amount'] = 'Enter an amount greater than ₹0.';
           }
+          if (!this.dayChosen) {
+            this.editorErrors['exp-ed-day'] = 'Choose a day for this expense.';
+          }
           if (Object.keys(this.editorErrors).length > 0) {
             this.renderEditorModal();
             const firstId = Object.keys(this.editorErrors)[0];
@@ -906,13 +937,18 @@ export class BalancesViewController {
 
       if (target.id === 'exp-ed-day') {
         this.syncEditorFields();
+        if (this.dayChosen) delete this.editorErrors['exp-ed-day'];
         const stops =
-          this.editingDraft.day > 0
+          this.dayChosen && this.editingDraft.day > 0
             ? this.opts.getStopsForDay
               ? this.opts.getStopsForDay(this.editingDraft.day)
               : trip.days.find((d) => d.day === this.editingDraft!.day)?.stops || []
             : [];
-        if (this.editingDraft.linkedItemId && !stops.some((s) => s.id === this.editingDraft!.linkedItemId)) {
+        if (
+          !this.dayChosen ||
+          this.editingDraft.day <= 0 ||
+          (this.editingDraft.linkedItemId && !stops.some((s) => s.id === this.editingDraft!.linkedItemId))
+        ) {
           delete this.editingDraft.linkedItemId;
         }
         this.renderEditorModal();
@@ -920,6 +956,7 @@ export class BalancesViewController {
       }
 
       if (target.id === 'exp-ed-linked-stop') {
+        if (!this.dayChosen || this.editingDraft.day <= 0) return;
         this.syncEditorFields();
         const stopId = target.value;
         if (!stopId) return;
