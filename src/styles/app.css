@@ -8249,7 +8249,7 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
 /* Ensure subtle spacing on Wizard & Modal Sheets */
 .wizard-sheet {
   padding-top: 16px;
-  padding-bottom: 0;
+  padding-bottom: 0 !important;
 }
 
 /* Welcome Signed-In Bar */
@@ -8727,10 +8727,19 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   position: sticky;
   bottom: 0;
   background: var(--surface);
-  margin: 14px -16px 0;
-  padding: 10px 16px 14px;
+  margin: 14px -22px 0;
+  padding: 12px 22px calc(14px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   z-index: 4;
+}
+
+@media (max-width: 768px) {
+  .wizard-footer-wrap {
+    margin: 14px -18px 0;
+    padding: 12px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+    border-radius: 0;
+  }
 }
 
 .wizard-blocker-line {
