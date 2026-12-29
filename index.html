@@ -485,22 +485,14 @@
       <!-- ==================== TAB 3: BUDGET & WHO PAID WHAT ==================== -->
       <section id="panel-budget" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-budget">
         <article class="section-card budget-hero-card">
-          <div class="budget-hero-top">
-            <div>
-              <div class="budget-kpi-head-row">
-                <span class="kpi-label">Logged Spend</span>
-                <span class="budget-sync-pill is-hidden no-print" id="budget-sync-pill" role="status" aria-live="polite"></span>
-              </div>
-              <div class="budget-hero-num tabular">
-                <span id="kpi-actual">₹0</span>
-                <span class="budget-hero-of">of <span id="hero-cap-display">₹50,000</span></span>
-                <span class="budget-per-person is-hidden" id="kpi-per-person"></span>
-              </div>
-            </div>
-            <div class="budget-hero-actions no-print">
-              <button type="button" class="btn btn-sm btn-ghost" data-app-action="toggle-edit-cap">Edit Cap</button>
-              <button type="button" class="btn btn-sm btn-primary" data-app-action="open-expense-modal">+ Log Expense</button>
-            </div>
+          <div class="budget-kpi-head-row">
+            <span class="kpi-label">Logged Spend</span>
+            <span class="budget-sync-pill is-hidden no-print" id="budget-sync-pill" role="status" aria-live="polite"></span>
+          </div>
+          <div class="budget-hero-num tabular" id="kpi-actual">₹0</div>
+          <div class="budget-hero-sub tabular">
+            <span class="budget-hero-of">of <span id="hero-cap-display">₹50,000</span></span>
+            <span class="budget-per-person is-hidden" id="kpi-per-person"></span>
           </div>
           <div class="budget-bar-track" aria-hidden="true">
             <div class="budget-bar-fill" id="kpi-bar-fill" style="width: 0%"></div>
@@ -523,6 +515,10 @@
               <strong id="cash-atm-recommend">₹0</strong>
             </div>
           </div>
+          <div class="budget-hero-actions no-print">
+            <button type="button" class="btn btn-sm btn-primary" data-app-action="open-expense-modal">+ Log Expense</button>
+            <button type="button" class="btn btn-sm" data-app-action="toggle-edit-cap">Edit Cap</button>
+          </div>
           <div class="cap-edit-drawer collapsible-grid no-print" id="cap-edit-drawer" aria-hidden="true">
             <div class="collapsible-inner">
               <div class="cap-edit-inner">
@@ -540,79 +536,75 @@
           </div>
         </article>
 
-        <!-- Who Paid What & Settle Up -->
-        <article class="section-card" id="balances-card-root"></article>
+        <div class="segmented-bar budget-subtabs-bar no-print" role="tablist" aria-label="Budget sections">
+          <button type="button" role="tab" id="budget-subtab-btn-expenses" aria-selected="true" aria-controls="budget-subtab-expenses" class="segmented-btn is-active" data-app-action="switch-budget-subtab" data-subtab="expenses">Expenses</button>
+          <button type="button" role="tab" id="budget-subtab-btn-balances" aria-selected="false" aria-controls="budget-subtab-balances" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="balances">Balances</button>
+          <button type="button" role="tab" id="budget-subtab-btn-insights" aria-selected="false" aria-controls="budget-subtab-insights" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="insights">Insights</button>
+        </div>
 
-        <!-- Quick Add Expense (Single Clean Row) -->
-        <article class="section-card no-print">
-          <div class="section-head" style="margin-bottom:8px;">
-            <h2 class="section-title">Quick Add</h2>
-            <p class="section-subtitle" id="quick-payer-hint">Type a note or attach a receipt — use + Log Expense above for custom splits</p>
-          </div>
-          <form id="ai-expense-form" data-ai-expense-form novalidate>
-            <div class="quick-expense-row">
-              <label for="ai-expense-note" class="sr-only">Expense note</label>
-              <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="e.g., Dinner 3400 UPI paid by Rohan" />
-              <label class="btn btn-sm" for="ai-receipt-input" title="Attach receipt photo">Receipt</label>
-              <input type="file" id="ai-receipt-input" accept="image/jpeg,image/png,image/webp" class="sr-only" />
-              <button type="submit" class="btn btn-sm">Add</button>
-            </div>
-            <div class="ai-file-meta" id="ai-receipt-meta">
-              <span id="ai-receipt-name"></span>
-            </div>
-          </form>
-          <p class="ai-status-msg" id="ai-expense-status" role="status" aria-live="polite"></p>
-        </article>
+        <!-- Sub-Tab 1: Expenses (Splitwise ledger + Quick Add) -->
+        <div id="budget-subtab-expenses" class="budget-subtab-panel is-active" role="tabpanel" aria-labelledby="budget-subtab-btn-expenses">
+          <article class="section-card">
+            <form id="ai-expense-form" class="budget-quick-form no-print" data-ai-expense-form novalidate>
+              <div class="quick-expense-row">
+                <label for="ai-expense-note" class="sr-only">Quick add expense</label>
+                <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="Quick add: e.g., Dinner 3400 UPI paid by Rohan" />
+                <label class="btn btn-icon" for="ai-receipt-input" title="Attach receipt photo" aria-label="Attach receipt photo">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                    <circle cx="12" cy="13" r="4"></circle>
+                  </svg>
+                </label>
+                <input type="file" id="ai-receipt-input" accept="image/jpeg,image/png,image/webp" class="sr-only" />
+                <button type="submit" class="btn btn-sm">Add</button>
+              </div>
+              <div class="ai-file-meta" id="ai-receipt-meta">
+                <span id="ai-receipt-name"></span>
+              </div>
+              <p class="ai-status-msg" id="ai-expense-status" role="status" aria-live="polite"></p>
+            </form>
 
-        <!-- All Expenses -->
-        <article class="section-card">
-          <button type="button" class="protocol-toggle-btn no-print" data-app-action="toggle-accordion" data-target="all-expenses-body" aria-expanded="true" aria-controls="all-expenses-body">
-            <span>All Expenses</span>
-            <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="collapsible-grid is-open" id="all-expenses-body" aria-hidden="false">
-            <div class="collapsible-inner">
-              <div class="accordion-pad">
-                <div id="expenses-list-root"></div>
+            <div class="expense-filter-row no-print" role="group" aria-label="Filter expenses">
+              <button type="button" class="filter-chip is-active" data-app-action="filter-expenses" data-expense-filter="all">All</button>
+              <button type="button" class="filter-chip" data-app-action="filter-expenses" data-expense-filter="i_paid">I Paid</button>
+              <button type="button" class="filter-chip" data-app-action="filter-expenses" data-expense-filter="my_share">My Share</button>
+            </div>
+
+            <div id="expenses-list-root"></div>
+          </article>
+        </div>
+
+        <!-- Sub-Tab 2: Balances & Settle Up -->
+        <div id="budget-subtab-balances" class="budget-subtab-panel" role="tabpanel" aria-labelledby="budget-subtab-btn-balances">
+          <article class="section-card" id="balances-card-root"></article>
+        </div>
+
+        <!-- Sub-Tab 3: Insights (Clean open card, no nested accordion) -->
+        <div id="budget-subtab-insights" class="budget-subtab-panel no-print" role="tabpanel" aria-labelledby="budget-subtab-btn-insights">
+          <article class="section-card">
+            <div class="budget-insights-head">
+              <h2 class="section-title m-0">Spend Insights</h2>
+              <p class="section-subtitle m-0">Daily pacing, categories &amp; payment split</p>
+            </div>
+            <div id="daily-spend-chart-card" class="is-hidden mt-md">
+              <div class="spend-chart-wrap" id="daily-spend-chart-container"></div>
+              <div class="spend-chart-legend">
+                <span><span class="spend-legend-dot is-est"></span>Estimated</span>
+                <span><span class="spend-legend-dot is-act"></span>Actual</span>
+                <span><span class="spend-legend-dot is-over"></span>Over Est.</span>
               </div>
             </div>
-          </div>
-        </article>
-
-        <!-- Insights (collapsed by default) -->
-        <article class="section-card no-print">
-          <button type="button" class="protocol-toggle-btn" data-app-action="toggle-accordion" data-target="budget-breakdown-body" aria-expanded="false" aria-controls="budget-breakdown-body">
-            <span>Insights — Daily Chart, Categories &amp; Cash Split</span>
-            <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="collapsible-grid" id="budget-breakdown-body" aria-hidden="true">
-            <div class="collapsible-inner">
-              <div class="accordion-pad">
-                <div id="daily-spend-chart-card" class="is-hidden">
-                  <div class="spend-chart-wrap" id="daily-spend-chart-container"></div>
-                  <div class="spend-chart-legend">
-                    <span><span class="spend-legend-dot is-est"></span>Estimated</span>
-                    <span><span class="spend-legend-dot is-act"></span>Actual</span>
-                    <span><span class="spend-legend-dot is-over"></span>Over Est.</span>
-                  </div>
-                </div>
-                <div class="category-breakdown-list mt-md" id="category-breakdown-list"></div>
-                <div class="cash-split-grid mt-md" id="payment-buckets-root"></div>
-                <div class="cash-buffer-control mt-sm">
-                  <label for="island-cash-buffer" style="font-size:12.5px;font-weight:600;color:var(--muted);">Extra cash buffer (₹)</label>
-                  <div class="actual-input-wrap rollup-input-wrap">
-                    <span class="actual-prefix" aria-hidden="true">₹</span>
-                    <input type="text" inputmode="numeric" id="island-cash-buffer" class="actual-input tabular" value="2000" />
-                  </div>
-                </div>
+            <div class="category-breakdown-list mt-md" id="category-breakdown-list"></div>
+            <div class="cash-split-grid mt-md" id="payment-buckets-root"></div>
+            <div class="cash-buffer-control mt-md">
+              <label for="island-cash-buffer" style="font-size:12.5px;font-weight:600;color:var(--muted);">Extra cash buffer (₹)</label>
+              <div class="actual-input-wrap rollup-input-wrap">
+                <span class="actual-prefix" aria-hidden="true">₹</span>
+                <input type="text" inputmode="numeric" id="island-cash-buffer" class="actual-input tabular" value="2000" />
               </div>
             </div>
-          </div>
-        </article>
+          </article>
+        </div>
       </section>
 
       <!-- ==================== TAB 4: GROUP (MEMBERS, ROLES, CONFLICTS, OFFLINE) ==================== -->

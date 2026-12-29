@@ -455,3 +455,99 @@ export function parseQuickExpenseOffline(
     category,
   };
 }
+
+export interface PersonalExpenseImpact {
+  status: 'lent' | 'borrowed' | 'even' | 'not_involved';
+  netAmount: number; // absolute ₹ magnitude (0 for even/not_involved)
+  payerSummary: string;
+  viewerPaid: number;
+  viewerShare: number;
+}
+
+export interface ExpenseDayGroup {
+  day: number;
+  label: string;
+  total: number;
+  items: ExpenseEntry[];
+}
+
+/**
+ * Computes how a single expense affects the viewer (`viewerTravelerId`) for Splitwise-style rows:
+ *   - lent: viewer paid more than their share
+ *   - borrowed: viewer's share exceeds what they paid
+ *   - even: involved, net 0
+ *   - not_involved: neither paid nor included in the split
+ */
+export function computePersonalExpenseImpact(
+  expense: ExpenseEntry,
+  travelers: Traveler[],
+  viewerTravelerId: string
+): PersonalExpenseImpact {
+  const payers = resolveExpensePayers(expense, travelers);
+  const shares = resolveExpenseShares(expense, travelers);
+  const nameOf = (id: string) => {
+    if (id === viewerTravelerId) return 'you';
+    return travelers.find((t) => t.id === id)?.name || 'Traveler';
+  };
+
+  let payerSummary = 'Logged';
+  if (payers.length === 1) {
+    payerSummary = `${payers[0].travelerId === viewerTravelerId ? 'You' : nameOf(payers[0].travelerId)} paid`;
+  } else if (payers.length > 1) {
+    payerSummary = `${payers.length} people paid`;
+  }
+
+  const viewerPaid = payers
+    .filter((p) => p.travelerId === viewerTravelerId)
+    .reduce((sum, p) => sum + p.amount, 0);
+  const viewerShare = shares
+    .filter((s) => s.travelerId === viewerTravelerId)
+    .reduce((sum, s) => sum + s.amount, 0);
+
+  if (viewerPaid === 0 && viewerShare === 0) {
+    return { status: 'not_involved', netAmount: 0, payerSummary, viewerPaid, viewerShare };
+  }
+
+  const net = viewerPaid - viewerShare;
+  if (net > 0) {
+    return { status: 'lent', netAmount: net, payerSummary, viewerPaid, viewerShare };
+  }
+  if (net < 0) {
+    return { status: 'borrowed', netAmount: -net, payerSummary, viewerPaid, viewerShare };
+  }
+  return { status: 'even', netAmount: 0, payerSummary, viewerPaid, viewerShare };
+}
+
+/**
+ * Groups expenses newest-day-first with readable day headers and per-day subtotals.
+ */
+export function groupExpensesByDay(
+  expenses: ExpenseEntry[],
+  days: Array<{ day: number; shortDate?: string; region?: string }>
+): ExpenseDayGroup[] {
+  const sorted = expenses.slice().sort((a, b) => b.day - a.day || b.updatedAt - a.updatedAt);
+  const map = new Map<number, ExpenseDayGroup>();
+  const dayMeta = new Map(days.map((d) => [d.day, d]));
+
+  for (const exp of sorted) {
+    const dNum = Number.isFinite(exp.day) ? exp.day : 0;
+    let group = map.get(dNum);
+    if (!group) {
+      const meta = dayMeta.get(dNum);
+      let label = 'Pre-Trip';
+      if (dNum > 0) {
+        const parts = [`Day ${dNum}`];
+        if (meta?.shortDate) parts.push(meta.shortDate);
+        if (meta?.region) parts.push(meta.region);
+        label = parts.join(' · ');
+      }
+      group = { day: dNum, label, total: 0, items: [] };
+      map.set(dNum, group);
+    }
+    group.items.push(exp);
+    group.total += exp.amount || 0;
+  }
+
+  return Array.from(map.values()).sort((a, b) => b.day - a.day);
+}
+

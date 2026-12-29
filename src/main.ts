@@ -99,7 +99,7 @@ import {
 } from './shared/weatherMarine.ts';
 import { buildGoogleCalendarUrl, buildIcsCalendarText, type CalendarEventSpec } from './core/calendar.ts';
 import { sanitizePhoneForTel } from './core/format.ts';
-import { BalancesViewController } from './ui/balancesView.ts';
+import { BalancesViewController, type ExpenseListFilter } from './ui/balancesView.ts';
 import {
   buildBookingIconLabel,
   buildBookingIconSvg,
@@ -186,6 +186,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let pendingRemoveMemberUid = '';
   let pendingTransferOwnerUid = '';
   let bookingsSubTab: 'passes' | 'checklist' | 'rules' = 'passes';
+  let budgetSubTab: 'expenses' | 'balances' | 'insights' = 'expenses';
+  let expenseListFilter: ExpenseListFilter = 'all';
   let groupSubTab: 'members' | 'conflicts' | 'history' | 'offline' = 'members';
   let historyFilter: 'all' | ActivityCategory = 'all';
   let groupPanelOpenWithoutTrip = false;
@@ -218,6 +220,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
     pendingOfflineImportBundle = null;
     groupPanelOpenWithoutTrip = false;
     bookingsSubTab = 'passes';
+    budgetSubTab = 'expenses';
+    expenseListFilter = 'all';
     groupSubTab = 'members';
     historyFilter = 'all';
     cloudTripSummaries = [];
@@ -438,6 +442,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       lastSavedExpenseTimer = null;
     }, 2200);
     if (isCloudBoundToActiveTrip()) void cloudSync!.pushExpense(exp);
+    if (budgetSubTab !== 'expenses') switchBudgetSubTab('expenses');
     renderBudgetTab();
     renderItinerary();
     renderHistoryUI(latestCloudStatus);
@@ -522,6 +527,17 @@ import { TripWizardController } from './ui/tripWizard.ts';
     });
   }
 
+  function switchBudgetSubTab(subtab: 'expenses' | 'balances' | 'insights'): void {
+    budgetSubTab = subtab;
+    document.querySelectorAll('.budget-subtab-panel').forEach((p) => p.classList.remove('is-active'));
+    document.getElementById(`budget-subtab-${subtab}`)?.classList.add('is-active');
+    document.querySelectorAll('[data-app-action="switch-budget-subtab"]').forEach((btn) => {
+      const isAct = btn.getAttribute('data-subtab') === subtab;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+  }
+
   function switchGroupSubTab(subtab: 'members' | 'conflicts' | 'history' | 'offline'): void {
     groupSubTab = subtab;
     document.querySelectorAll('.group-subtab-panel').forEach((p) => p.classList.remove('is-active'));
@@ -569,6 +585,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     getExpenses: () => Object.values(expensesMap),
     getSettlements: () => Object.values(settlementsMap),
     getDefaultPayerId,
+    getExpenseFilter: () => expenseListFilter,
     getMemberName: getMemberNameByUid,
     getPendingInviteCount: () => {
       const nowMs = Date.now();
@@ -1203,6 +1220,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (tab === 'logistics') {
       switchBookingsSubTab(bookingsSubTab);
     }
+    if (tab === 'budget') {
+      switchBudgetSubTab(budgetSubTab);
+    }
     if (tab === 'group') {
       switchGroupSubTab(groupSubTab);
       void ensureCloudSync().then(() => {
@@ -1770,6 +1790,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
   function renderBudgetTab(): void {
     if (!activeTrip || !progress) return;
     updateBudgetSyncPill();
+    document.querySelectorAll('[data-app-action="filter-expenses"]').forEach((el) => {
+      const f = el.getAttribute('data-expense-filter') || 'all';
+      el.classList.toggle('is-active', f === expenseListFilter);
+    });
     const expenses = Object.values(expensesMap);
     const actualTotal = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
     const estTotal = getTotalEstimated();
@@ -3330,6 +3354,20 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (sub) switchBookingsSubTab(sub);
       return;
     }
+    if (action === 'switch-budget-subtab') {
+      const sub = btn.getAttribute('data-subtab') as 'expenses' | 'balances' | 'insights' | null;
+      if (sub) switchBudgetSubTab(sub);
+      return;
+    }
+    if (action === 'filter-expenses') {
+      const f = (btn.getAttribute('data-expense-filter') || 'all') as ExpenseListFilter;
+      expenseListFilter = f;
+      document.querySelectorAll('[data-app-action="filter-expenses"]').forEach((el) => {
+        el.classList.toggle('is-active', (el.getAttribute('data-expense-filter') || 'all') === f);
+      });
+      balancesView.renderExpensesFeed();
+      return;
+    }
     if (action === 'switch-group-subtab') {
       const sub = btn.getAttribute('data-subtab') as 'members' | 'conflicts' | 'history' | 'offline' | null;
       if (sub) switchGroupSubTab(sub);
@@ -4662,6 +4700,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   wireRovingTablist(document.getElementById('main-tabs-nav'));
   wireRovingTablist(document.getElementById('mobile-bottom-nav'));
   wireRovingTablist(document.querySelector('.bookings-subtabs-bar') as HTMLElement | null);
+  wireRovingTablist(document.querySelector('.budget-subtabs-bar') as HTMLElement | null);
   wireRovingTablist(document.querySelector('.group-subtabs') as HTMLElement | null);
 
   // Swipe-down-to-dismiss on Options (⋯) popover and every mobile bottom sheet modal

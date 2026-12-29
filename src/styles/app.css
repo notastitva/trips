@@ -10491,3 +10491,332 @@ html[data-theme="dark"] .invite-email-warn {
   text-align: right;
 }
 
+/* ---------- Splitwise-Inspired Symmetric Budget Tab ---------- */
+.budget-hero-card {
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.budget-hero-card .budget-kpi-head-row {
+  justify-content: center;
+}
+
+.budget-hero-card .budget-hero-num {
+  justify-content: center;
+  font-size: clamp(1.9rem, 5vw, 2.5rem);
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+}
+
+.budget-hero-sub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.budget-hero-card .budget-bar-track,
+.budget-hero-card .budget-cat-strip-wrap,
+.budget-hero-card .budget-kpi-grid,
+.budget-hero-card .cap-edit-drawer {
+  width: 100%;
+}
+
+.budget-hero-card .budget-cat-strip-legend {
+  justify-content: center;
+}
+
+.budget-hero-card .budget-kpi-tile {
+  align-items: center;
+  text-align: center;
+  padding: 10px 8px;
+}
+
+.budget-hero-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 2px;
+}
+
+.budget-hero-actions .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.budget-subtab-panel {
+  display: none;
+}
+
+.budget-subtab-panel.is-active {
+  display: block;
+}
+
+.budget-quick-form {
+  margin-bottom: 12px;
+}
+
+.budget-quick-form .ai-status-msg:empty {
+  display: none;
+}
+
+.expense-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.expense-day-group + .expense-day-group {
+  margin-top: 16px;
+}
+
+.expense-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.expense-day-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.expense-day-total {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.expense-feed-row-btn {
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.expense-feed-row-btn:hover {
+  border-color: var(--teal);
+  background: var(--surface);
+}
+
+.expense-feed-row-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.expense-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--teal-dark);
+  flex-shrink: 0;
+}
+
+.expense-feed-right {
+  min-width: 78px;
+  gap: 1px;
+}
+
+.expense-impact-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+  line-height: 1.2;
+}
+
+.expense-feed-right.is-positive .expense-impact-label,
+.expense-feed-right.is-positive .expense-feed-amt {
+  color: var(--teal-dark);
+}
+
+.expense-feed-right.is-negative .expense-impact-label,
+.expense-feed-right.is-negative .expense-feed-amt {
+  color: var(--amber-dark);
+}
+
+.expense-feed-right.is-even .expense-impact-label,
+.expense-feed-right.is-muted .expense-impact-label {
+  color: var(--subtle);
+}
+
+.expense-total-sub {
+  font-size: 10.5px;
+  color: var(--subtle);
+  line-height: 1.2;
+}
+
+.expense-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.expense-editor-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Splitwise Personal Balance Banner & Symmetric Balances */
+.budget-personal-banner {
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-warm);
+  text-align: center;
+}
+
+.budget-personal-banner.is-positive {
+  background: var(--teal-soft);
+  border-color: var(--teal-border);
+}
+
+.budget-personal-banner.is-negative {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.budget-personal-headline {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.budget-personal-banner.is-positive .budget-personal-headline strong {
+  color: var(--teal-dark);
+}
+
+.budget-personal-banner.is-negative .budget-personal-headline strong {
+  color: var(--amber-dark);
+}
+
+.budget-personal-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.balances-head-center {
+  width: 100%;
+  text-align: center;
+}
+
+.balance-net-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.balance-net-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--subtle);
+  line-height: 1.2;
+}
+
+.balance-net-col.is-positive .balance-net-label,
+.balance-net-col.is-positive .balance-net {
+  color: var(--teal-dark);
+}
+
+.balance-net-col.is-negative .balance-net-label,
+.balance-net-col.is-negative .balance-net {
+  color: var(--amber-dark);
+}
+
+.balance-net-col.is-even .balance-net {
+  color: var(--subtle);
+}
+
+.settle-heading {
+  text-align: center;
+}
+
+.settle-all-good {
+  text-align: center;
+}
+
+.settle-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 400px) {
+  .settle-row {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+
+  .settle-row .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+.budget-insights-head {
+  text-align: center;
+}
+
+.cash-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 400px) {
+  .cash-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cash-buffer-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+@media print {
+  .budget-subtabs-bar,
+  .expense-filter-row,
+  .budget-quick-form {
+    display: none !important;
+  }
+
+  .budget-subtab-panel {
+    display: block !important;
+  }
+}

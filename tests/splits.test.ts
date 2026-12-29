@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  computePersonalExpenseImpact,
   computeSimplifiedSettlements,
   computeTravelerBalances,
   describeExpenseSplit,
   distributeInteger,
   formatBalancesShareText,
+  groupExpensesByDay,
   parseQuickExpenseOffline,
   resolveExpenseShares,
   validateExpenseSplit,
@@ -204,5 +206,113 @@ describe('splits engine (Who Paid What)', () => {
     assert.equal(balances.find((b) => b.travelerId === 't2')?.totalShare, 1500);
     const summary = formatBalancesShareText('Goa', balances, [], 4000);
     assert.ok(summary.includes('Rohan (Former)'));
+  });
+
+  it('computes Splitwise-style personal expense impact (lent, borrowed, even, not_involved)', () => {
+    const dinner: ExpenseEntry = {
+      id: 'ex_din',
+      title: 'Dinner',
+      day: 1,
+      category: 'dining',
+      paymentMode: 'upi_card',
+      amount: 3000,
+      payers: [{ travelerId: 't1', amount: 3000 }],
+      splitMode: 'equal',
+      participants: [{ travelerId: 't1' }, { travelerId: 't2' }, { travelerId: 't3' }],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    assert.deepEqual(computePersonalExpenseImpact(dinner, GROUP, 't1'), {
+      status: 'lent',
+      netAmount: 2000,
+      payerSummary: 'You paid',
+      viewerPaid: 3000,
+      viewerShare: 1000,
+    });
+    assert.deepEqual(computePersonalExpenseImpact(dinner, GROUP, 't2'), {
+      status: 'borrowed',
+      netAmount: 1000,
+      payerSummary: 'Aman paid',
+      viewerPaid: 0,
+      viewerShare: 1000,
+    });
+
+    const excluded: ExpenseEntry = {
+      ...dinner,
+      id: 'ex_excl',
+      splitMode: 'selected',
+      participants: [{ travelerId: 't2' }, { travelerId: 't3' }],
+      payers: [{ travelerId: 't2', amount: 3000 }],
+    };
+    assert.deepEqual(computePersonalExpenseImpact(excluded, GROUP, 't1'), {
+      status: 'not_involved',
+      netAmount: 0,
+      payerSummary: 'Priya paid',
+      viewerPaid: 0,
+      viewerShare: 0,
+    });
+
+    const solo: ExpenseEntry = {
+      ...dinner,
+      id: 'ex_solo',
+      amount: 500,
+      payers: [{ travelerId: 't1', amount: 500 }],
+      splitMode: 'selected',
+      participants: [{ travelerId: 't1' }],
+    };
+    assert.equal(computePersonalExpenseImpact(solo, GROUP, 't1').status, 'even');
+  });
+
+  it('groups expenses newest day first with readable headers and day subtotals', () => {
+    const items: ExpenseEntry[] = [
+      {
+        id: 'e1',
+        title: 'Flight',
+        day: 0,
+        category: 'flights',
+        paymentMode: 'prepaid',
+        amount: 5000,
+        payers: [{ travelerId: 't1', amount: 5000 }],
+        splitMode: 'equal',
+        participants: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'e2',
+        title: 'Lunch',
+        day: 2,
+        category: 'dining',
+        paymentMode: 'upi_card',
+        amount: 900,
+        payers: [{ travelerId: 't1', amount: 900 }],
+        splitMode: 'equal',
+        participants: [],
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 'e3',
+        title: 'Cab',
+        day: 2,
+        category: 'local',
+        paymentMode: 'cash',
+        amount: 400,
+        payers: [{ travelerId: 't2', amount: 400 }],
+        splitMode: 'equal',
+        participants: [],
+        createdAt: 3,
+        updatedAt: 5,
+      },
+    ];
+    const groups = groupExpensesByDay(items, [{ day: 2, shortDate: '28 Dec', region: 'Jaipur' }]);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].day, 2);
+    assert.equal(groups[0].label, 'Day 2 · 28 Dec · Jaipur');
+    assert.equal(groups[0].total, 1300);
+    assert.equal(groups[0].items[0].id, 'e3');
+    assert.equal(groups[1].day, 0);
+    assert.equal(groups[1].label, 'Pre-Trip');
+    assert.equal(groups[1].total, 5000);
   });
 });

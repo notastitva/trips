@@ -1,7 +1,8 @@
 import {
+  computePersonalExpenseImpact,
   computeSimplifiedSettlements,
   computeTravelerBalances,
-  describeExpenseSplit,
+  groupExpensesByDay,
   resolveExpensePayers,
   validateExpenseSplit,
 } from '../shared/splits.ts';
@@ -13,13 +14,16 @@ import {
   type TripDefinition,
 } from '../shared/tripModel.ts';
 import { closeManagedModal, openManagedModal } from '../shared/modalFocus.ts';
-import { escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
+import { buildExpenseCategoryIconSvg, escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
+
+export type ExpenseListFilter = 'all' | 'i_paid' | 'my_share';
 
 export interface BalancesViewOptions {
   getTrip: () => TripDefinition | null;
   getExpenses: () => ExpenseEntry[];
   getSettlements: () => SettlementEntry[];
   getDefaultPayerId: () => string;
+  getExpenseFilter?: () => ExpenseListFilter;
   getMemberName?: (uid: string) => string;
   getPendingInviteCount?: () => number;
   isExpenseQueued?: (id: string) => boolean;
@@ -36,6 +40,7 @@ export class BalancesViewController {
   private opts: BalancesViewOptions;
   private modal: HTMLElement | null;
   private editingDraft: ExpenseEntry | null = null;
+  private isEditingExisting = false;
   private multiPayerOpen = false;
   private settledDrawerOpen = false;
   private editorErrors: Record<string, string> = {};
@@ -74,15 +79,36 @@ export class BalancesViewController {
       return;
     }
 
+    const viewerId = this.opts.getDefaultPayerId() || trip.travelers[0]?.id || 'tr_me';
+    const myBal = balances.find((b) => b.travelerId === viewerId);
+    let personalBannerHtml = '';
+    if (myBal && expenses.length > 0) {
+      const stateClass = myBal.netBalance > 0 ? 'is-positive' : myBal.netBalance < 0 ? 'is-negative' : 'is-even';
+      const headline =
+        myBal.netBalance > 0
+          ? `You are owed <strong class="tabular">${escapeHtml(formatINR(myBal.netBalance))}</strong>`
+          : myBal.netBalance < 0
+            ? `You owe <strong class="tabular">${escapeHtml(formatINR(-myBal.netBalance))}</strong>`
+            : 'You are all settled up';
+      const subline = `You paid ${escapeHtml(formatINR(myBal.totalPaid))} · Your share ${escapeHtml(formatINR(myBal.totalShare))}`;
+      personalBannerHtml =
+        `<div class="budget-personal-banner ${stateClass}">` +
+          `<div class="budget-personal-headline">${headline}</div>` +
+          `<div class="budget-personal-sub tabular">${subline}</div>` +
+        '</div>';
+    }
+
     const peopleHtml = balances
       .map((b) => {
         const netClass = b.netBalance > 0 ? 'is-positive' : b.netBalance < 0 ? 'is-negative' : 'is-even';
-        const netText =
+        const netLabel =
           b.netBalance > 0
-            ? `Gets back ${formatINR(b.netBalance)}`
+            ? 'gets back'
             : b.netBalance < 0
-              ? `Owes ${formatINR(-b.netBalance)}`
-              : 'Settled up';
+              ? 'owes'
+              : 'settled';
+        const netAmt =
+          b.netBalance !== 0 ? formatINR(Math.abs(b.netBalance)) : '₹0';
         return (
           '<div class="balance-person-row">' +
             '<div class="balance-person-left">' +
@@ -92,7 +118,10 @@ export class BalancesViewController {
                 `<span class="tabular">Paid ${escapeHtml(formatINR(b.totalPaid))} · Share ${escapeHtml(formatINR(b.totalShare))}</span>` +
               '</div>' +
             '</div>' +
-            `<span class="balance-net tabular ${netClass}">${escapeHtml(netText)}</span>` +
+            `<div class="balance-net-col ${netClass}">` +
+              `<span class="balance-net-label">${netLabel}</span>` +
+              `<span class="balance-net tabular">${escapeHtml(netAmt)}</span>` +
+            '</div>' +
           '</div>'
         );
       })
@@ -104,7 +133,7 @@ export class BalancesViewController {
           .map(
             (st) =>
               '<div class="settle-row">' +
-                `<span class="settle-text"><strong>${escapeHtml(st.fromName)}</strong> pays <strong>${escapeHtml(st.toName)}</strong> <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
+                `<span class="settle-text"><strong>${escapeHtml(st.fromName)}</strong> → <strong>${escapeHtml(st.toName)}</strong> · <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
                 '<button type="button" class="btn btn-sm btn-primary" data-bal-action="mark-settled" ' +
                   `data-from="${escapeHtml(st.fromTravelerId)}" data-to="${escapeHtml(st.toTravelerId)}" data-amount="${st.amount}">` +
                   'Mark Settled' +
@@ -142,8 +171,9 @@ export class BalancesViewController {
       : '';
 
     root.innerHTML =
+      personalBannerHtml +
       '<div class="balances-head-row">' +
-        '<div>' +
+        '<div class="balances-head-center">' +
           '<h2 class="section-title">Who Paid What</h2>' +
           `<p class="section-subtitle">${trip.travelers.length} travelers · ${expenses.length} expense${expenses.length === 1 ? '' : 's'} · Total ${escapeHtml(formatINR(totalSpend))}</p>` +
         '</div>' +
@@ -161,53 +191,90 @@ export class BalancesViewController {
     const trip = this.opts.getTrip();
     if (!root || !trip) return;
 
-    const expenses = this.opts
-      .getExpenses()
-      .slice()
-      .sort((a, b) => b.day - a.day || b.updatedAt - a.updatedAt);
+    const viewerId = this.opts.getDefaultPayerId() || trip.travelers[0]?.id || 'tr_me';
+    const filter: ExpenseListFilter = this.opts.getExpenseFilter?.() || 'all';
+    const allExpenses = this.opts.getExpenses();
 
-    if (!expenses.length) {
+    if (!allExpenses.length) {
       root.innerHTML =
-        '<p class="wallet-summary-empty m-0">No expenses logged yet. Add one above — defaults to paid by you, split equally.</p>';
+        '<p class="wallet-summary-empty m-0">No expenses logged yet. Use Quick Add above or tap + Log Expense to split with your group.</p>';
       return;
     }
 
-    const modeLabels = new Map(trip.paymentBuckets.map((b) => [b.id, b.label]));
+    const filtered = allExpenses.filter((exp) => {
+      if (filter === 'all') return true;
+      const impact = computePersonalExpenseImpact(exp, trip.travelers, viewerId);
+      if (filter === 'i_paid') return impact.viewerPaid > 0;
+      return impact.viewerShare > 0;
+    });
+
+    if (!filtered.length) {
+      root.innerHTML =
+        '<p class="wallet-summary-empty m-0">No matching expenses for this filter.</p>';
+      return;
+    }
+
+    const groups = groupExpensesByDay(filtered, trip.days);
     const justSavedId = this.opts.getJustSavedExpenseId?.() || '';
 
-    root.innerHTML =
-      '<div class="expense-feed">' +
-      expenses
-        .map((exp) => {
-          const splitDesc = describeExpenseSplit(exp, trip.travelers);
-          const modeLabel = modeLabels.get(exp.paymentMode) || exp.paymentMode;
-          const dayLabel = exp.day === 0 ? 'Pre-Trip' : `Day ${exp.day}`;
-          const isEdited = Boolean(exp.updatedByUid && exp.updatedAt > exp.createdAt + 2000);
-          const actorUid = exp.updatedByUid || exp.createdByUid || '';
-          const actorName = actorUid && this.opts.getMemberName ? this.opts.getMemberName(actorUid) : '';
-          const attrText = actorName ? ` · ${isEdited ? 'Edited' : 'Added'} by ${actorName}` : '';
-          const isQueued = Boolean(this.opts.isExpenseQueued?.(exp.id));
-          const syncPill = isQueued ? ' <span class="invite-status-pill is-pending">Pending sync</span>' : '';
-          const savedClass = justSavedId && exp.id === justSavedId ? ' is-just-saved' : '';
-          return (
-            `<div class="expense-feed-row${savedClass}">` +
-              '<div class="expense-feed-main">' +
-                `<div class="expense-feed-title">${escapeHtml(exp.title)}${syncPill}</div>` +
-                `<div class="expense-feed-meta">${escapeHtml(dayLabel)} · ${escapeHtml(modeLabel)} · ${escapeHtml(splitDesc)}${escapeHtml(attrText)}</div>` +
-                (exp.note ? `<div class="expense-feed-note">${escapeHtml(exp.note)}</div>` : '') +
-              '</div>' +
-              '<div class="expense-feed-right">' +
-                `<span class="expense-feed-amt tabular">${escapeHtml(formatINR(exp.amount))}</span>` +
-                '<div class="expense-feed-actions">' +
-                  `<button type="button" class="btn btn-sm btn-ghost" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}">Edit</button>` +
-                  `<button type="button" class="btn btn-icon btn-ghost" data-bal-action="delete-expense" data-id="${escapeHtml(exp.id)}" aria-label="Delete ${escapeHtml(exp.title)}">×</button>` +
-                '</div>' +
-              '</div>' +
-            '</div>'
-          );
-        })
-        .join('') +
-      '</div>';
+    root.innerHTML = groups
+      .map((grp) => {
+        const rowsHtml = grp.items
+          .map((exp) => {
+            const impact = computePersonalExpenseImpact(exp, trip.travelers, viewerId);
+            const isQueued = Boolean(this.opts.isExpenseQueued?.(exp.id));
+            const syncPill = isQueued ? ' <span class="invite-status-pill is-pending">Queued</span>' : '';
+            const savedClass = justSavedId && exp.id === justSavedId ? ' is-just-saved' : '';
+            const actorUid = exp.updatedByUid || exp.createdByUid || '';
+            const actorName = actorUid && this.opts.getMemberName ? this.opts.getMemberName(actorUid) : '';
+            const metaLine = `${impact.payerSummary}${actorName && !impact.payerSummary.toLowerCase().includes(actorName.toLowerCase()) ? ` · by ${actorName}` : ''}`;
+
+            let impactClass = 'is-even';
+            let impactTop = 'settled';
+            let impactSub = formatINR(exp.amount);
+            if (impact.status === 'lent') {
+              impactClass = 'is-positive';
+              impactTop = 'you lent';
+              impactSub = formatINR(impact.netAmount);
+            } else if (impact.status === 'borrowed') {
+              impactClass = 'is-negative';
+              impactTop = 'you borrowed';
+              impactSub = formatINR(impact.netAmount);
+            } else if (impact.status === 'not_involved') {
+              impactClass = 'is-muted';
+              impactTop = 'not involved';
+              impactSub = formatINR(exp.amount);
+            }
+
+            return (
+              `<button type="button" class="expense-feed-row expense-feed-row-btn${savedClass}" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}" aria-label="Edit ${escapeHtml(exp.title)}, ${escapeHtml(formatINR(exp.amount))}">` +
+                `<span class="expense-cat-badge" aria-hidden="true">${buildExpenseCategoryIconSvg(exp.category)}</span>` +
+                '<span class="expense-feed-main">' +
+                  `<span class="expense-feed-title">${escapeHtml(exp.title)}${syncPill}</span>` +
+                  `<span class="expense-feed-meta">${escapeHtml(metaLine)}</span>` +
+                  (exp.note ? `<span class="expense-feed-note">${escapeHtml(exp.note)}</span>` : '') +
+                '</span>' +
+                `<span class="expense-feed-right ${impactClass}">` +
+                  `<span class="expense-impact-label">${escapeHtml(impactTop)}</span>` +
+                  `<span class="expense-feed-amt tabular">${escapeHtml(impactSub)}</span>` +
+                  `<span class="expense-total-sub tabular">${impact.status === 'lent' || impact.status === 'borrowed' ? `of ${escapeHtml(formatINR(exp.amount))}` : 'total'}</span>` +
+                '</span>' +
+              '</button>'
+            );
+          })
+          .join('');
+
+        return (
+          '<div class="expense-day-group">' +
+            '<div class="expense-day-head">' +
+              `<span class="expense-day-label">${escapeHtml(grp.label)}</span>` +
+              `<span class="expense-day-total tabular">${escapeHtml(formatINR(grp.total))}</span>` +
+            '</div>' +
+            `<div class="expense-feed">${rowsHtml}</div>` +
+          '</div>'
+        );
+      })
+      .join('');
   }
 
   public openExpenseEditor(prefill?: Partial<ExpenseEntry>): void {
@@ -218,6 +285,7 @@ export class BalancesViewController {
     const existing = prefill?.id ? this.opts.getExpenses().find((e) => e.id === prefill.id) : null;
 
     if (existing) {
+      this.isEditingExisting = true;
       this.editingDraft = {
         ...existing,
         payers: existing.payers.map((p) => ({ ...p })),
@@ -225,6 +293,7 @@ export class BalancesViewController {
       };
       this.multiPayerOpen = existing.payers.length > 1;
     } else {
+      this.isEditingExisting = false;
       const activeTravelers = trip.travelers.filter((t) => !t.isFormer);
       const defaultPool = activeTravelers.length ? activeTravelers : trip.travelers;
       const defaultActivePayer = defaultPool.some((t) => t.id === defaultPayerId)
@@ -263,6 +332,7 @@ export class BalancesViewController {
 
   public closeEditor(): void {
     this.editingDraft = null;
+    this.isEditingExisting = false;
     this.editorErrors = {};
     closeManagedModal(this.modal);
   }
@@ -446,9 +516,14 @@ export class BalancesViewController {
         ? `<div class="wizard-error-bar mt-sm" id="exp-live-error" role="alert">${escapeHtml(validation.error)}</div>`
         : '<div class="wizard-error-bar mt-sm is-hidden" id="exp-live-error" role="alert"></div>') +
 
-      '<div class="wizard-footer mt-md">' +
-        '<button type="button" class="btn btn-sm btn-ghost" data-exp-action="close">Cancel</button>' +
-        '<button type="button" class="btn btn-sm btn-primary" data-exp-action="save-expense">Save Expense</button>' +
+      '<div class="wizard-footer expense-editor-footer mt-md">' +
+        (this.isEditingExisting
+          ? '<button type="button" class="btn btn-sm btn-danger-outline" data-exp-action="delete-current">Delete</button>'
+          : '<span></span>') +
+        '<div class="expense-editor-footer-right">' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-exp-action="close">Cancel</button>' +
+          '<button type="button" class="btn btn-sm btn-primary" data-exp-action="save-expense">Save Expense</button>' +
+        '</div>' +
       '</div>';
   }
 
@@ -642,6 +717,14 @@ export class BalancesViewController {
             this.editingDraft.participants.push({ travelerId: tid });
           }
           this.renderEditorModal();
+          return;
+        }
+        if (action === 'delete-current') {
+          const targetId = this.editingDraft.id;
+          if (this.isEditingExisting && targetId) {
+            this.closeEditor();
+            this.opts.deleteExpense(targetId);
+          }
           return;
         }
         if (action === 'save-expense') {
