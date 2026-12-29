@@ -10,6 +10,9 @@
     },
     "api/invite-email.ts": {
       "maxDuration": 10
+    },
+    "api/places.ts": {
+      "maxDuration": 10
     }
   },
   "rewrites": [

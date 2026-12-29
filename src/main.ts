@@ -27,6 +27,12 @@ import {
   groupStopsBySlot,
 } from './shared/itineraryView.ts';
 import {
+  checkStopAgainstOpenHours,
+  extractOpenHoursFromHighlights,
+  formatTimeRangeDisplay,
+} from './shared/stopSchedule.ts';
+import { StopEditorViewController, type StopEditorSavePayload } from './ui/stopEditorView.ts';
+import {
   CURRENCY_SYMBOL,
   TRAVELER_COLORS,
   addDaysIso,
@@ -227,7 +233,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     cloudTripSummaries = [];
     cloudTripSummariesUid = '';
     closeVaultViewer();
-    ['trip-switcher-modal', 'expense-editor-modal', 'print-keepsake-modal', 'calendar-export-modal', 'share-export-modal', 'reset-data-modal'].forEach((id) => {
+    ['trip-switcher-modal', 'expense-editor-modal', 'stop-editor-modal', 'print-keepsake-modal', 'calendar-export-modal', 'share-export-modal', 'reset-data-modal'].forEach((id) => {
       closeManagedModal(document.getElementById(id));
     });
     renderAll();
@@ -607,6 +613,106 @@ import { TripWizardController } from './ui/tripWizard.ts';
     deleteExpense: removeExpense,
     saveSettlement,
     deleteSettlement: removeSettlement,
+    showToast,
+  });
+
+  function isCollaboratorNonOwner(): boolean {
+    if (!isCloudBoundToActiveTrip() || !latestCloudStatus) return false;
+    return !latestCloudStatus.isOwner;
+  }
+
+  function handleSaveStopFromEditor(payload: StopEditorSavePayload): void {
+    if (!activeTrip || !progress) return;
+    const { mode, stop, origDay, targetDay } = payload;
+
+    if (mode === 'create') {
+      progress.customStops.push(stop);
+      persistProgress();
+      renderItinerary();
+      renderBudgetTab();
+      showToast('Stop added.');
+      return;
+    }
+
+    if (mode === 'edit_custom') {
+      const idx = progress.customStops.findIndex((s) => s.id === stop.id);
+      if (idx >= 0) progress.customStops[idx] = stop;
+      else progress.customStops.push(stop);
+      if (origDay !== targetDay && progress.stopOrder[String(origDay)]) {
+        progress.stopOrder[String(origDay)] = progress.stopOrder[String(origDay)].filter((id) => id !== stop.id);
+      }
+      persistProgress();
+      renderItinerary();
+      renderBudgetTab();
+      showToast('Stop updated.');
+      return;
+    }
+
+    // Existing planned stop
+    if (isCollaboratorNonOwner() && cloudSync) {
+      const proposalPlan: TripDefinition = {
+        ...activeTrip,
+        days: activeTrip.days.map((d) => {
+          const filtered = d.stops.filter((s) => s.id !== stop.id);
+          if (d.day !== targetDay) return { ...d, stops: filtered };
+          const existingIdx = d.stops.findIndex((s) => s.id === stop.id);
+          if (existingIdx >= 0 && origDay === targetDay) {
+            const nextStops = d.stops.slice();
+            nextStops[existingIdx] = stop;
+            return { ...d, stops: nextStops };
+          }
+          return { ...d, stops: [...filtered, stop] };
+        }),
+      };
+      void cloudSync.proposePlanStopChange(proposalPlan, stop.id).then((outcome) => {
+        if (outcome === 'queued') {
+          showToast('Offline — proposed stop edit queued for owner review.');
+        } else if (outcome === 'submitted') {
+          showToast('Stop edit sent to the trip owner for review (Group → Conflicts).');
+        }
+      });
+      return;
+    }
+
+    activeTrip.days = activeTrip.days.map((d) => {
+      const filtered = d.stops.filter((s) => s.id !== stop.id);
+      if (d.day !== targetDay) return { ...d, stops: filtered };
+      const existingIdx = d.stops.findIndex((s) => s.id === stop.id);
+      if (existingIdx >= 0 && origDay === targetDay) {
+        const nextStops = d.stops.slice();
+        nextStops[existingIdx] = stop;
+        return { ...d, stops: nextStops };
+      }
+      return { ...d, stops: [...filtered, stop] };
+    });
+    activeTrip.updatedAt = Date.now();
+    if (origDay !== targetDay && progress.stopOrder[String(origDay)]) {
+      progress.stopOrder[String(origDay)] = progress.stopOrder[String(origDay)].filter((id) => id !== stop.id);
+    }
+    saveTripPlan(storage, activeTrip);
+    if (isCloudBoundToActiveTrip()) void cloudSync!.pushPlan(activeTrip);
+    renderItinerary();
+    renderBudgetTab();
+    showToast('Stop & estimate updated.');
+  }
+
+  const stopEditorView = new StopEditorViewController({
+    getTrip: () => activeTrip,
+    getIdToken: async () => {
+      if (!cloudSync) return '';
+      return await cloudSync.getIdToken();
+    },
+    isCollaboratorNonOwner,
+    saveStop: handleSaveStopFromEditor,
+    deleteCustomStop: (stopId: string) => {
+      if (!progress) return;
+      pushUndo('remove stop');
+      progress.customStops = progress.customStops.filter((s) => s.id !== stopId);
+      persistProgress();
+      renderItinerary();
+      renderBudgetTab();
+      showToast('Stop removed.', { undoable: true });
+    },
     showToast,
   });
 
@@ -1415,6 +1521,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const expanded = openStopIds.has(st.id);
     const logged = getLoggedSpendForItem(st.id);
     const cost = formatStopCostDisplay(st.est || 0, logged);
+    const displayTime = formatTimeRangeDisplay(st.time);
+    const dayDate = activeTrip?.days.find((d) => d.day === dayNum)?.date;
+    const hoursWarn = !skipped ? checkStopAgainstOpenHours(displayTime, extractOpenHoursFromHighlights(st.highlights), dayDate) : null;
     const mapQuery = st.maps?.[0]?.query || st.mapQuery || st.title;
     const navUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
     const note = progress?.stopNotes[st.id] || '';
@@ -1429,8 +1538,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
           '<div class="stop-row-summary">' +
             `<button type="button" class="stop-check-btn${checked ? ' is-checked' : ''}" data-app-action="toggle-stop" data-stop-id="${escapeHtml(st.id)}" aria-pressed="${checked ? 'true' : 'false'}" aria-label="Mark ${escapeHtml(st.title)} visited"></button>` +
             `<button type="button" class="stop-summary-main" data-app-action="toggle-stop-expand" data-stop-id="${escapeHtml(st.id)}" aria-expanded="${expanded ? 'true' : 'false'}">` +
-              `<span class="stop-summary-time tabular">${escapeHtml(st.time)}</span>` +
-              `<span class="stop-summary-title">${escapeHtml(st.title)}</span>` +
+              `<span class="stop-summary-time tabular">${escapeHtml(displayTime)}</span>` +
+              `<span class="stop-summary-title">${escapeHtml(st.title)}${hoursWarn ? ` <span class="stop-hours-badge" title="${escapeHtml(hoursWarn.message)}">Outside hours</span>` : ''}</span>` +
               '<svg class="stop-disclosure-chevron no-print" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
             '</button>' +
             (cost.text
@@ -1442,7 +1551,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
           '</div>' +
           (expanded
             ? '<div class="stop-row-detail">' +
+                (hoursWarn ? `<p class="hours-warning-banner" role="alert">⚠ ${escapeHtml(hoursWarn.message)}</p>` : '') +
                 (st.desc ? `<p class="stop-detail-desc">${escapeHtml(st.desc)}</p>` : '') +
+                (st.estNote ? `<p class="stop-detail-desc" style="color:var(--subtle);">Estimate note: ${escapeHtml(st.estNote)}</p>` : '') +
                 (st.highlights?.length
                   ? `<ul class="stop-detail-highlights">${st.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
                   : '') +
@@ -1451,11 +1562,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
                 '</div>' +
                 '<div class="stop-detail-actions">' +
                   `<button type="button" class="btn btn-sm btn-teal" data-app-action="log-stop-spend" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">Log Spend</button>` +
+                  `<button type="button" class="btn btn-sm btn-ghost" data-app-action="edit-stop" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">Edit</button>` +
                   (idx > 0 ? `<button type="button" class="btn btn-sm" data-app-action="move-stop" data-day="${dayNum}" data-stop-id="${escapeHtml(st.id)}" data-dir="-1">↑</button>` : '') +
                   (idx < total - 1 ? `<button type="button" class="btn btn-sm" data-app-action="move-stop" data-day="${dayNum}" data-stop-id="${escapeHtml(st.id)}" data-dir="1">↓</button>` : '') +
                   `<button type="button" class="btn btn-sm" data-app-action="skip-stop" data-stop-id="${escapeHtml(st.id)}">${skipped ? 'Restore' : 'Skip'}</button>` +
                   (st.isCustom
-                    ? `<button type="button" class="btn btn-sm btn-danger" data-app-action="delete-custom-stop" data-stop-id="${escapeHtml(st.id)}">Remove</button>`
+                    ? `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="delete-custom-stop" data-stop-id="${escapeHtml(st.id)}">Remove</button>`
                     : '') +
                 '</div>' +
               '</div>'
@@ -3451,10 +3563,16 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       return;
     }
-    if (action === 'toggle-add-stop') {
+    if (action === 'toggle-add-stop' && activeTrip) {
       const day = Number(btn.getAttribute('data-day')) || 1;
-      addingStopDay = addingStopDay === day ? null : day;
-      renderItinerary();
+      stopEditorView.openNew(day);
+      return;
+    }
+    if (action === 'edit-stop' && activeTrip) {
+      const day = Number(btn.getAttribute('data-day')) || 1;
+      const sid = btn.getAttribute('data-stop-id') || '';
+      const st = getStopsForDay(day).find((s) => s.id === sid);
+      if (st) stopEditorView.openEdit(st, day);
       return;
     }
     if (action === 'cancel-add-stop') {
@@ -4719,6 +4837,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     'trip-switcher-modal',
     'trip-wizard-modal',
     'expense-editor-modal',
+    'stop-editor-modal',
     'print-keepsake-modal',
     'calendar-export-modal',
     'share-export-modal',

@@ -2361,6 +2361,41 @@ export class GroupCloudSync {
     }
   }
 
+  public async proposePlanStopChange(
+    plan: TripDefinition,
+    stopId: string
+  ): Promise<'submitted' | 'queued' | 'ignored'> {
+    if (!this.user || !this.activeTripCode) return 'ignored';
+    const uid = this.user.uid;
+    const code = this.activeTripCode;
+    const splitPlan = splitPlanForSubcollections(plan);
+    const nextStop = splitPlan.stops.find((s) => s.id === stopId);
+    if (!nextStop) return 'ignored';
+    const prevStop = this.lastPlanStops[stopId] || null;
+    const op: OutboxOp = {
+      opId: makeOutboxOpId(),
+      opType: 'upsert',
+      targetCollection: 'planStops',
+      targetDocId: stopId,
+      summary: `Edit stop "${nextStop.title}"`,
+      baseValue: prevStop ? ({ ...prevStop } as unknown as Record<string, unknown>) : null,
+      proposedValue: { ...nextStop } as unknown as Record<string, unknown>,
+      authorUid: uid,
+      authorName: (this.user.displayName || this.user.email || 'Collaborator').slice(0, 80),
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    enqueueOutboxOp(this.outboxStorage, uid, code, op);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      const count = loadOutbox(this.outboxStorage, uid, code).length;
+      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued.`);
+      return 'queued';
+    }
+    await this.flushOutboxNow();
+    return 'submitted';
+  }
+
   public async pushExpense(expense: ExpenseEntry): Promise<void> {
     if (!this.user || !this.activeTripCode) return;
     const plan = this.cb.getLocalPlan();
@@ -3129,6 +3164,7 @@ export class GroupCloudSync {
     if (targetCollection === 'expenses') return this.knownExpenseDocs.get(targetDocId) || null;
     if (targetCollection === 'settlements') return this.knownSettlementDocs.get(targetDocId) || null;
     if (targetCollection === 'meta/plan') return this.lastPlanCore;
+    if (targetCollection === 'planStops') return (this.lastPlanStops[targetDocId] as unknown as Record<string, unknown>) || null;
     if (targetCollection === 'meta/progress') {
       return this.lastProgressCore as unknown as Record<string, unknown> | null;
     }

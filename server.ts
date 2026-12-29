@@ -6,6 +6,7 @@ import { handleAiRequest, isAiRateLimited, isOriginAllowed } from './api/ai.ts';
 import { getHealthPayload } from './api/health.ts';
 import reportHandler from './api/report.ts';
 import inviteEmailHandler from './api/invite-email.ts';
+import placesHandler from './api/places.ts';
 
 dotenv.config();
 
@@ -45,6 +46,10 @@ async function startServer() {
 
   app.post('/api/invite-email', async (req, res) => {
     await inviteEmailHandler(req, res);
+  });
+
+  app.post('/api/places', async (req, res) => {
+    await placesHandler(req, res);
   });
 
   app.post('/api/ai', async (req, res) => {
