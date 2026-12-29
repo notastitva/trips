@@ -27,11 +27,7 @@ import {
   getLegTransitionLabel,
   sortStopsChronologically,
 } from './shared/itineraryView.ts';
-import {
-  checkStopAgainstOpenHours,
-  extractOpenHoursFromHighlights,
-  formatTimeRangeDisplay,
-} from './shared/stopSchedule.ts';
+import { formatTimeRangeDisplay } from './shared/stopSchedule.ts';
 import { StopEditorViewController, type StopEditorSavePayload } from './ui/stopEditorView.ts';
 import {
   CURRENCY_SYMBOL,
@@ -1527,10 +1523,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
             `<button type="button" class="stop-check-btn${checked ? ' is-checked' : ''}" data-app-action="toggle-stop" data-stop-id="${escapeHtml(st.id)}" aria-pressed="${checked ? 'true' : 'false'}" aria-label="Mark ${escapeHtml(st.title)} visited"></button>` +
             `<button type="button" class="stop-summary-main" data-app-action="edit-stop" data-day="${fromDay}" data-stop-id="${escapeHtml(st.id)}">` +
               `<span class="stop-summary-title">${escapeHtml(st.title)}</span>` +
-              '<span class="stop-meta-row">' +
-                `<span class="stop-summary-time tabular">${escapeHtml(rangeLabel)}</span>` +
-                `<span class="stop-carryover-pill">From Day ${fromDay}</span>` +
-              '</span>' +
+              `<span class="stop-meta-row"><span class="stop-summary-time tabular">${escapeHtml(rangeLabel)}</span></span>` +
+              `<span class="stop-pill-row"><span class="stop-carryover-pill">From Day ${fromDay}</span></span>` +
             '</button>' +
             '<div class="stop-summary-right">' +
               `<a class="stop-map-pin" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(st.title)} in Google Maps" title="Open in Google Maps">` +
@@ -1551,8 +1545,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const logged = getLoggedSpendForItem(st.id);
     const cost = formatStopCostDisplay(st.est || 0, logged);
     const displayTime = formatTimeRangeDisplay(st.time);
-    const dayDate = activeTrip?.days.find((d) => d.day === dayNum)?.date;
-    const hoursWarn = !skipped ? checkStopAgainstOpenHours(st.time, extractOpenHoursFromHighlights(st.highlights), dayDate) : null;
     const mapQuery = st.maps?.[0]?.query || st.mapQuery || st.title;
     const navUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
     const note = progress?.stopNotes[st.id] || '';
@@ -1570,12 +1562,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
         `<span class="stop-summary-cost tabular is-${cost.kind}" title="${cost.kind === 'actual' ? 'Logged spend' : 'Estimated cost'}">${escapeHtml(cost.text)}</span>`
       );
     }
-    if (endsNextDay) {
-      metaParts.push('<span class="stop-carryover-pill">→ Next day</span>');
-    }
-    if (hoursWarn) {
-      metaParts.push(`<span class="stop-hours-badge" title="${escapeHtml(hoursWarn.message)}">Outside hours</span>`);
-    }
 
     return (
       '<div class="stop-timeline-item">' +
@@ -1585,6 +1571,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
             `<button type="button" class="stop-summary-main" data-app-action="toggle-stop-expand" data-stop-id="${escapeHtml(st.id)}" aria-expanded="${expanded ? 'true' : 'false'}">` +
               `<span class="stop-summary-title">${escapeHtml(st.title)}</span>` +
               `<span class="stop-meta-row">${metaParts.join('')}</span>` +
+              (endsNextDay ? '<span class="stop-pill-row"><span class="stop-carryover-pill">→ Next day</span></span>' : '') +
             '</button>' +
             '<div class="stop-summary-right">' +
               `<a class="stop-map-pin" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(st.title)} in Google Maps" title="Open in Google Maps">` +
@@ -1598,7 +1585,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
           (expanded
             ? '<div class="stop-row-detail">' +
                 '<div class="stop-detail-body">' +
-                  (hoursWarn ? `<p class="hours-warning-banner" role="alert">⚠ ${escapeHtml(hoursWarn.message)}</p>` : '') +
                   (st.desc ? `<p class="stop-detail-desc">${escapeHtml(st.desc)}</p>` : '') +
                   (st.estNote ? `<p class="stop-detail-desc" style="color:var(--subtle);">Estimate note: ${escapeHtml(st.estNote)}</p>` : '') +
                   (st.highlights?.length
