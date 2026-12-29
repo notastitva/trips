@@ -1242,14 +1242,14 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
-    // Concise validator so all 20 payers + 20 participants stay well within CEL's 1,000-expression budget
+    // Lean CEL validators: zero regex/hasOnly inside 20-slot loops and chunked-by-4 short-circuiting
+    // keeps expense create/update far below Firestore's 1,000-expression evaluation limit.
     function isValidPayer(p) {
       return p is map
         && p.size() == 2
-        && 'travelerId' in p
-        && 'amount' in p
         && p.travelerId is string
-        && p.travelerId.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && p.travelerId.size() >= 1
+        && p.travelerId.size() <= 128
         && p.amount is int
         && p.amount >= 0
         && p.amount <= 50000000;
@@ -1258,127 +1258,156 @@ service cloud.firestore {
     function isValidExpensePayers(list) {
       return list is list
         && list.size() <= 20
-        && (list.size() < 1 || isValidPayer(list[0]))
-        && (list.size() < 2 || isValidPayer(list[1]))
-        && (list.size() < 3 || isValidPayer(list[2]))
-        && (list.size() < 4 || isValidPayer(list[3]))
-        && (list.size() < 5 || isValidPayer(list[4]))
-        && (list.size() < 6 || isValidPayer(list[5]))
-        && (list.size() < 7 || isValidPayer(list[6]))
-        && (list.size() < 8 || isValidPayer(list[7]))
-        && (list.size() < 9 || isValidPayer(list[8]))
-        && (list.size() < 10 || isValidPayer(list[9]))
-        && (list.size() < 11 || isValidPayer(list[10]))
-        && (list.size() < 12 || isValidPayer(list[11]))
-        && (list.size() < 13 || isValidPayer(list[12]))
-        && (list.size() < 14 || isValidPayer(list[13]))
-        && (list.size() < 15 || isValidPayer(list[14]))
-        && (list.size() < 16 || isValidPayer(list[15]))
-        && (list.size() < 17 || isValidPayer(list[16]))
-        && (list.size() < 18 || isValidPayer(list[17]))
-        && (list.size() < 19 || isValidPayer(list[18]))
-        && (list.size() < 20 || isValidPayer(list[19]));
+        && (list.size() == 0 || (
+          isValidPayer(list[0])
+          && (list.size() < 2 || isValidPayer(list[1]))
+          && (list.size() < 3 || isValidPayer(list[2]))
+          && (list.size() < 4 || isValidPayer(list[3]))
+          && (list.size() < 5 || (
+            isValidPayer(list[4])
+            && (list.size() < 6 || isValidPayer(list[5]))
+            && (list.size() < 7 || isValidPayer(list[6]))
+            && (list.size() < 8 || isValidPayer(list[7]))
+            && (list.size() < 9 || (
+              isValidPayer(list[8])
+              && (list.size() < 10 || isValidPayer(list[9]))
+              && (list.size() < 11 || isValidPayer(list[10]))
+              && (list.size() < 12 || isValidPayer(list[11]))
+              && (list.size() < 13 || (
+                isValidPayer(list[12])
+                && (list.size() < 14 || isValidPayer(list[13]))
+                && (list.size() < 15 || isValidPayer(list[14]))
+                && (list.size() < 16 || isValidPayer(list[15]))
+                && (list.size() < 17 || (
+                  isValidPayer(list[16])
+                  && (list.size() < 18 || isValidPayer(list[17]))
+                  && (list.size() < 19 || isValidPayer(list[18]))
+                  && (list.size() < 20 || isValidPayer(list[19]))
+                ))
+              ))
+            ))
+          ))
+        ));
     }
 
     // Note: participants[].shares may be fractional (is number, allowing float or int).
+    // Exact p.size() shape matching mathematically enforces only {'travelerId', 'amount', 'shares'}
+    // without calling p.keys().hasOnly(...) or regex inside the 20-slot loop.
     function isValidParticipant(p) {
       return p is map
-        && p.keys().hasOnly(['travelerId', 'amount', 'shares'])
-        && 'travelerId' in p
         && p.travelerId is string
-        && p.travelerId.matches('^[a-zA-Z0-9_-]{1,128}$')
-        && (!('amount' in p) || (p.amount is int && p.amount >= 0 && p.amount <= 50000000))
-        && (!('shares' in p) || (p.shares is number && p.shares >= 0 && p.shares <= 100));
+        && p.travelerId.size() >= 1
+        && p.travelerId.size() <= 128
+        && (
+          p.size() == 1
+          || (p.size() == 2 && (
+            ('amount' in p && p.amount is int && p.amount >= 0 && p.amount <= 50000000)
+            || ('shares' in p && p.shares is number && p.shares >= 0 && p.shares <= 100)
+          ))
+          || (p.size() == 3
+            && p.amount is int && p.amount >= 0 && p.amount <= 50000000
+            && p.shares is number && p.shares >= 0 && p.shares <= 100)
+        );
     }
 
     function isValidExpenseParticipants(list) {
       return list is list
         && list.size() <= 20
-        && (list.size() < 1 || isValidParticipant(list[0]))
-        && (list.size() < 2 || isValidParticipant(list[1]))
-        && (list.size() < 3 || isValidParticipant(list[2]))
-        && (list.size() < 4 || isValidParticipant(list[3]))
-        && (list.size() < 5 || isValidParticipant(list[4]))
-        && (list.size() < 6 || isValidParticipant(list[5]))
-        && (list.size() < 7 || isValidParticipant(list[6]))
-        && (list.size() < 8 || isValidParticipant(list[7]))
-        && (list.size() < 9 || isValidParticipant(list[8]))
-        && (list.size() < 10 || isValidParticipant(list[9]))
-        && (list.size() < 11 || isValidParticipant(list[10]))
-        && (list.size() < 12 || isValidParticipant(list[11]))
-        && (list.size() < 13 || isValidParticipant(list[12]))
-        && (list.size() < 14 || isValidParticipant(list[13]))
-        && (list.size() < 15 || isValidParticipant(list[14]))
-        && (list.size() < 16 || isValidParticipant(list[15]))
-        && (list.size() < 17 || isValidParticipant(list[16]))
-        && (list.size() < 18 || isValidParticipant(list[17]))
-        && (list.size() < 19 || isValidParticipant(list[18]))
-        && (list.size() < 20 || isValidParticipant(list[19]));
+        && (list.size() == 0 || (
+          isValidParticipant(list[0])
+          && (list.size() < 2 || isValidParticipant(list[1]))
+          && (list.size() < 3 || isValidParticipant(list[2]))
+          && (list.size() < 4 || isValidParticipant(list[3]))
+          && (list.size() < 5 || (
+            isValidParticipant(list[4])
+            && (list.size() < 6 || isValidParticipant(list[5]))
+            && (list.size() < 7 || isValidParticipant(list[6]))
+            && (list.size() < 8 || isValidParticipant(list[7]))
+            && (list.size() < 9 || (
+              isValidParticipant(list[8])
+              && (list.size() < 10 || isValidParticipant(list[9]))
+              && (list.size() < 11 || isValidParticipant(list[10]))
+              && (list.size() < 12 || isValidParticipant(list[11]))
+              && (list.size() < 13 || (
+                isValidParticipant(list[12])
+                && (list.size() < 14 || isValidParticipant(list[13]))
+                && (list.size() < 15 || isValidParticipant(list[14]))
+                && (list.size() < 16 || isValidParticipant(list[15]))
+                && (list.size() < 17 || (
+                  isValidParticipant(list[16])
+                  && (list.size() < 18 || isValidParticipant(list[17]))
+                  && (list.size() < 19 || isValidParticipant(list[18]))
+                  && (list.size() < 20 || isValidParticipant(list[19]))
+                ))
+              ))
+            ))
+          ))
+        ));
     }
 
+    // All 15 required keys are accessed directly across isValidExpenseDoc + Create/Update
+    // (missing any required key denies evaluation). Exact cardinality (15..18) paired with
+    // optional-key presence checks prevents any extra unvalidated keys without hasAll/hasOnly.
     function isValidExpenseDoc(data, expenseId) {
-      return data.keys().hasAll([
-          'id',
-          'title',
-          'day',
-          'category',
-          'paymentMode',
-          'amount',
-          'payers',
-          'splitMode',
-          'participants',
-          'createdByUid',
-          'updatedByUid',
-          'createdAt',
-          'updatedAt',
-          'serverCreatedAt',
-          'serverUpdatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id',
-          'linkedItemId',
-          'title',
-          'day',
-          'legId',
-          'category',
-          'paymentMode',
-          'amount',
-          'payers',
-          'splitMode',
-          'participants',
-          'note',
-          'createdByUid',
-          'updatedByUid',
-          'createdAt',
-          'updatedAt',
-          'serverCreatedAt',
-          'serverUpdatedAt'
-        ])
+      return data.size() >= 15
+        && data.size() <= 18
+        && (
+          data.size() == 15
+          || (data.size() == 16 && ('linkedItemId' in data || 'legId' in data || 'note' in data))
+          || (data.size() == 17 && (
+            ('linkedItemId' in data && 'legId' in data)
+            || ('linkedItemId' in data && 'note' in data)
+            || ('legId' in data && 'note' in data)
+          ))
+          || (data.size() == 18 && 'linkedItemId' in data && 'legId' in data && 'note' in data)
+        )
         && data.id == expenseId
         && isValidId(data.id)
-        && isBoundedStr(data.title, 1, 120)
+        && data.title is string
+        && data.title.size() <= 120
+        && data.title.trim().size() >= 1
         && data.day is int
         && data.day >= 0
         && data.day <= 60
-        && isBoundedStr(data.category, 0, 32)
-        && isBoundedStr(data.paymentMode, 0, 32)
+        && data.category is string
+        && data.category.size() <= 32
+        && data.paymentMode is string
+        && data.paymentMode.size() <= 32
         && data.amount is int
         && data.amount >= 0
         && data.amount <= 50000000
-        && isValidExpensePayers(data.payers)
         && data.splitMode is string
         && data.splitMode in ['equal', 'selected', 'exact', 'shares']
+        && isValidExpensePayers(data.payers)
         && isValidExpenseParticipants(data.participants)
-        && (!('linkedItemId' in data) || isBoundedStr(data.linkedItemId, 0, 64))
-        && (!('legId' in data) || isBoundedStr(data.legId, 0, 40))
-        && (!('note' in data) || isBoundedStr(data.note, 0, 260))
-        && isValidId(data.createdByUid)
-        && isValidId(data.updatedByUid)
-        && isValidEpochMs(data.createdAt)
-        && isValidEpochMs(data.updatedAt)
-        && data.updatedAt >= data.createdAt
-        && data.serverCreatedAt is timestamp
-        && data.serverUpdatedAt is timestamp;
+        && (!('linkedItemId' in data) || (data.linkedItemId is string && data.linkedItemId.size() <= 64))
+        && (!('legId' in data) || (data.legId is string && data.legId.size() <= 40))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 260))
+        && data.createdAt is int
+        && data.createdAt >= 1577836800000
+        && data.updatedAt is int
+        && data.updatedAt >= data.createdAt;
+    }
+
+    function isValidExpenseCreate(data, expenseId, uid) {
+      return isValidExpenseDoc(data, expenseId)
+        && data.createdByUid == uid
+        && data.updatedByUid == uid
+        && data.updatedAt <= request.time.toMillis() + 86400000
+        && data.serverCreatedAt == request.time
+        && data.serverUpdatedAt == request.time;
+    }
+
+    function isValidExpenseUpdate(next, prev, expenseId, uid) {
+      return isValidExpenseDoc(next, expenseId)
+        && next.id == prev.id
+        && next.createdByUid == prev.createdByUid
+        && next.createdAt == prev.createdAt
+        && next.serverCreatedAt == prev.serverCreatedAt
+        && next.updatedByUid == uid
+        && next.updatedAt >= prev.get('updatedAt', 0)
+        && next.updatedAt <= request.time.toMillis() + 86400000
+        && next.serverUpdatedAt == request.time;
     }
 
     function isValidSettlementDoc(data, settlementId) {
@@ -1916,21 +1945,9 @@ service cloud.firestore {
       match /expenses/{expenseId} {
         allow get, list: if isTripMember(tripId);
         allow create: if isTripMember(tripId)
-          && isValidExpenseDoc(incoming(), expenseId)
-          && incoming().createdByUid == request.auth.uid
-          && 'updatedByUid' in incoming()
-          && incoming().updatedByUid == request.auth.uid
-          && incoming().updatedAt <= request.time.toMillis() + 86400000
-          && incoming().serverCreatedAt == request.time
-          && incoming().serverUpdatedAt == request.time;
+          && isValidExpenseCreate(request.resource.data, expenseId, request.auth.uid);
         allow update: if isTripMember(tripId)
-          && isValidExpenseDoc(incoming(), expenseId)
-          && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'serverCreatedAt'])
-          && 'updatedByUid' in incoming()
-          && incoming().updatedByUid == request.auth.uid
-          && incoming().updatedAt >= existing().get('updatedAt', 0)
-          && incoming().updatedAt <= request.time.toMillis() + 86400000
-          && incoming().serverUpdatedAt == request.time;
+          && isValidExpenseUpdate(request.resource.data, resource.data, expenseId, request.auth.uid);
         allow delete: if isTripMember(tripId);
       }
 

@@ -23,6 +23,7 @@ export interface BalancesViewOptions {
   getDefaultPayerId: () => string;
   getMemberName?: (uid: string) => string;
   getPendingInviteCount?: () => number;
+  isExpenseQueued?: (id: string) => boolean;
   openManageMembers?: () => void;
   saveExpense: (exp: ExpenseEntry) => void;
   deleteExpense: (id: string) => void;
@@ -38,6 +39,7 @@ export class BalancesViewController {
   private multiPayerOpen = false;
   private settledDrawerOpen = false;
   private editorErrors: Record<string, string> = {};
+  private editedExactIds = new Set<string>();
 
   constructor(opts: BalancesViewOptions) {
     this.opts = opts;
@@ -184,10 +186,12 @@ export class BalancesViewController {
           const actorUid = exp.updatedByUid || exp.createdByUid || '';
           const actorName = actorUid && this.opts.getMemberName ? this.opts.getMemberName(actorUid) : '';
           const attrText = actorName ? ` · ${isEdited ? 'Edited' : 'Added'} by ${actorName}` : '';
+          const isQueued = Boolean(this.opts.isExpenseQueued?.(exp.id));
+          const syncPill = isQueued ? ' <span class="invite-status-pill is-pending">Pending sync</span>' : '';
           return (
             '<div class="expense-feed-row">' +
               '<div class="expense-feed-main">' +
-                `<div class="expense-feed-title">${escapeHtml(exp.title)}</div>` +
+                `<div class="expense-feed-title">${escapeHtml(exp.title)}${syncPill}</div>` +
                 `<div class="expense-feed-meta">${escapeHtml(dayLabel)} · ${escapeHtml(modeLabel)} · ${escapeHtml(splitDesc)}${escapeHtml(attrText)}</div>` +
                 (exp.note ? `<div class="expense-feed-note">${escapeHtml(exp.note)}</div>` : '') +
               '</div>' +
@@ -208,6 +212,7 @@ export class BalancesViewController {
   public openExpenseEditor(prefill?: Partial<ExpenseEntry>): void {
     const trip = this.opts.getTrip();
     if (!trip) return;
+    this.editedExactIds.clear();
     const defaultPayerId = this.opts.getDefaultPayerId() || trip.travelers[0]?.id || 'tr_me';
     const existing = prefill?.id ? this.opts.getExpenses().find((e) => e.id === prefill.id) : null;
 
@@ -335,21 +340,26 @@ export class BalancesViewController {
               '</label>'
           )
           .join('') +
-        (exactRem !== 0 && draft.amount > 0
-          ? `<div class="wizard-subhead mt-xs"><span class="wizard-muted-note" style="font-size:12px;">Remaining to split: <strong class="tabular">${escapeHtml(formatINR(exactRem))}</strong></span><button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-exact">Fill Remaining</button></div>`
-          : '') +
+        `<div class="wizard-subhead mt-xs${exactRem !== 0 && draft.amount > 0 ? '' : ' is-hidden'}" id="exp-exact-rem-wrap">` +
+          `<span class="wizard-muted-note" style="font-size:12px;">Remaining to split: <strong class="tabular" id="exp-exact-rem-val">${escapeHtml(formatINR(exactRem))}</strong></span>` +
+          '<button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-exact">Fill Remaining</button>' +
+        '</div>' +
         '</div>';
     } else {
+      const totalWt = trip.travelers.reduce((sum, t) => sum + (participantMap.get(t.id)?.shares ?? 1), 0);
       splitSection =
         '<div class="split-rows">' +
         trip.travelers
-          .map(
-            (t) =>
+          .map((t) => {
+            const wt = participantMap.get(t.id)?.shares ?? 1;
+            const est = totalWt > 0 && draft.amount > 0 ? Math.round((draft.amount * wt) / totalWt) : 0;
+            return (
               '<label class="split-input-row">' +
-                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)}</span>` +
-                `<input type="number" min="0" step="0.5" class="text-input tabular split-num-input" data-exp-share-wt="${escapeHtml(t.id)}" value="${participantMap.get(t.id)?.shares ?? 1}" placeholder="1" />` +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)} <span class="wizard-muted-note tabular" data-exp-share-preview="${escapeHtml(t.id)}" style="font-size:12px;">${est > 0 ? `(${escapeHtml(formatINR(est))})` : ''}</span></span>` +
+                `<input type="number" min="0" step="0.5" class="text-input tabular split-num-input" data-exp-share-wt="${escapeHtml(t.id)}" value="${wt}" placeholder="1" />` +
               '</label>'
-          )
+            );
+          })
           .join('') +
         '</div>';
     }
@@ -617,6 +627,7 @@ export class BalancesViewController {
         if (action === 'set-split-mode') {
           const mode = expBtn.getAttribute('data-mode') as SplitMode;
           this.editingDraft.splitMode = mode;
+          this.editedExactIds.clear();
           if (mode === 'equal') {
             this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id }));
           } else if (mode === 'selected' && !this.editingDraft.participants.length) {
@@ -683,16 +694,90 @@ export class BalancesViewController {
       if (!target || !this.modal?.contains(target) || !this.editingDraft) return;
       const trip = this.opts.getTrip();
       if (!trip) return;
+      const draft = this.editingDraft;
+      const prevAmount = draft.amount;
       this.syncEditorFields();
 
+      if (draft.splitMode === 'exact') {
+        const editedTid = target.getAttribute('data-exp-exact-amt');
+        if (editedTid) {
+          this.editedExactIds.add(editedTid);
+          // Auto-adjust the remaining unedited participant (or the other person in 2-way splits)
+          const others = trip.travelers.filter((t) => t.id !== editedTid);
+          const unedited = others.filter((t) => !this.editedExactIds.has(t.id));
+          const adjustTarget =
+            others.length === 1 ? others[0] : unedited.length === 1 ? unedited[0] : null;
+          if (adjustTarget && draft.amount > 0) {
+            const otherSum = draft.participants
+              .filter((p) => p.travelerId !== adjustTarget.id)
+              .reduce((s, p) => s + (p.amount || 0), 0);
+            const nextVal = Math.max(0, draft.amount - otherSum);
+            const existing = draft.participants.find((p) => p.travelerId === adjustTarget.id);
+            if (existing) existing.amount = nextVal;
+            else draft.participants.push({ travelerId: adjustTarget.id, amount: nextVal });
+            const inp = this.modal.querySelector(
+              `[data-exp-exact-amt="${CSS.escape(adjustTarget.id)}"]`
+            ) as HTMLInputElement | null;
+            if (inp) inp.value = String(nextVal);
+          }
+        } else if (target.id === 'exp-ed-amount' && draft.amount !== prevAmount && trip.travelers.length > 0) {
+          // Re-balance Exact ₹ splits automatically when the total expense amount changes
+          const totalAmt = draft.amount;
+          const prevSum = draft.participants.reduce((s, p) => s + (p.amount || 0), 0);
+          if (prevSum > 0 && totalAmt > 0 && this.editedExactIds.size > 0) {
+            let assigned = 0;
+            trip.travelers.forEach((t, idx) => {
+              const p = draft.participants.find((x) => x.travelerId === t.id);
+              const val =
+                idx === trip.travelers.length - 1
+                  ? Math.max(0, totalAmt - assigned)
+                  : Math.round((totalAmt * (p?.amount || 0)) / prevSum);
+              assigned += val;
+              if (p) p.amount = val;
+              else draft.participants.push({ travelerId: t.id, amount: val });
+              const inp = this.modal?.querySelector(
+                `[data-exp-exact-amt="${CSS.escape(t.id)}"]`
+              ) as HTMLInputElement | null;
+              if (inp) inp.value = String(val);
+            });
+          } else {
+            const each = Math.floor(totalAmt / Math.max(1, trip.travelers.length));
+            trip.travelers.forEach((t, idx) => {
+              const val = idx === 0 ? totalAmt - each * (trip.travelers.length - 1) : each;
+              const p = draft.participants.find((x) => x.travelerId === t.id);
+              if (p) p.amount = val;
+              else draft.participants.push({ travelerId: t.id, amount: val });
+              const inp = this.modal?.querySelector(
+                `[data-exp-exact-amt="${CSS.escape(t.id)}"]`
+              ) as HTMLInputElement | null;
+              if (inp) inp.value = String(val);
+            });
+          }
+        }
+        const exactSum = draft.participants.reduce((s, p) => s + (p.amount || 0), 0);
+        const exactRem = draft.amount - exactSum;
+        const remWrap = document.getElementById('exp-exact-rem-wrap');
+        const remVal = document.getElementById('exp-exact-rem-val');
+        if (remWrap) remWrap.classList.toggle('is-hidden', !(exactRem !== 0 && draft.amount > 0));
+        if (remVal) remVal.textContent = formatINR(exactRem);
+      } else if (draft.splitMode === 'shares') {
+        const totalWt = draft.participants.reduce((s, p) => s + (p.shares || 0), 0);
+        for (const t of trip.travelers) {
+          const wt = draft.participants.find((p) => p.travelerId === t.id)?.shares ?? 0;
+          const est = totalWt > 0 && draft.amount > 0 ? Math.round((draft.amount * wt) / totalWt) : 0;
+          const prevEl = this.modal.querySelector(`[data-exp-share-preview="${CSS.escape(t.id)}"]`);
+          if (prevEl) prevEl.textContent = est > 0 ? `(${formatINR(est)})` : '';
+        }
+      }
+
       const eqEl = document.getElementById('exp-equal-preview');
-      if (eqEl && this.editingDraft.splitMode === 'equal') {
-        const each = this.editingDraft.amount > 0 ? Math.round(this.editingDraft.amount / Math.max(1, trip.travelers.length)) : 0;
+      if (eqEl && draft.splitMode === 'equal') {
+        const each = draft.amount > 0 ? Math.round(draft.amount / Math.max(1, trip.travelers.length)) : 0;
         eqEl.textContent = `Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${formatINR(each)} each approx.).`;
       }
       const errEl = document.getElementById('exp-live-error');
       if (errEl) {
-        const validation = validateExpenseSplit(this.editingDraft, trip.travelers);
+        const validation = validateExpenseSplit(draft, trip.travelers);
         errEl.textContent = validation.valid ? '' : validation.error || '';
         errEl.classList.toggle('is-hidden', validation.valid || !validation.error);
       }

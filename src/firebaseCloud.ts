@@ -2129,6 +2129,15 @@ export class GroupCloudSync {
       this.lastPlanEntries = nextEntries;
       this.lastPlanStops = nextStops;
       this.hasSubcollectionPlan = true;
+      void this.logActivity(
+        code,
+        'plan',
+        'plan_updated',
+        `Updated trip plan "${splitPlan.core.title}"`,
+        entryDiff.upserts.length || stopDiff.upserts.length
+          ? `${entryDiff.upserts.length + stopDiff.upserts.length} updated`
+          : ''
+      );
     } catch (err) {
       this.lastPlanDigest = '';
       this.emit('error', this.friendlyError(err));
@@ -2949,10 +2958,25 @@ export class GroupCloudSync {
     });
   }
 
+  private isTransientSyncError(err: unknown): boolean {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    if (code === 'unavailable' || code === 'deadline-exceeded' || code === 'cancelled' || code === 'aborted') {
+      return true;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    return /offline|network|failed to fetch|unavailable/i.test(msg);
+  }
+
+  private lastSyncFailureMsg = '';
+
   private async processSingleOutboxOp(
     op: OutboxOp,
     opts?: { fromOfflineImport?: boolean; offlineMode?: boolean }
-  ): Promise<'merged' | 'conflict_queued' | 'skipped' | 'retry_later'> {
+  ): Promise<'merged' | 'conflict_queued' | 'skipped' | 'retry_later' | 'failed'> {
     if (!this.user || !this.activeTripCode) return 'retry_later';
     const uid = this.user.uid;
     const code = this.activeTripCode;
@@ -2964,7 +2988,19 @@ export class GroupCloudSync {
       try {
         const snap = await getDoc(this.getTargetDocRef(code, op.targetCollection, op.targetDocId));
         remote = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
-      } catch {
+      } catch (err) {
+        const rawCode =
+          err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+            ? (err as { code: string }).code
+            : 'unknown';
+        recordClientError('firestore_error', `Outbox read failed on ${op.targetCollection}/${op.targetDocId}`, {
+          code: rawCode,
+          source: 'outbox_read',
+        });
+        if (!this.isTransientSyncError(err)) {
+          this.lastSyncFailureMsg = this.friendlyError(err);
+          return 'failed';
+        }
         return 'retry_later';
       }
     }
@@ -3025,7 +3061,19 @@ export class GroupCloudSync {
           conflictFields: mergeResult.kind === 'conflict' ? mergeResult.conflictingFields : [],
         });
         return 'conflict_queued';
-      } catch {
+      } catch (err) {
+        const rawCode =
+          err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+            ? (err as { code: string }).code
+            : 'unknown';
+        recordClientError('firestore_error', `Change request failed for ${op.targetCollection}/${op.targetDocId}`, {
+          code: rawCode,
+          source: 'outbox_conflict_submit',
+        });
+        if (!this.isTransientSyncError(err)) {
+          this.lastSyncFailureMsg = this.friendlyError(err);
+          return 'failed';
+        }
         return 'retry_later';
       }
     }
@@ -3141,7 +3189,19 @@ export class GroupCloudSync {
         await setDoc(ref, { ...payload, updatedBy: uid, updatedAt: serverTimestamp() });
       }
       return 'merged';
-    } catch {
+    } catch (err) {
+      const rawCode =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : 'unknown';
+      recordClientError('firestore_error', `Outbox write failed on ${op.targetCollection}/${op.targetDocId}`, {
+        code: rawCode,
+        source: 'outbox_write',
+      });
+      if (!this.isTransientSyncError(err)) {
+        this.lastSyncFailureMsg = this.friendlyError(err);
+        return 'failed';
+      }
       return 'retry_later';
     }
   }
@@ -3160,10 +3220,12 @@ export class GroupCloudSync {
     }
 
     this.flushingOutbox = true;
+    this.lastSyncFailureMsg = '';
     const uid = this.user.uid;
     const code = this.activeTripCode;
     let merged = 0;
     let queuedForReview = 0;
+    let failedCount = 0;
     try {
       const ops = loadOutbox(this.outboxStorage, uid, code);
       for (const op of ops) {
@@ -3201,6 +3263,8 @@ export class GroupCloudSync {
             `Sent for review: ${op.summary}`,
             op.targetCollection
           );
+        } else if (outcome === 'failed') {
+          failedCount += 1;
         }
       }
       const remaining = loadOutbox(this.outboxStorage, uid, code).length;
@@ -3210,12 +3274,19 @@ export class GroupCloudSync {
         if (queuedForReview > 0) parts.push(`${queuedForReview} sent for owner review`);
         this.cb.onNotice?.(`Synced: ${parts.join(' · ')}.`);
       }
-      this.emit(
-        remaining > 0 ? 'offline' : 'synced',
-        remaining > 0
-          ? `${remaining} change${remaining === 1 ? '' : 's'} still waiting to sync.`
-          : `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
-      );
+      if (failedCount > 0) {
+        this.emit(
+          'error',
+          `Sync failed for ${failedCount} change${failedCount === 1 ? '' : 's'}: ${this.lastSyncFailureMsg || 'permission or validation error.'}`
+        );
+      } else {
+        this.emit(
+          remaining > 0 ? 'offline' : 'synced',
+          remaining > 0
+            ? `${remaining} change${remaining === 1 ? '' : 's'} still waiting to sync.`
+            : `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
+        );
+      }
       return { merged, queuedForReview, remaining };
     } finally {
       this.flushingOutbox = false;
@@ -3515,6 +3586,15 @@ export class GroupCloudSync {
       );
     }
 
+    const onlineActivitySummaries: Array<{ action: string; summary: string; detail?: string }> = [];
+    if (budgetChanged && isOwner && !isOffline) {
+      onlineActivitySummaries.push({
+        action: 'budget_updated',
+        summary: `Updated budget cap to ₹${split.core.budgetCap.toLocaleString('en-IN')}`,
+        detail: split.core.cashBuffer ? `Cash target ₹${split.core.cashBuffer}` : '',
+      });
+    }
+
     const pushDiff = <T extends Record<string, unknown>>(
       sub: SyncTargetCollection,
       prev: Record<string, T>,
@@ -3533,6 +3613,12 @@ export class GroupCloudSync {
               updatedAt: serverTimestamp(),
             })
           );
+          if (onlineActivitySummaries.length < 3) {
+            onlineActivitySummaries.push({
+              action: `${prev[id] ? 'updated' : 'added'}_${sub}`,
+              summary: `${prev[id] ? 'Updated' : 'Added'} ${labelFor(id, val)}`,
+            });
+          }
         }
       }
       for (const id of deletes) {
@@ -3540,6 +3626,12 @@ export class GroupCloudSync {
           queueOp(sub, id, 'delete', prev[id] ? { ...prev[id] } : null, null, labelFor(id, prev[id]));
         } else {
           ops.push((b) => b.delete(doc(db, 'trips', code, sub, id)));
+          if (onlineActivitySummaries.length < 3) {
+            onlineActivitySummaries.push({
+              action: `removed_${sub}`,
+              summary: `Removed ${labelFor(id, prev[id])}`,
+            });
+          }
         }
       }
     };
@@ -3548,31 +3640,44 @@ export class GroupCloudSync {
       'stopNotes',
       this.lastStopNotes as unknown as Record<string, Record<string, unknown>>,
       split.stopNotes as unknown as Record<string, Record<string, unknown>>,
-      (id, val) => `Stop note${val?.stopId ? ` (${String(val.stopId)})` : ` (${id})`}`
+      (id, val) => `stop note${val?.stopId ? ` (${String(val.stopId)})` : ` (${id})`}`
     );
     pushDiff(
       'wallet',
       this.lastWallet as unknown as Record<string, Record<string, unknown>>,
       split.wallet as unknown as Record<string, Record<string, unknown>>,
-      (id, val) => `Wallet entry${val?.fieldKey ? ` (${String(val.fieldKey)})` : ` (${id})`}`
+      (id, val) => `booking ref${val?.fieldKey ? ` (${String(val.fieldKey)})` : ` (${id})`}`
     );
     pushDiff(
       'customStops',
       this.lastCustomStops as unknown as Record<string, Record<string, unknown>>,
       split.customStops as unknown as Record<string, Record<string, unknown>>,
-      (_id, val) => `Custom stop: ${String(val?.title || 'Stop')}`
+      (_id, val) => `custom stop "${String(val?.title || 'Stop')}"`
     );
     pushDiff(
       'customPacking',
       this.lastCustomPacking as unknown as Record<string, Record<string, unknown>>,
       split.customPacking as unknown as Record<string, Record<string, unknown>>,
-      (_id, val) => `Packing item: ${String(val?.label || 'Item')}`
+      (_id, val) => `packing item "${String(val?.text || val?.label || 'Item')}"`
     );
     pushDiff(
       'progressFlags',
       this.lastProgressFlags as unknown as Record<string, Record<string, unknown>>,
       split.flags as unknown as Record<string, Record<string, unknown>>,
-      (_id, val) => `${String(val?.flagKind || 'Flag')}: ${String(val?.key || '')}`
+      (_id, val) => {
+        const k = String(val?.kind || val?.flagKind || 'update');
+        const label =
+          k === 'checked_stop'
+            ? 'stop check'
+            : k === 'skipped_stop'
+              ? 'stop skip'
+              : k === 'stop_order'
+                ? 'stop order'
+                : k === 'checked_packing'
+                  ? 'packing check'
+                  : k.replace(/_/g, ' ');
+        return `${label}${val?.key ? ` (${String(val.key)})` : ''}`;
+      }
     );
 
     if (!ops.length && !queuedOutboxOps.length) {
@@ -3610,6 +3715,11 @@ export class GroupCloudSync {
         const batch = writeBatch(db);
         for (const fn of ops.slice(i, i + 400)) fn(batch);
         await batch.commit();
+      }
+      if (!isOffline) {
+        for (const ev of onlineActivitySummaries) {
+          void this.logActivity(code, 'plan', ev.action, ev.summary, ev.detail || '');
+        }
       }
       if (queuedOutboxOps.length > 0 && !isOffline) {
         void this.flushOutboxNow();

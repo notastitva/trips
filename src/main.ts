@@ -402,6 +402,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (isCloudBoundToActiveTrip()) void cloudSync!.pushExpense(exp);
     renderBudgetTab();
     renderItinerary();
+    renderHistoryUI(latestCloudStatus);
   }
 
   function removeExpense(id: string): void {
@@ -412,6 +413,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (isCloudBoundToActiveTrip()) void cloudSync!.deleteExpense(id);
     renderBudgetTab();
     renderItinerary();
+    renderHistoryUI(latestCloudStatus);
     showToast('Expense removed.', { undoable: true });
   }
 
@@ -421,6 +423,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     saveTripSettlements(storage, activeTrip.id, settlementsMap);
     if (isCloudBoundToActiveTrip()) void cloudSync!.pushSettlement(st);
     balancesView.renderBalancesCard();
+    renderHistoryUI(latestCloudStatus);
   }
 
   function removeSettlement(id: string): void {
@@ -429,6 +432,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     saveTripSettlements(storage, activeTrip.id, settlementsMap);
     if (isCloudBoundToActiveTrip()) void cloudSync!.deleteSettlement(id);
     balancesView.renderBalancesCard();
+    renderHistoryUI(latestCloudStatus);
     showToast('Settlement undone.');
   }
 
@@ -523,6 +527,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
         (i) => i.status === 'pending' && (!i.expiresAtMs || i.expiresAtMs > nowMs)
       ).length;
     },
+    isExpenseQueued: (id: string) =>
+      Boolean(
+        latestCloudStatus?.outboxOps?.some(
+          (op) => op.targetCollection === 'expenses' && op.targetDocId === id
+        )
+      ),
     openManageMembers: openManageMembersModal,
     saveExpense,
     deleteExpense: removeExpense,
@@ -1928,6 +1938,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
             );
             renderHeader();
             renderGroupUI();
+            if (activeTrip) balancesView.renderExpensesFeed();
             renderTripSwitcher();
             void refreshQrDisplay();
           },
@@ -2038,11 +2049,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     const offlineBar = document.getElementById('offline-status-bar');
     if (offlineBar) {
+      const hasSyncErr = status?.syncState === 'error' && pendingSyncCount > 0;
       offlineBar.classList.toggle('is-visible', isOfflineNow || pendingSyncCount > 0);
       offlineBar.innerHTML =
-        pendingSyncCount > 0
-          ? `<div><span class="status-notice-lead">${isOfflineNow ? 'Offline' : 'Syncing'}</span>${pendingSyncCount} queued change${pendingSyncCount === 1 ? '' : 's'} saved locally${isOfflineNow ? ' — will auto-sync when online or export in Group → Offline & Sync.' : ' — merging automatically.'}</div>`
-          : '<div><span class="status-notice-lead">Offline</span>Your trips, saved tickets, and budgets work without signal.</div>';
+        hasSyncErr
+          ? `<div><span class="status-notice-lead">Sync Error</span>${pendingSyncCount} change${pendingSyncCount === 1 ? '' : 's'} could not sync. ${escapeHtml(status?.message || 'Check Group → Offline.')}</div>`
+          : pendingSyncCount > 0
+            ? `<div><span class="status-notice-lead">${isOfflineNow ? 'Offline' : 'Syncing'}</span>${pendingSyncCount} queued change${pendingSyncCount === 1 ? '' : 's'} saved locally${isOfflineNow ? ' — will auto-sync when online or export in Group → Offline.' : ' — merging automatically.'}</div>`
+            : '<div><span class="status-notice-lead">Offline</span>Your trips, saved tickets, and budgets work without signal.</div>';
     }
     if (signedOutPane) signedOutPane.classList.toggle('is-hidden', Boolean(status?.signedIn));
     if (signedInPane) signedInPane.classList.toggle('is-hidden', !status?.signedIn);
