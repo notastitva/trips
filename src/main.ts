@@ -80,6 +80,7 @@ import {
 import {
   dataUrlToBlob,
   deleteVaultDocument,
+  deleteVaultDocumentsForTrip,
   formatFileSize,
   getVaultDocument,
   inferVaultCategoryFromFilename,
@@ -3382,11 +3383,20 @@ import { TripWizardController } from './ui/tripWizard.ts';
       void (async () => {
         const sync = await ensureCloudSync();
         if (!sync) return;
-        const res = await sync.deleteOrLeaveCloudTripByCode(code);
+        const uid = latestCloudStatus?.uid || '';
+        const knownHashes = uid
+          ? Object.values(loadSentInviteDrafts(storage, uid, code))
+              .map((d) => d.inboxHash)
+              .filter(Boolean)
+          : [];
+        const res = await sync.deleteOrLeaveCloudTripByCode(code, knownHashes);
         if (!res.ok) {
           showToast(res.error || 'Could not remove that cloud trip.');
           renderTripSwitcher();
           return;
+        }
+        if (res.action === 'deleted' && uid) {
+          clearTripSentInviteDrafts(storage, uid, code);
         }
         cloudTripSummaries = cloudTripSummaries.filter((c) => c.code !== code);
         renderTripSwitcher();
@@ -3404,12 +3414,22 @@ import { TripWizardController } from './ui/tripWizard.ts';
       void (async () => {
         const sync = await ensureCloudSync();
         if (!sync) return;
-        const res = await sync.deleteOrLeaveCloudTripByCode(code);
+        const uid = latestCloudStatus?.uid || '';
+        const knownHashes = uid
+          ? Object.values(loadSentInviteDrafts(storage, uid, code))
+              .map((d) => d.inboxHash)
+              .filter(Boolean)
+          : [];
+        const res = await sync.deleteOrLeaveCloudTripByCode(code, knownHashes);
         if (!res.ok) {
           showToast(res.error || 'Could not delete cloud trip space.');
           renderTripSwitcher();
           return;
         }
+        if (res.action === 'deleted' && uid) {
+          clearTripSentInviteDrafts(storage, uid, code);
+        }
+        void deleteVaultDocumentsForTrip(id).catch(() => undefined);
         const idx = deleteTripData(storage, id);
         hubIndex = idx;
         cloudTripSummaries = cloudTripSummaries.filter((c) => c.code !== code);
@@ -3452,6 +3472,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         cloudSync.detachLocalActiveTrip();
       }
       pendingDeleteTripId = '';
+      void deleteVaultDocumentsForTrip(id).catch(() => undefined);
       const idx = deleteTripData(storage, id);
       hubIndex = idx;
       if (activeTrip?.id === id) {

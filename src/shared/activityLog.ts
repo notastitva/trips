@@ -300,7 +300,7 @@ export function describeProgressActivity(
   if (sub === 'progressFlags') {
     const kind = String(doc.kind || doc.flagKind || '');
     const key = String(doc.key || '');
-    const boolVal = typeof doc.boolVal === 'boolean' ? doc.boolVal : op !== 'remove';
+    const boolVal = op === 'remove' ? false : typeof doc.boolVal === 'boolean' ? doc.boolVal : true;
 
     if (kind === 'checked_stop') {
       const target = formatStopRef(key, lookup);

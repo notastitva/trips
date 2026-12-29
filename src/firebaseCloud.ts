@@ -121,7 +121,9 @@ import {
   type SyncTargetCollection,
 } from './shared/syncMerge.ts';
 import {
+  appliedOpsStorageKey,
   buildOfflineUpdateBundle,
+  clearOutbox,
   dequeueOutboxOp,
   enqueueOutboxOp,
   hasAppliedOpId,
@@ -2040,6 +2042,8 @@ export class GroupCloudSync {
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `trips/${code}`);
       }
+      clearOutbox(this.outboxStorage, uid, code);
+      this.outboxStorage.remove?.(appliedOpsStorageKey(code));
       await this.upsertUserProfile('', undefined, code);
       this.activeTripCode = '';
       this.ownerUid = '';
@@ -2069,6 +2073,8 @@ export class GroupCloudSync {
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `trips/${code}`);
     }
+    clearOutbox(this.outboxStorage, uid, code);
+    this.outboxStorage.remove?.(appliedOpsStorageKey(code));
     await this.upsertUserProfile('', undefined, code);
     this.activeTripCode = '';
     this.ownerUid = '';
@@ -2108,6 +2114,8 @@ export class GroupCloudSync {
     try {
       const tripSnap = await getDoc(doc(db, 'trips', code));
       if (!tripSnap.exists()) {
+        clearOutbox(this.outboxStorage, uid, code);
+        this.outboxStorage.remove?.(appliedOpsStorageKey(code));
         await this.upsertUserProfile(this.activeTripCode, undefined, code);
         return { ok: true, action: 'left' };
       }
@@ -2118,6 +2126,15 @@ export class GroupCloudSync {
         : [];
 
       if (ownerUid === uid && members.length <= 1) {
+        // Delete known emailInbox pointers BEFORE deleting the trip doc (while isTripOwner is still true)
+        const cleanHashes = knownInboxHashes.filter((h) => INVITE_TOKEN_RE.test(h));
+        for (let i = 0; i < cleanHashes.length; i += 400) {
+          const batch = writeBatch(db);
+          for (const h of cleanHashes.slice(i, i + 400)) {
+            batch.delete(doc(db, 'emailInboxes', h, 'invites', code));
+          }
+          await batch.commit().catch(() => undefined);
+        }
         for (const sub of TRIP_DATA_SUBCOLLECTIONS) {
           const snap = await getDocs(collection(db, 'trips', code, sub));
           const refs = snap.docs.map((d) => d.ref);
@@ -2139,6 +2156,8 @@ export class GroupCloudSync {
         });
         finalBatch.delete(doc(db, 'trips', code));
         await finalBatch.commit();
+        clearOutbox(this.outboxStorage, uid, code);
+        this.outboxStorage.remove?.(appliedOpsStorageKey(code));
         await this.upsertUserProfile(this.activeTripCode, undefined, code);
         this.emit(this.activeTripCode ? 'synced' : 'idle', `Permanently deleted Trip Space ${code}.`);
         return { ok: true, action: 'deleted' };
@@ -2157,6 +2176,8 @@ export class GroupCloudSync {
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
+      clearOutbox(this.outboxStorage, uid, code);
+      this.outboxStorage.remove?.(appliedOpsStorageKey(code));
       await this.upsertUserProfile(this.activeTripCode, undefined, code);
       this.emit(this.activeTripCode ? 'synced' : 'idle', `Left shared trip ${code}.`);
       return { ok: true, action: 'left' };
@@ -2388,23 +2409,60 @@ export class GroupCloudSync {
         for (const fn of ops.slice(i, i + 400)) fn(batch);
         await batch.commit();
       }
-      this.lastPlanCore = coreToWrite as unknown as Record<string, unknown>;
-      this.lastPlanEntries = nextEntries;
-      this.lastPlanStops = nextStops;
-      this.hasSubcollectionPlan = true;
-      void this.logActivity(
-        code,
-        'plan',
-        'plan_updated',
-        `Updated trip plan "${splitPlan.core.title}"`,
+      const totalStopChanges = stopDiff.upserts.length + stopDiff.deletes.length;
+      const totalEntryChanges = entryDiff.upserts.length + entryDiff.deletes.length;
+      let actAction = 'plan_updated';
+      let actSummary = `Updated trip plan "${splitPlan.core.title}"`;
+      let actDetail =
         stopDiff.upserts.length && entryDiff.upserts.length
           ? 'Itinerary & bookings updated'
           : stopDiff.upserts.length
             ? 'Itinerary stops updated'
             : entryDiff.upserts.length
               ? 'Trip details & bookings updated'
-              : ''
-      );
+              : '';
+
+      if (totalStopChanges === 1 && totalEntryChanges === 0) {
+        if (stopDiff.upserts.length === 1) {
+          const [sid, s] = stopDiff.upserts[0];
+          const isNew = !this.lastPlanStops[sid];
+          actAction = isNew ? 'plan_stop_added' : 'plan_stop_updated';
+          const dayTag = s.day > 0 ? ` (Day ${s.day})` : '';
+          actSummary = `${isNew ? 'Added' : 'Updated'} stop "${s.title}"${dayTag}`;
+          actDetail = s.time ? s.time : '';
+        } else {
+          const delId = stopDiff.deletes[0];
+          const prev = this.lastPlanStops[delId];
+          actAction = 'plan_stop_removed';
+          actSummary = prev ? `Removed stop "${prev.title}" (Day ${prev.day})` : 'Removed a planned stop';
+          actDetail = '';
+        }
+      } else if (totalEntryChanges === 1 && totalStopChanges === 0) {
+        const entry = entryDiff.upserts[0]?.[1] || this.lastPlanEntries[entryDiff.deletes[0]];
+        if (entry?.kind === 'booking' || entry?.kind === 'stay') {
+          let label = '';
+          try {
+            const parsed = JSON.parse(entry.payloadJson) as { label?: string; title?: string };
+            label = String(parsed.label || parsed.title || '').trim();
+          } catch {
+            /* ignore */
+          }
+          const kindLabel = entry.kind === 'stay' ? 'stay' : 'booking';
+          const isDel = entryDiff.deletes.length === 1;
+          const isNew = !isDel && !this.lastPlanEntries[entryDiff.upserts[0][0]];
+          actAction = isDel ? `plan_${kindLabel}_removed` : isNew ? `plan_${kindLabel}_added` : `plan_${kindLabel}_updated`;
+          actSummary = label
+            ? `${isDel ? 'Removed' : isNew ? 'Added' : 'Updated'} ${kindLabel} "${label}"`
+            : `${isDel ? 'Removed' : isNew ? 'Added' : 'Updated'} a ${kindLabel}`;
+          actDetail = '';
+        }
+      }
+
+      this.lastPlanCore = coreToWrite as unknown as Record<string, unknown>;
+      this.lastPlanEntries = nextEntries;
+      this.lastPlanStops = nextStops;
+      this.hasSubcollectionPlan = true;
+      void this.logActivity(code, 'plan', actAction, actSummary, actDetail);
     } catch (err) {
       this.lastPlanDigest = '';
       this.emit('error', this.friendlyError(err));

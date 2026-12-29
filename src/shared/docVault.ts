@@ -216,3 +216,23 @@ export async function deleteVaultDocument(id: string): Promise<void> {
     };
   });
 }
+
+export async function deleteVaultDocumentsForTrip(tripId: string): Promise<void> {
+  if (!tripId) return;
+  const docs = await listVaultDocuments(tripId);
+  if (!docs.length) return;
+  const db = await openVaultDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    for (const d of docs) store.delete(d.id);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to delete trip documents.'));
+    };
+  });
+}

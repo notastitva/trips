@@ -212,8 +212,16 @@ describe('activityLog helpers (per-trip audit history)', () => {
       'Unchecked Amber Fort (Day 2)'
     );
     assert.equal(
+      describeProgressActivity('progressFlags', undefined, { kind: 'checked_stop', key: 'd2_s1', boolVal: true }, lookup, 'remove'),
+      'Unchecked Amber Fort (Day 2)'
+    );
+    assert.equal(
       describeProgressActivity('progressFlags', { kind: 'skipped_stop', key: 'cs_99', boolVal: true }, undefined, lookup, 'add'),
       'Skipped Nahargarh Sunset (Day 3)'
+    );
+    assert.equal(
+      describeProgressActivity('progressFlags', undefined, { kind: 'skipped_stop', key: 'cs_99', boolVal: true }, lookup, 'remove'),
+      'Restored Nahargarh Sunset (Day 3)'
     );
     assert.equal(
       describeProgressActivity('progressFlags', { kind: 'stop_order', key: '2' }, undefined, lookup, 'update'),
@@ -224,8 +232,16 @@ describe('activityLog helpers (per-trip audit history)', () => {
       'Packed "Power bank"'
     );
     assert.equal(
+      describeProgressActivity('progressFlags', undefined, { kind: 'checked_packing', key: 'cp_7', boolVal: true }, lookup, 'remove'),
+      'Unpacked "Power bank"'
+    );
+    assert.equal(
       describeProgressActivity('progressFlags', { kind: 'checked_day_item', key: 'd2_c1', boolVal: true }, undefined, lookup, 'add'),
       'Completed "Book elephant/jeep ride"'
+    );
+    assert.equal(
+      describeProgressActivity('progressFlags', undefined, { kind: 'checked_day_item', key: 'd2_c1', boolVal: true }, lookup, 'remove'),
+      'Unchecked "Book elephant/jeep ride"'
     );
     assert.equal(
       describeProgressActivity('progressFlags', { kind: 'stay_tier', key: 'st_jaipur', strVal: 'mid' }, undefined, lookup, 'update'),
