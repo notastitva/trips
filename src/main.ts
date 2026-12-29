@@ -101,6 +101,7 @@ import { sanitizePhoneForTel } from './core/format.ts';
 import { BalancesViewController } from './ui/balancesView.ts';
 import {
   buildBookingIconLabel,
+  buildBookingIconSvg,
   compressImageForAi,
   copyToClipboard,
   downloadFile,
@@ -1386,35 +1387,55 @@ import { TripWizardController } from './ui/tripWizard.ts';
   function renderBookingsTab(): void {
     if (!activeTrip || !progress) return;
 
-    // 1. Bookings table
-    const tbody = document.getElementById('bookings-table-body');
-    if (tbody) {
+    // 1. Bookings boarding-pass cards
+    const cardList = document.getElementById('bookings-card-list');
+    if (cardList) {
       const sorted = activeTrip.bookings
         .slice()
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.startTime || '').localeCompare(b.startTime || ''));
       if (!sorted.length) {
-        tbody.innerHTML =
-          '<tr><td colspan="4" class="muted-cell">No bookings added yet — tap <strong>Adapt Bookings</strong> to add flights, trains, stays, or permits.</td></tr>';
+        cardList.innerHTML =
+          '<div class="booking-empty-state">' +
+            '<p class="wallet-summary-empty m-0">No bookings added yet. Add flights, trains, stays, or permits to build your ticket pass view.</p>' +
+            '<button type="button" class="btn btn-sm btn-teal mt-xs no-print" data-app-action="adapt-trip">+ Add Booking</button>' +
+          '</div>';
       } else {
-        tbody.innerHTML = sorted
+        cardList.innerHTML = sorted
           .map((b) => {
             const route = b.from && b.to ? `${b.from} → ${b.to}` : b.destination || b.label;
-            const timing = [b.startTime && b.endTime ? `${b.startTime} – ${b.endTime}` : b.startTime || '', b.provider || '']
-              .filter(Boolean)
-              .join(' · ');
-            const notes = [b.pnr ? `Ref: ${b.pnr}` : '', b.baggageNote || '', b.transferNote || '', b.cost ? formatINR(b.cost) : '']
-              .filter(Boolean)
-              .join(' · ');
+            const timeRange = b.startTime && b.endTime ? `${b.startTime} – ${b.endTime}` : b.startTime || '';
+            const metaLine = [b.provider || '', b.baggageNote || '', b.transferNote || ''].filter(Boolean).join(' · ');
             const dateText = b.date
               ? formatShortDate(b.date) + (b.endDate && b.endDate !== b.date ? ` – ${formatShortDate(b.endDate)}` : '')
               : 'TBD';
+            const hasFooter = Boolean(b.pnr || b.cost || b.prepaid);
             return (
-              '<tr>' +
-                `<td data-cell="date"><span class="flight-leg-label">${escapeHtml(buildBookingIconLabel(b.type))}</span><br /><strong>${escapeHtml(dateText)}</strong></td>` +
-                `<td data-cell="route"><span class="route-code">${escapeHtml(route)}</span></td>` +
-                `<td class="tabular" data-cell="timing"><strong>${escapeHtml(b.label)}</strong>${timing ? `<br />${escapeHtml(timing)}` : ''}</td>` +
-                `<td data-cell="notes">${escapeHtml(notes || 'Confirmed')}</td>` +
-              '</tr>'
+              `<article class="booking-card" data-booking-type="${escapeHtml(b.type)}">` +
+                '<div class="booking-card-top">' +
+                  `<span class="booking-type-badge">${buildBookingIconSvg(b.type)}<span>${escapeHtml(buildBookingIconLabel(b.type))}</span></span>` +
+                  `<span class="booking-date tabular">${escapeHtml(dateText)}${timeRange ? ` · ${escapeHtml(timeRange)}` : ''}</span>` +
+                '</div>' +
+                '<div class="booking-card-body">' +
+                  `<div class="booking-route route-code">${escapeHtml(route)}</div>` +
+                  `<div class="booking-label">${escapeHtml(b.label)}</div>` +
+                  (metaLine ? `<div class="booking-meta">${escapeHtml(metaLine)}</div>` : '') +
+                '</div>' +
+                (hasFooter
+                  ? '<div class="booking-card-footer">' +
+                      (b.pnr
+                        ? `<button type="button" class="booking-pnr-btn" data-app-action="copy-text" data-copy-text="${escapeHtml(b.pnr)}" data-copy-label="PNR" aria-label="Copy booking reference ${escapeHtml(b.pnr)}">` +
+                            '<span class="booking-pnr-k">Ref</span>' +
+                            `<span class="booking-pnr-v">${escapeHtml(b.pnr)}</span>` +
+                            '<span class="booking-pnr-copy no-print">Copy</span>' +
+                          '</button>'
+                        : '<span></span>') +
+                      '<div class="booking-footer-right">' +
+                        (b.prepaid ? '<span class="booking-status-pill is-paid">Prepaid</span>' : '') +
+                        (b.cost ? `<span class="booking-cost tabular">${escapeHtml(formatINR(b.cost))}</span>` : '') +
+                      '</div>' +
+                    '</div>'
+                  : '') +
+              '</article>'
             );
           })
           .join('');
@@ -1657,6 +1678,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     const kpiAct = document.getElementById('kpi-actual');
     const heroCap = document.getElementById('hero-cap-display');
+    const kpiPerPerson = document.getElementById('kpi-per-person');
     const kpiBar = document.getElementById('kpi-bar-fill');
     const kpiEst = document.getElementById('kpi-estimated');
     const kpiBuf = document.getElementById('kpi-buffer');
@@ -1666,10 +1688,54 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     if (kpiAct) kpiAct.textContent = formatINR(actualTotal);
     if (heroCap) heroCap.textContent = formatINR(cap);
+    if (kpiPerPerson) {
+      const activeCount = activeTrip.travelers.filter((t) => !t.isFormer).length || activeTrip.travelers.length;
+      if (activeCount > 1 && actualTotal > 0) {
+        kpiPerPerson.textContent = `≈ ${formatINR(Math.round(actualTotal / activeCount))} / person`;
+        kpiPerPerson.classList.remove('is-hidden');
+      } else {
+        kpiPerPerson.classList.add('is-hidden');
+        kpiPerPerson.textContent = '';
+      }
+    }
     if (kpiBar) {
       kpiBar.style.width = `${pct}%`;
       kpiBar.classList.toggle('is-over', actualTotal > cap);
     }
+
+    const catStripWrap = document.getElementById('budget-category-strip-wrap');
+    const catStrip = document.getElementById('budget-category-strip');
+    const catLegend = document.getElementById('budget-category-strip-legend');
+    if (catStripWrap && catStrip && catLegend) {
+      const nonZero = activeTrip.spendCategories
+        .map((c) => {
+          const spent = expenses.filter((e) => e.category === c.id).reduce((s, e) => s + (e.amount || 0), 0);
+          return { ...c, spent, share: actualTotal > 0 ? (spent / actualTotal) * 100 : 0 };
+        })
+        .filter((c) => c.spent > 0)
+        .sort((a, b) => b.spent - a.spent);
+      if (nonZero.length && actualTotal > 0) {
+        catStripWrap.classList.remove('is-hidden');
+        catStrip.innerHTML = nonZero
+          .map(
+            (c) =>
+              `<span class="budget-cat-seg ${c.barClass || 'is-teal'}" style="width:${c.share.toFixed(1)}%" title="${escapeHtml(c.label)}: ${escapeHtml(formatINR(c.spent))} (${Math.round(c.share)}%)"></span>`
+          )
+          .join('');
+        catLegend.innerHTML = nonZero
+          .slice(0, 4)
+          .map(
+            (c) =>
+              `<span class="budget-cat-legend-item"><span class="budget-cat-dot ${c.barClass || 'is-teal'}" aria-hidden="true"></span>${escapeHtml(c.label)} <span class="tabular">${Math.round(c.share)}%</span></span>`
+          )
+          .join('');
+      } else {
+        catStripWrap.classList.add('is-hidden');
+        catStrip.innerHTML = '';
+        catLegend.innerHTML = '';
+      }
+    }
+
     if (kpiEst) kpiEst.textContent = formatINR(estTotal);
     if (kpiBuf) kpiBuf.textContent = formatINR(cap - actualTotal);
     if (kpiCash) kpiCash.textContent = formatINR(cashSpent + buffer);
@@ -1700,7 +1766,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           estimated: getStopsForDay(d.day).reduce((s, st) => s + (st.est || 0), 0),
           actual: expenses.filter((e) => e.day === d.day).reduce((s, e) => s + (e.amount || 0), 0),
         }));
-        chartBox.innerHTML = renderDailySpendChartSvg(bars);
+        chartBox.innerHTML = renderDailySpendChartSvg(bars, { activeDay: progress.activeDay });
       } else {
         chartCard.classList.add('is-hidden');
       }
@@ -3300,6 +3366,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
         balancesView.renderExpensesFeed();
         showToast('Discarded failed queued change.');
       }
+      return;
+    }
+    if (action === 'copy-text') {
+      const text = btn.getAttribute('data-copy-text') || '';
+      const label = btn.getAttribute('data-copy-label') || 'Text';
+      if (!text) return;
+      void copyToClipboard(text).then((ok) =>
+        showToast(ok ? `${label} copied: ${text}` : `Could not copy ${label.toLowerCase()}.`)
+      );
       return;
     }
     if ((action === 'copy-summary' || action === 'share-balances') && activeTrip) {

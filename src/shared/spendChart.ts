@@ -12,16 +12,20 @@ export interface DailySpendBar {
  * Generates an accessible, zero-dependency inline SVG bar chart comparing Estimated vs. Actual
  * spend across all days of a trip.
  */
-export function renderDailySpendChartSvg(bars: DailySpendBar[]): string {
+export function renderDailySpendChartSvg(
+  bars: DailySpendBar[],
+  options?: { activeDay?: number }
+): string {
   if (!bars.length) return '';
-  const width = Math.max(640, bars.length * 46);
+  const width = Math.max(360, bars.length * 48);
   const height = 186;
-  const padLeft = 48;
+  const padLeft = 44;
   const padRight = 14;
   const padTop = 18;
   const padBottom = 34;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
+  const activeDay = options?.activeDay;
 
   const maxVal = Math.max(
     5000,
@@ -47,18 +51,23 @@ export function renderDailySpendChartSvg(bars: DailySpendBar[]): string {
 
   const barEls = bars.map((b, idx) => {
     const cx = padLeft + colW * idx + colW / 2;
+    const colLeft = padLeft + colW * idx + 2;
     const estH = Math.max(0, (b.estimated / yMax) * plotH);
     const actH = Math.max(0, (b.actual / yMax) * plotH);
     const estY = padTop + plotH - estH;
     const actY = padTop + plotH - actH;
     const overBudget = b.actual > b.estimated && b.actual > 0;
+    const isActive = activeDay !== undefined && b.day === activeDay;
     const title = `Day ${b.day}: Est. ${formatINR(b.estimated)}, Actual ${formatINR(b.actual)}`;
     return (
       `<g>` +
         `<title>${escapeHtml(title)}</title>` +
+        (isActive
+          ? `<rect x="${colLeft.toFixed(1)}" y="${(padTop - 6).toFixed(1)}" width="${Math.max(8, colW - 4).toFixed(1)}" height="${(plotH + 26).toFixed(1)}" rx="6" class="spend-chart-active-col" />`
+          : '') +
         `<rect x="${(cx - barW - gap / 2).toFixed(1)}" y="${estY.toFixed(1)}" width="${barW.toFixed(1)}" height="${estH.toFixed(1)}" rx="3" class="spend-chart-est" />` +
         `<rect x="${(cx + gap / 2).toFixed(1)}" y="${actY.toFixed(1)}" width="${barW.toFixed(1)}" height="${actH.toFixed(1)}" rx="3" class="spend-chart-act${overBudget ? ' is-over' : ''}" />` +
-        `<text x="${cx.toFixed(1)}" y="${height - 12}" text-anchor="middle" class="spend-chart-label">${escapeHtml(b.label)}</text>` +
+        `<text x="${cx.toFixed(1)}" y="${height - 12}" text-anchor="middle" class="spend-chart-label${isActive ? ' is-active' : ''}">${escapeHtml(b.label)}</text>` +
       `</g>`
     );
   });

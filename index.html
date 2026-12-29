@@ -287,19 +287,7 @@
               <button type="button" class="btn btn-sm btn-teal" data-app-action="adapt-trip">Adapt Bookings</button>
             </div>
           </div>
-          <div class="table-scroll">
-            <table class="data-table flight-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Route / Place</th>
-                  <th>Booking &amp; Time</th>
-                  <th>Details</th>
-                </tr>
-              </thead>
-              <tbody id="bookings-table-body"></tbody>
-            </table>
-          </div>
+          <div class="booking-card-list" id="bookings-card-list"></div>
         </article>
 
         <!-- Tickets & Docs Vault (Local-only IndexedDB + Auto-Extraction) -->
@@ -407,6 +395,7 @@
               <div class="budget-hero-num tabular">
                 <span id="kpi-actual">₹0</span>
                 <span class="budget-hero-of">of <span id="hero-cap-display">₹50,000</span></span>
+                <span class="budget-per-person is-hidden" id="kpi-per-person"></span>
               </div>
             </div>
             <button type="button" class="btn btn-sm no-print" data-app-action="toggle-edit-cap">Edit Cap</button>
@@ -414,10 +403,23 @@
           <div class="budget-bar-track" aria-hidden="true">
             <div class="budget-bar-fill" id="kpi-bar-fill" style="width: 0%"></div>
           </div>
-          <div class="budget-hero-meta tabular">
-            <span>Planned est.: <strong id="kpi-estimated">₹0</strong></span>
-            <span>Remaining: <strong id="kpi-buffer">₹0</strong></span>
-            <span>Cash target: <strong id="cash-atm-recommend">₹0</strong></span>
+          <div class="budget-cat-strip-wrap is-hidden" id="budget-category-strip-wrap">
+            <div class="budget-cat-strip" id="budget-category-strip" role="img" aria-label="Spend by category"></div>
+            <div class="budget-cat-strip-legend" id="budget-category-strip-legend"></div>
+          </div>
+          <div class="budget-kpi-grid tabular">
+            <div class="budget-kpi-tile">
+              <span class="budget-kpi-tile-label">Planned Est.</span>
+              <strong id="kpi-estimated">₹0</strong>
+            </div>
+            <div class="budget-kpi-tile">
+              <span class="budget-kpi-tile-label">Remaining</span>
+              <strong id="kpi-buffer">₹0</strong>
+            </div>
+            <div class="budget-kpi-tile">
+              <span class="budget-kpi-tile-label">Cash Target</span>
+              <strong id="cash-atm-recommend">₹0</strong>
+            </div>
           </div>
           <div class="cap-edit-drawer collapsible-grid no-print" id="cap-edit-drawer" aria-hidden="true">
             <div class="collapsible-inner">
