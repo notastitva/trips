@@ -1036,8 +1036,8 @@ export class TripWizardController {
                       '</div>' +
                     '</div>' +
                     '<div class="wizard-booking-actions">' +
-                      `<button type="button" class="btn btn-sm" data-wiz-action="edit-booking" data-id="${escapeHtml(b.id)}" aria-label="Edit booking">Edit</button>` +
-                      `<button type="button" class="btn btn-sm" data-wiz-action="remove-booking" data-id="${escapeHtml(b.id)}" aria-label="Remove booking">×</button>` +
+                      `<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="edit-booking" data-id="${escapeHtml(b.id)}" aria-label="Edit booking">Edit</button>` +
+                      `<button type="button" class="btn btn-icon btn-ghost" data-wiz-action="remove-booking" data-id="${escapeHtml(b.id)}" aria-label="Remove booking">×</button>` +
                     '</div>' +
                   '</div>'
               )

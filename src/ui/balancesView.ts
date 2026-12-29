@@ -68,7 +68,7 @@ export class BalancesViewController {
         '<div class="balances-empty">' +
           `<p class="m-0">${msg}</p>` +
           (this.opts.openManageMembers
-            ? `<button type="button" class="btn btn-sm btn-teal mt-sm" data-bal-action="manage-members">${pendingCount > 0 ? 'Manage Pending Invites' : 'Invite by Email'}</button>`
+            ? `<button type="button" class="btn btn-sm btn-primary mt-sm" data-bal-action="manage-members">${pendingCount > 0 ? 'Manage Pending Invites' : 'Invite by Email'}</button>`
             : '') +
         '</div>';
       return;
@@ -105,7 +105,7 @@ export class BalancesViewController {
             (st) =>
               '<div class="settle-row">' +
                 `<span class="settle-text"><strong>${escapeHtml(st.fromName)}</strong> pays <strong>${escapeHtml(st.toName)}</strong> <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
-                '<button type="button" class="btn btn-sm btn-teal" data-bal-action="mark-settled" ' +
+                '<button type="button" class="btn btn-sm btn-primary" data-bal-action="mark-settled" ' +
                   `data-from="${escapeHtml(st.fromTravelerId)}" data-to="${escapeHtml(st.toTravelerId)}" data-amount="${st.amount}">` +
                   'Mark Settled' +
                 '</button>' +
@@ -131,7 +131,7 @@ export class BalancesViewController {
                   return (
                     '<div class="settled-history-row">' +
                       `<span>${escapeHtml(fromName)} → ${escapeHtml(toName)} · <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
-                      `<button type="button" class="btn btn-sm" data-bal-action="delete-settlement" data-id="${escapeHtml(st.id)}">Undo</button>` +
+                      `<button type="button" class="btn btn-sm btn-ghost" data-bal-action="delete-settlement" data-id="${escapeHtml(st.id)}">Undo</button>` +
                     '</div>'
                   );
                 })
@@ -199,8 +199,8 @@ export class BalancesViewController {
               '<div class="expense-feed-right">' +
                 `<span class="expense-feed-amt tabular">${escapeHtml(formatINR(exp.amount))}</span>` +
                 '<div class="expense-feed-actions">' +
-                  `<button type="button" class="btn btn-sm" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}">Edit</button>` +
-                  `<button type="button" class="btn btn-sm" data-bal-action="delete-expense" data-id="${escapeHtml(exp.id)}" aria-label="Delete ${escapeHtml(exp.title)}">×</button>` +
+                  `<button type="button" class="btn btn-sm btn-ghost" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}">Edit</button>` +
+                  `<button type="button" class="btn btn-icon btn-ghost" data-bal-action="delete-expense" data-id="${escapeHtml(exp.id)}" aria-label="Delete ${escapeHtml(exp.title)}">×</button>` +
                 '</div>' +
               '</div>' +
             '</div>'
@@ -447,8 +447,8 @@ export class BalancesViewController {
         : '<div class="wizard-error-bar mt-sm is-hidden" id="exp-live-error" role="alert"></div>') +
 
       '<div class="wizard-footer mt-md">' +
-        '<button type="button" class="btn btn-sm" data-exp-action="close">Cancel</button>' +
-        '<button type="button" class="btn btn-sm btn-teal" data-exp-action="save-expense">Save Expense</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-exp-action="close">Cancel</button>' +
+        '<button type="button" class="btn btn-sm btn-primary" data-exp-action="save-expense">Save Expense</button>' +
       '</div>';
   }
 

@@ -232,19 +232,20 @@ button {
   min-height: 44px;
   padding: 0 16px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   text-decoration: none;
+  cursor: pointer;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
 .btn:hover {
-  border-color: var(--border-strong);
+  border-color: var(--teal);
   background: var(--surface-warm);
 }
 
@@ -252,28 +253,43 @@ button {
   transform: translateY(1px);
 }
 
-.btn-primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--ink-inverse);
-}
-
-.btn-primary:hover {
-  background: var(--btn-primary-hover);
-  border-color: var(--btn-primary-hover);
-  color: var(--ink-inverse);
-}
-
+/* Primary action standardized on Teal (single brand CTA color) */
+.btn-primary,
 .btn-teal {
   background: var(--teal);
   border-color: var(--teal);
   color: var(--on-teal);
 }
 
+.btn-primary:hover,
 .btn-teal:hover {
   background: var(--teal-dark);
   border-color: var(--teal-dark);
   color: var(--on-teal);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.btn-ghost:hover {
+  background: var(--surface-soft);
+  border-color: transparent;
+  color: var(--ink);
+}
+
+.btn-danger-outline {
+  background: transparent;
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.btn-danger-outline:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .btn-climate {
@@ -298,10 +314,23 @@ button {
 }
 
 .btn-sm {
-  min-height: 40px;
+  min-height: 34px;
   padding: 0 12px;
+  gap: 6px;
   font-size: 13px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
+}
+
+.btn-icon {
+  min-width: 32px;
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  gap: 0;
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 1;
 }
 
 .btn:disabled {
@@ -1434,18 +1463,18 @@ button {
   cursor: not-allowed;
 }
 
-/* Section Cards for Tab 2 & Tab 3 */
+/* Section Cards for Tab 2, Tab 3 & Tab 4 */
 .section-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 20px;
-  margin-bottom: 20px;
+  padding: 18px;
+  margin-bottom: 16px;
 }
 
 @media (min-width: 768px) {
   .section-card {
-    padding: 24px 26px;
+    padding: 22px;
   }
 }
 
@@ -1588,9 +1617,9 @@ button {
 .text-input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 44px;
+  min-height: 42px;
   padding: 0 12px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   font-size: 14px;
@@ -1601,7 +1630,7 @@ button {
 .text-input:focus {
   outline: none;
   border-color: var(--teal);
-  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .text-input::placeholder {
@@ -3051,9 +3080,9 @@ button {
 }
 
 .form-select {
-  min-height: 44px;
+  min-height: 42px;
   padding: 0 12px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   font-family: inherit;
@@ -3064,7 +3093,7 @@ button {
 .form-select:focus {
   outline: none;
   border-color: var(--teal);
-  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .add-stop-actions {
@@ -5584,7 +5613,7 @@ html[data-theme="dark"] .tools-popover {
 
 /* ---------- Region Accent Stripes on Day Headers ---------- */
 .day-header-card.is-region-goa {
-  border-left: 4px solid #0d9488;
+  border-left: 4px solid var(--teal);
 }
 
 .day-header-card.is-region-lakshadweep {
@@ -6032,11 +6061,15 @@ html[data-theme="dark"] .tools-popover {
   body.print-cheatsheet-mode #print-recap-keepsake,
   body.print-cheatsheet-mode .packing-card,
   body.print-cheatsheet-mode .protocol-card,
-  body.print-cheatsheet-mode #doc-vault-card {
+  body.print-cheatsheet-mode #doc-vault-card,
+  body.print-cheatsheet-mode #bookings-subtab-checklist,
+  body.print-cheatsheet-mode #bookings-subtab-rules,
+  body.print-cheatsheet-mode .bookings-subtabs-bar {
     display: none !important;
   }
 
-  body.print-cheatsheet-mode #panel-logistics {
+  body.print-cheatsheet-mode #panel-logistics,
+  body.print-cheatsheet-mode #bookings-subtab-passes {
     display: block !important;
   }
 
@@ -6451,18 +6484,21 @@ html[data-theme="dark"] .tools-popover {
 }
 
 .phase-tab-btn {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 38px;
-  padding: 6px 8px;
+  min-height: 34px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
+  text-align: center;
   cursor: pointer;
   transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
@@ -6654,17 +6690,9 @@ html[data-theme="dark"] .welcome-hero {
   margin-bottom: 30px;
 }
 
-.welcome-cta {
-  padding: 12px 22px;
-  font-size: 15px;
-  font-weight: 600;
-  border-radius: 12px;
-}
-
+.welcome-cta,
 .welcome-cta-secondary {
-  padding: 12px 20px;
-  font-size: 15px;
-  border-radius: 12px;
+  min-width: 170px;
 }
 
 .welcome-feature-grid {
@@ -7735,14 +7763,6 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   display: none;
 }
 
-.phase-tab-btn {
-  flex: 1 1 auto;
-  white-space: nowrap;
-  text-align: center;
-  padding: 7px 10px;
-  font-size: 12.5px;
-}
-
 /* Day Card & Compact Expandable Stop Rows */
 .day-card {
   position: relative;
@@ -8790,11 +8810,11 @@ html[data-theme="dark"] .conflicts-banner {
 .group-subtabs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  padding: 4px;
+  gap: 4px;
+  padding: 3px;
   margin-bottom: 14px;
-  border-radius: 12px;
-  background: var(--surface-alt, rgba(0, 0, 0, 0.04));
+  border-radius: 11px;
+  background: var(--surface-soft);
   border: 1px solid var(--border);
 }
 
@@ -8802,10 +8822,6 @@ html[data-theme="dark"] .conflicts-banner {
   .group-subtabs {
     grid-template-columns: repeat(2, 1fr);
   }
-}
-
-html[data-theme="dark"] .group-subtabs {
-  background: rgba(255, 255, 255, 0.04);
 }
 
 .group-subtab-btn {
@@ -8819,7 +8835,7 @@ html[data-theme="dark"] .group-subtabs {
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -8827,8 +8843,8 @@ html[data-theme="dark"] .group-subtabs {
 
 .group-subtab-btn.is-active {
   background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
 }
 
 .group-subtab-panel {
@@ -8840,10 +8856,17 @@ html[data-theme="dark"] .group-subtabs {
 }
 
 .group-card {
-  padding: 14px 16px;
-  border-radius: 14px;
+  padding: 18px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--surface);
+}
+
+@media (min-width: 768px) {
+  .group-card {
+    padding: 22px;
+  }
 }
 
 .role-matrix {
@@ -8900,7 +8923,7 @@ html[data-theme="dark"] .role-pill-member {
   padding-left: 16px;
   font-size: 0.82rem;
   line-height: 1.45;
-  color: var(--text);
+  color: var(--ink);
 }
 
 .conflict-card {
@@ -8969,7 +8992,7 @@ html[data-theme="dark"] .conflict-card {
 .offline-import-preview {
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px dashed #0d9488;
+  border: 1px dashed var(--teal);
   background: rgba(13, 148, 136, 0.05);
 }
 
@@ -8990,13 +9013,9 @@ html[data-theme="dark"] .conflict-card {
   border-radius: 999px;
   border: 1px solid rgba(13, 148, 136, 0.35);
   background: rgba(13, 148, 136, 0.08);
-  color: #0f766e;
+  color: var(--teal-dark);
   font-size: 0.78rem;
   font-weight: 600;
-}
-
-html[data-theme="dark"] .group-trip-context {
-  color: #5eead4;
 }
 
 .history-filter-row {
@@ -9006,20 +9025,30 @@ html[data-theme="dark"] .group-trip-context {
 }
 
 .history-filter-btn {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.history-filter-btn:hover {
+  border-color: var(--teal);
+  color: var(--ink);
 }
 
 .history-filter-btn.is-active {
-  background: #0d9488;
-  border-color: #0d9488;
-  color: #fff;
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--on-teal);
 }
 
 .history-row {
@@ -9043,7 +9072,7 @@ html[data-theme="dark"] .group-trip-context {
 .history-row-title {
   font-size: 0.86rem;
   line-height: 1.35;
-  color: var(--text);
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 
@@ -9136,7 +9165,7 @@ html[data-theme="dark"] .history-cat-pill.cat-plan {
   font-size: 0.7rem;
   font-weight: 700;
   background: rgba(13, 148, 136, 0.14);
-  color: #0f766e;
+  color: var(--teal-dark);
   margin-top: 1px;
 }
 
@@ -9186,15 +9215,15 @@ html[data-theme="dark"] .history-actor-avatar {
   padding: 11px 13px;
   border-radius: 12px;
   border: 1px solid var(--border);
-  background: var(--surface, var(--card));
-  color: var(--text);
+  background: var(--surface);
+  color: var(--ink);
   text-align: left;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .share-export-item:hover:not(:disabled) {
-  border-color: #0d9488;
+  border-color: var(--teal);
 }
 
 .share-export-item:disabled {
@@ -9295,7 +9324,7 @@ html[data-theme="dark"] .budget-sync-pill.is-error {
   border-radius: 999px;
   border: 1px solid var(--border);
   background: transparent;
-  color: var(--text);
+  color: var(--ink);
   font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
@@ -9303,7 +9332,7 @@ html[data-theme="dark"] .budget-sync-pill.is-error {
 }
 
 .quick-split-pill:hover {
-  border-color: #0d9488;
+  border-color: var(--teal);
   background: rgba(13, 148, 136, 0.08);
 }
 
@@ -9749,4 +9778,251 @@ html[data-theme="dark"] .invite-email-warn {
   }
 }
 
+/* ---------- Canonical UI Guidelines System (UI_GUIDELINES.md) ---------- */
 
+/* 1. Standard 18x18 Checkbox (all non-timeline checkboxes) */
+.ui-check input[type="checkbox"],
+.check-row input[type="checkbox"],
+.print-opt-row input[type="checkbox"],
+.ai-wallet-row-check input[type="checkbox"],
+.ai-wallet-checklist-opt input[type="checkbox"],
+.wizard-inline-check input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: 1px 0 0;
+  padding: 0;
+  border-radius: 5px;
+  border: 1.75px solid var(--border-strong);
+  background: var(--surface);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ui-check input[type="checkbox"]:hover:not(:disabled),
+.check-row input[type="checkbox"]:hover:not(:disabled),
+.print-opt-row input[type="checkbox"]:hover:not(:disabled),
+.ai-wallet-row-check input[type="checkbox"]:hover:not(:disabled),
+.ai-wallet-checklist-opt input[type="checkbox"]:hover:not(:disabled),
+.wizard-inline-check input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--teal);
+}
+
+.ui-check input[type="checkbox"]:checked,
+.check-row input[type="checkbox"]:checked,
+.print-opt-row input[type="checkbox"]:checked,
+.ai-wallet-row-check input[type="checkbox"]:checked,
+.ai-wallet-checklist-opt input[type="checkbox"]:checked,
+.wizard-inline-check input[type="checkbox"]:checked {
+  background: var(--teal);
+  border-color: var(--teal);
+}
+
+.ui-check input[type="checkbox"]:checked::after,
+.check-row input[type="checkbox"]:checked::after,
+.print-opt-row input[type="checkbox"]:checked::after,
+.ai-wallet-row-check input[type="checkbox"]:checked::after,
+.ai-wallet-checklist-opt input[type="checkbox"]:checked::after,
+.wizard-inline-check input[type="checkbox"]:checked::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--on-teal);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-0.5px, -0.5px);
+}
+
+.ui-check input[type="checkbox"]:focus-visible,
+.check-row input[type="checkbox"]:focus-visible,
+.print-opt-row input[type="checkbox"]:focus-visible,
+.ai-wallet-row-check input[type="checkbox"]:focus-visible,
+.ai-wallet-checklist-opt input[type="checkbox"]:focus-visible,
+.wizard-inline-check input[type="checkbox"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* 2. Canonical Segmented Controls & Bookings Sub-Tabs */
+.segmented-bar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 16px;
+  border-radius: 11px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.segmented-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.segmented-btn:hover {
+  color: var(--ink);
+}
+
+.segmented-btn.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+}
+
+.segmented-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.bookings-subtab-panel {
+  display: none;
+}
+
+.bookings-subtab-panel.is-active {
+  display: block;
+}
+
+/* 3. Canonical Filter Chip */
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.filter-chip:hover {
+  border-color: var(--teal);
+  color: var(--ink);
+}
+
+.filter-chip.is-active {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--on-teal);
+}
+
+/* 4. Budget Hero Actions */
+.budget-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 440px) {
+  .budget-hero-top {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+/* 5. Group Disclosures (Join code, Trip Details & Permissions) */
+.group-disclosure {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 14px;
+}
+
+.group-disclosure-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+
+.group-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.group-disclosure-summary:hover {
+  color: var(--ink);
+}
+
+.group-disclosure-summary::before {
+  content: "▸";
+  font-size: 11px;
+  color: var(--teal-dark);
+  transition: transform 0.15s ease;
+}
+
+.group-disclosure[open] > .group-disclosure-summary::before {
+  transform: rotate(90deg);
+}
+
+.group-disclosure-card > .group-disclosure-summary {
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.group-disclosure-section {
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.group-disclosure-section:first-of-type {
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 0;
+}
+
+.protocol-body-open {
+  padding: 4px 0 0;
+}
+
+/* 6. Uniform icon-only button refinement inside dense rows */
+.expense-feed-actions .btn-icon,
+.wizard-booking-actions .btn-icon {
+  color: var(--muted);
+}
+
+.expense-feed-actions .btn-icon:hover,
+.wizard-booking-actions .btn-icon:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}

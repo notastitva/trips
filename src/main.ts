@@ -176,6 +176,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let latestCloudStatus: CloudSyncStatus | null = null;
   let pendingRemoveMemberUid = '';
   let pendingTransferOwnerUid = '';
+  let bookingsSubTab: 'passes' | 'checklist' | 'rules' = 'passes';
   let groupSubTab: 'members' | 'conflicts' | 'history' | 'offline' = 'members';
   let historyFilter: 'all' | ActivityCategory = 'all';
   let groupPanelOpenWithoutTrip = false;
@@ -206,6 +207,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     pendingTransferOwnerUid = '';
     pendingOfflineImportBundle = null;
     groupPanelOpenWithoutTrip = false;
+    bookingsSubTab = 'passes';
     groupSubTab = 'members';
     historyFilter = 'all';
     cloudTripSummaries = [];
@@ -496,6 +498,17 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (!Array.isArray(orderList) || !orderList.length) return combined;
     const pos = new Map(orderList.map((id, idx) => [id, idx]));
     return combined.slice().sort((a, b) => (pos.get(a.id) ?? 9999) - (pos.get(b.id) ?? 9999));
+  }
+
+  function switchBookingsSubTab(subtab: 'passes' | 'checklist' | 'rules'): void {
+    bookingsSubTab = subtab;
+    document.querySelectorAll('.bookings-subtab-panel').forEach((p) => p.classList.remove('is-active'));
+    document.getElementById(`bookings-subtab-${subtab}`)?.classList.add('is-active');
+    document.querySelectorAll('[data-app-action="switch-bookings-subtab"]').forEach((btn) => {
+      const isAct = btn.getAttribute('data-subtab') === subtab;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
   }
 
   function switchGroupSubTab(subtab: 'members' | 'conflicts' | 'history' | 'offline'): void {
@@ -1102,6 +1115,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
       btn.classList.toggle('is-active', isAct);
       btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
     });
+    if (tab === 'logistics') {
+      switchBookingsSubTab(bookingsSubTab);
+    }
     if (tab === 'group') {
       switchGroupSubTab(groupSubTab);
       void ensureCloudSync().then(() => {
@@ -2193,6 +2209,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const travelersSection = document.getElementById('cloud-travelers-section');
     const travelersRoot = document.getElementById('cloud-travelers-root');
     if (travelersSection) travelersSection.classList.toggle('is-hidden', !activeTrip);
+    const tripDetailsDisclosure = document.getElementById('trip-details-disclosure') as HTMLDetailsElement | null;
+    if (tripDetailsDisclosure && activeTrip?.travelers.some((t) => t.isFormer)) {
+      tripDetailsDisclosure.open = true;
+    }
     const leaveBtn = document.getElementById('btn-cloud-leave-space');
     const invitesSection = document.getElementById('cloud-invites-section');
     const invitesList = document.getElementById('cloud-invites-list');
@@ -2836,7 +2856,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
                 `<span class="invite-sub-line"><span>${escapeHtml(niceSub)} · ${escapeHtml(when)}</span></span>` +
               '</div>' +
               (isFailed
-                ? `<div class="outbox-row-actions"><button type="button" class="btn btn-sm btn-danger" data-app-action="discard-outbox-op" data-op-id="${escapeHtml(op.opId)}">Discard</button></div>`
+                ? `<div class="outbox-row-actions"><button type="button" class="btn btn-sm btn-danger-outline" data-app-action="discard-outbox-op" data-op-id="${escapeHtml(op.opId)}">Discard</button></div>`
                 : '') +
             '</div>'
           );
@@ -2867,15 +2887,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
   }
 
   async function refreshQrDisplay(): Promise<void> {
+    const qrSection = document.getElementById('trip-qr-section');
     const qrBox = document.getElementById('sync-qr-svg-box');
     const qrCaption = document.getElementById('sync-qr-caption');
     if (!qrBox || !qrCaption) return;
     const code = cloudSync?.getCurrentTripCode() || '';
     if (!code) {
+      qrSection?.classList.add('is-hidden');
       qrBox.innerHTML = '';
       qrCaption.textContent = '';
       return;
     }
+    qrSection?.classList.remove('is-hidden');
     const { generateQrSvg } = await import('./qrSync.ts');
     const inviteUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
     const res = await generateQrSvg(
@@ -3112,6 +3135,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (action === 'switch-tab') {
       const tab = btn.getAttribute('data-tab') as 'itinerary' | 'logistics' | 'budget' | 'group';
       if (tab) switchTab(tab);
+      return;
+    }
+    if (action === 'switch-bookings-subtab') {
+      const sub = btn.getAttribute('data-subtab') as 'passes' | 'checklist' | 'rules' | null;
+      if (sub) switchBookingsSubTab(sub);
       return;
     }
     if (action === 'switch-group-subtab') {

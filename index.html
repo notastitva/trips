@@ -78,7 +78,7 @@
         <div class="header-actions no-print">
           <button
             type="button"
-            class="btn btn-teal btn-sm"
+            class="btn btn-primary btn-sm"
             id="btn-cloud-sync"
             data-app-action="open-sync-sheet"
             title="Collaborate live with your group or back up"
@@ -121,7 +121,7 @@
                   <span id="tools-account-email">Sign in with Google to unlock trips</span>
                 </div>
                 <div class="tools-account-actions">
-                  <button type="button" class="btn btn-sm btn-teal w-full" id="btn-tools-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
+                  <button type="button" class="btn btn-sm btn-primary w-full" id="btn-tools-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
                   <button type="button" class="btn btn-sm is-hidden" id="btn-tools-switch-account" data-app-action="cloud-switch-account">Switch</button>
                   <button type="button" class="btn btn-sm is-hidden" id="btn-tools-sign-out" data-app-action="cloud-sign-out">Sign Out</button>
                 </div>
@@ -173,7 +173,7 @@
     <!-- Incoming Trip Invitations Banner (visible across tabs when signed in with pending invites) -->
     <div class="incoming-invite-banner is-hidden no-print" id="global-incoming-invite-banner" role="status" aria-live="polite">
       <div id="global-incoming-invite-text"></div>
-      <button type="button" class="btn btn-sm btn-teal" data-app-action="open-incoming-invites">View Invites</button>
+      <button type="button" class="btn btn-sm btn-primary" data-app-action="open-incoming-invites">View Invites</button>
     </div>
 
     <!-- Owner Pending Conflicts / Review Banner -->
@@ -198,7 +198,7 @@
         <div id="welcome-incoming-list" class="member-list"></div>
       </div>
       <div class="welcome-hero-actions">
-        <button type="button" class="btn btn-teal welcome-cta" id="welcome-plan-cta" data-app-action="open-wizard">Sign in with Google &amp; Plan Trip</button>
+        <button type="button" class="btn btn-primary welcome-cta" id="welcome-plan-cta" data-app-action="open-wizard">Sign in with Google &amp; Plan Trip</button>
         <button type="button" class="btn welcome-cta-secondary" data-app-action="open-wizard-text">Paste Text Itinerary</button>
         <button type="button" class="btn welcome-cta-secondary" data-app-action="open-sync-sheet">Join with Invite Code</button>
       </div>
@@ -278,110 +278,117 @@
 
       <!-- ==================== TAB 2: BOOKINGS ==================== -->
       <section id="panel-logistics" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-logistics">
-        <article class="section-card">
-          <div class="wallet-head-row">
-            <div class="section-head">
-              <h2 class="section-title">Bookings &amp; Transit</h2>
-              <p class="section-subtitle">Flights, trains, stays, boats &amp; permits across every leg</p>
-            </div>
-            <div class="wallet-top-actions no-print">
-              <button type="button" class="btn btn-sm btn-teal" data-app-action="adapt-trip">Adapt Bookings</button>
-            </div>
-          </div>
-          <div class="booking-card-list" id="bookings-card-list"></div>
-        </article>
+        <div class="segmented-bar bookings-subtabs-bar no-print" role="tablist" aria-label="Bookings sections">
+          <button type="button" role="tab" id="bookings-subtab-btn-passes" aria-selected="true" aria-controls="bookings-subtab-passes" class="segmented-btn is-active" data-app-action="switch-bookings-subtab" data-subtab="passes">Passes</button>
+          <button type="button" role="tab" id="bookings-subtab-btn-checklist" aria-selected="false" aria-controls="bookings-subtab-checklist" class="segmented-btn" data-app-action="switch-bookings-subtab" data-subtab="checklist">Checklist</button>
+          <button type="button" role="tab" id="bookings-subtab-btn-rules" aria-selected="false" aria-controls="bookings-subtab-rules" class="segmented-btn" data-app-action="switch-bookings-subtab" data-subtab="rules">Rules</button>
+        </div>
 
-        <!-- Tickets & Docs Vault (Local-only IndexedDB + Auto-Extraction) -->
-        <article class="section-card print-wallet-card" id="wallet-section-card">
-          <div class="wallet-head-row">
-            <div class="section-head">
-              <h2 class="section-title">Tickets &amp; Documents</h2>
-              <p class="section-subtitle">Saved privately on this phone only — extracted PNRs &amp; contacts sync to your group</p>
-            </div>
-            <div class="wallet-top-actions no-print">
-              <label class="btn btn-sm btn-teal" for="vault-file-input">+ Upload Ticket</label>
-              <input type="file" id="vault-file-input" accept="image/jpeg,image/png,image/webp,application/pdf" class="sr-only" />
-            </div>
-          </div>
-
-          <p class="ai-status-msg" id="ai-wallet-scan-status" role="status" aria-live="polite"></p>
-          <div class="ai-result-card" id="ai-wallet-scan-review" aria-live="polite">
-            <div class="ai-result-head">
-              <h3 class="ai-result-title" id="ai-wallet-review-title">Detected Booking Details</h3>
-              <button type="button" class="btn btn-sm" data-app-action="dismiss-ai-wallet-scan">Dismiss</button>
-            </div>
-            <p class="ai-confidence-note" id="ai-wallet-review-summary"></p>
-            <div class="ai-wallet-review-list" id="ai-wallet-review-list"></div>
-            <div class="add-stop-actions mt-md">
-              <button type="button" class="btn btn-sm btn-teal" data-app-action="apply-ai-wallet-scan">Save &amp; Sync</button>
-              <button type="button" class="btn btn-sm" data-app-action="dismiss-ai-wallet-scan">Skip</button>
-            </div>
-          </div>
-
-          <p class="wallet-summary-empty" id="wallet-empty-state">No tickets or booking details saved yet. Upload a PDF/photo or tap below to enter PNRs manually.</p>
-          <div id="wallet-summary-list" class="wallet-summary-list"></div>
-
-          <div class="vault-section no-print is-empty" id="doc-vault-card">
-            <div class="vault-section-head">
-              <span class="vault-section-label">Saved on This Device</span>
-              <span class="vault-section-count" id="doc-vault-count">0 files</span>
-            </div>
-            <div class="vault-list" id="doc-vault-list"></div>
-          </div>
-
-          <div class="wallet-manual-wrap no-print">
-            <button type="button" class="inline-disclosure-btn" data-app-action="toggle-wallet-edit" aria-expanded="false" aria-controls="wallet-manual-drawer">
-              <span>Edit booking references manually</span>
-            </button>
-            <div class="collapsible-grid" id="wallet-manual-drawer" aria-hidden="true">
-              <div class="collapsible-inner">
-                <div class="wallet-grid mt-sm" id="wallet-grid"></div>
-                <div class="wallet-grid mt-sm" id="emergency-wallet-grid"></div>
+        <!-- Sub-Tab 1: Passes (Bookings & Tickets) -->
+        <div id="bookings-subtab-passes" class="bookings-subtab-panel is-active" role="tabpanel" aria-labelledby="bookings-subtab-btn-passes">
+          <article class="section-card">
+            <div class="wallet-head-row">
+              <div class="section-head">
+                <h2 class="section-title">Bookings &amp; Transit</h2>
+                <p class="section-subtitle">Flights, trains, stays, boats &amp; permits across every leg</p>
+              </div>
+              <div class="wallet-top-actions no-print">
+                <button type="button" class="btn btn-sm" data-app-action="adapt-trip">Edit Bookings</button>
               </div>
             </div>
-          </div>
-        </article>
+            <div class="booking-card-list" id="bookings-card-list"></div>
+          </article>
 
-        <!-- Dynamic Phased Trip Checklist -->
-        <article class="section-card checklist-hub-card no-print" id="unified-checklist-card">
-          <div class="wallet-head-row checklist-hub-head">
-            <div class="section-head">
-              <h2 class="section-title">Trip Checklist</h2>
-              <p class="section-subtitle" id="phase-checklist-subtitle">Bookings, permits &amp; packing</p>
-            </div>
-            <span class="packing-count-pill tabular" id="total-checklist-badge">0/0</span>
-          </div>
-          <div class="packing-progress-track checklist-hub-progress" aria-hidden="true">
-            <div class="packing-progress-fill" id="checklist-bar-fill"></div>
-          </div>
-          <div class="phase-tabs" role="tablist" aria-label="Checklist phase" id="phase-checklist-tabs"></div>
-          <p class="phase-milestone-note is-hidden" id="pre-trip-milestone-line"></p>
-          <div id="phase-checklist-body" class="phase-checklist-body"></div>
-          <form class="packing-add-form" data-add-packing-form novalidate>
-            <label for="packing-add-input" class="sr-only">Add custom checklist item</label>
-            <input type="text" id="packing-add-input" class="text-input" placeholder="Add an item…" maxlength="120" />
-            <button type="submit" class="btn btn-sm btn-teal">Add</button>
-          </form>
-          <p class="wizard-field-error is-hidden" id="packing-add-error" role="alert"></p>
-        </article>
-
-        <!-- Dynamic Rules & Weather Backup -->
-        <article class="section-card protocol-card no-print">
-          <button type="button" class="protocol-toggle-btn" data-app-action="toggle-accordion" data-target="protocol-body" aria-expanded="false" aria-controls="protocol-body">
-            <span>Important Rules &amp; Weather Backup</span>
-            <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="protocol-body collapsible-grid" id="protocol-body" aria-hidden="true">
-            <div class="collapsible-inner">
-              <div class="protocol-body-pad">
-                <div class="rules-grid" id="rules-grid-root"></div>
-                <p class="mt-md m-0" id="weather-backup-note" style="font-size:13px;color:var(--muted);"></p>
+          <!-- Tickets & Docs Vault (Local-only IndexedDB + Auto-Extraction) -->
+          <article class="section-card print-wallet-card" id="wallet-section-card">
+            <div class="wallet-head-row">
+              <div class="section-head">
+                <h2 class="section-title">Tickets &amp; Documents</h2>
+                <p class="section-subtitle">Saved privately on this phone only — extracted PNRs &amp; contacts sync to your group</p>
+              </div>
+              <div class="wallet-top-actions no-print">
+                <label class="btn btn-sm btn-primary" for="vault-file-input">+ Upload Ticket</label>
+                <input type="file" id="vault-file-input" accept="image/jpeg,image/png,image/webp,application/pdf" class="sr-only" />
               </div>
             </div>
-          </div>
-        </article>
+
+            <p class="ai-status-msg" id="ai-wallet-scan-status" role="status" aria-live="polite"></p>
+            <div class="ai-result-card" id="ai-wallet-scan-review" aria-live="polite">
+              <div class="ai-result-head">
+                <h3 class="ai-result-title" id="ai-wallet-review-title">Detected Booking Details</h3>
+                <button type="button" class="btn btn-sm btn-ghost" data-app-action="dismiss-ai-wallet-scan">Dismiss</button>
+              </div>
+              <p class="ai-confidence-note" id="ai-wallet-review-summary"></p>
+              <div class="ai-wallet-review-list" id="ai-wallet-review-list"></div>
+              <div class="add-stop-actions mt-md">
+                <button type="button" class="btn btn-sm btn-ghost" data-app-action="dismiss-ai-wallet-scan">Skip</button>
+                <button type="button" class="btn btn-sm btn-primary" data-app-action="apply-ai-wallet-scan">Save &amp; Sync</button>
+              </div>
+            </div>
+
+            <p class="wallet-summary-empty" id="wallet-empty-state">No tickets or booking details saved yet. Upload a PDF/photo or tap below to enter PNRs manually.</p>
+            <div id="wallet-summary-list" class="wallet-summary-list"></div>
+
+            <div class="vault-section no-print is-empty" id="doc-vault-card">
+              <div class="vault-section-head">
+                <span class="vault-section-label">Saved on This Device</span>
+                <span class="vault-section-count" id="doc-vault-count">0 files</span>
+              </div>
+              <div class="vault-list" id="doc-vault-list"></div>
+            </div>
+
+            <div class="wallet-manual-wrap no-print">
+              <button type="button" class="inline-disclosure-btn" data-app-action="toggle-wallet-edit" aria-expanded="false" aria-controls="wallet-manual-drawer">
+                <span>Edit booking references manually</span>
+              </button>
+              <div class="collapsible-grid" id="wallet-manual-drawer" aria-hidden="true">
+                <div class="collapsible-inner">
+                  <div class="wallet-grid mt-sm" id="wallet-grid"></div>
+                  <div class="wallet-grid mt-sm" id="emergency-wallet-grid"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Sub-Tab 2: Checklist -->
+        <div id="bookings-subtab-checklist" class="bookings-subtab-panel no-print" role="tabpanel" aria-labelledby="bookings-subtab-btn-checklist">
+          <article class="section-card checklist-hub-card" id="unified-checklist-card">
+            <div class="wallet-head-row checklist-hub-head">
+              <div class="section-head">
+                <h2 class="section-title">Trip Checklist</h2>
+                <p class="section-subtitle" id="phase-checklist-subtitle">Bookings, permits &amp; packing</p>
+              </div>
+              <span class="packing-count-pill tabular" id="total-checklist-badge">0/0</span>
+            </div>
+            <div class="packing-progress-track checklist-hub-progress" aria-hidden="true">
+              <div class="packing-progress-fill" id="checklist-bar-fill"></div>
+            </div>
+            <div class="phase-tabs" role="tablist" aria-label="Checklist phase" id="phase-checklist-tabs"></div>
+            <p class="phase-milestone-note is-hidden" id="pre-trip-milestone-line"></p>
+            <div id="phase-checklist-body" class="phase-checklist-body"></div>
+            <form class="packing-add-form" data-add-packing-form novalidate>
+              <label for="packing-add-input" class="sr-only">Add custom checklist item</label>
+              <input type="text" id="packing-add-input" class="text-input" placeholder="Add an item…" maxlength="120" />
+              <button type="submit" class="btn btn-sm btn-primary">Add</button>
+            </form>
+            <p class="wizard-field-error is-hidden" id="packing-add-error" role="alert"></p>
+          </article>
+        </div>
+
+        <!-- Sub-Tab 3: Rules & Weather Backup (clean open card) -->
+        <div id="bookings-subtab-rules" class="bookings-subtab-panel no-print" role="tabpanel" aria-labelledby="bookings-subtab-btn-rules">
+          <article class="section-card protocol-card">
+            <div class="section-head">
+              <h2 class="section-title">Important Rules &amp; Weather Backup</h2>
+              <p class="section-subtitle">Key permits, local guidelines &amp; rain-day fallback plan</p>
+            </div>
+            <div class="protocol-body-open">
+              <div class="rules-grid" id="rules-grid-root"></div>
+              <p class="mt-md m-0" id="weather-backup-note" style="font-size:13px;color:var(--muted);"></p>
+            </div>
+          </article>
+        </div>
       </section>
 
       <!-- ==================== TAB 3: BUDGET & WHO PAID WHAT ==================== -->
@@ -399,7 +406,10 @@
                 <span class="budget-per-person is-hidden" id="kpi-per-person"></span>
               </div>
             </div>
-            <button type="button" class="btn btn-sm no-print" data-app-action="toggle-edit-cap">Edit Cap</button>
+            <div class="budget-hero-actions no-print">
+              <button type="button" class="btn btn-sm btn-ghost" data-app-action="toggle-edit-cap">Edit Cap</button>
+              <button type="button" class="btn btn-sm btn-primary" data-app-action="open-expense-modal">+ Log Expense</button>
+            </div>
           </div>
           <div class="budget-bar-track" aria-hidden="true">
             <div class="budget-bar-fill" id="kpi-bar-fill" style="width: 0%"></div>
@@ -431,36 +441,30 @@
                     <span class="actual-prefix" aria-hidden="true">₹</span>
                     <input type="text" inputmode="numeric" id="budget-cap-input" class="actual-input tabular" style="width:100%;text-align:left;" />
                   </div>
-                  <button type="button" class="btn btn-sm btn-teal" data-app-action="save-budget-cap">Save</button>
-                  <button type="button" class="btn btn-sm" data-app-action="toggle-edit-cap">Cancel</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-app-action="toggle-edit-cap">Cancel</button>
+                  <button type="button" class="btn btn-sm btn-primary" data-app-action="save-budget-cap">Save</button>
                 </div>
               </div>
             </div>
           </div>
         </article>
 
-        <!-- Quick Log Expense -->
+        <!-- Who Paid What & Settle Up -->
+        <article class="section-card" id="balances-card-root"></article>
+
+        <!-- Quick Add Expense (Single Clean Row) -->
         <article class="section-card no-print">
-          <div class="wallet-head-row" style="margin-bottom:8px;">
-            <div class="section-head">
-              <h2 class="section-title">Log Expense</h2>
-              <p class="section-subtitle" id="quick-payer-hint">Defaults to paid by you, split equally</p>
-            </div>
-            <button type="button" class="btn btn-sm" data-app-action="open-expense-modal">Split Options…</button>
+          <div class="section-head" style="margin-bottom:8px;">
+            <h2 class="section-title">Quick Add</h2>
+            <p class="section-subtitle" id="quick-payer-hint">Type a note or attach a receipt — use + Log Expense above for custom splits</p>
           </div>
           <form id="ai-expense-form" data-ai-expense-form novalidate>
             <div class="quick-expense-row">
               <label for="ai-expense-note" class="sr-only">Expense note</label>
-              <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="e.g., Dinner 3400 UPI paid by Rohan for Priya" />
+              <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="e.g., Dinner 3400 UPI paid by Rohan" />
               <label class="btn btn-sm" for="ai-receipt-input" title="Attach receipt photo">Receipt</label>
               <input type="file" id="ai-receipt-input" accept="image/jpeg,image/png,image/webp" class="sr-only" />
-              <button type="submit" class="btn btn-sm btn-teal">Add</button>
-            </div>
-            <div class="quick-split-pills" role="group" aria-label="Quick open split mode">
-              <span class="quick-split-label">Split as:</span>
-              <button type="button" class="quick-split-pill" data-app-action="open-expense-modal" data-split-mode="equal">Equal</button>
-              <button type="button" class="quick-split-pill" data-app-action="open-expense-modal" data-split-mode="exact">Unequal ₹</button>
-              <button type="button" class="quick-split-pill" data-app-action="open-expense-modal" data-split-mode="shares">Shares</button>
+              <button type="submit" class="btn btn-sm">Add</button>
             </div>
             <div class="ai-file-meta" id="ai-receipt-meta">
               <span id="ai-receipt-name"></span>
@@ -469,13 +473,27 @@
           <p class="ai-status-msg" id="ai-expense-status" role="status" aria-live="polite"></p>
         </article>
 
-        <!-- Who Paid What & Settle Up -->
-        <article class="section-card" id="balances-card-root"></article>
+        <!-- All Expenses -->
+        <article class="section-card">
+          <button type="button" class="protocol-toggle-btn no-print" data-app-action="toggle-accordion" data-target="all-expenses-body" aria-expanded="true" aria-controls="all-expenses-body">
+            <span>All Expenses</span>
+            <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div class="collapsible-grid is-open" id="all-expenses-body" aria-hidden="false">
+            <div class="collapsible-inner">
+              <div class="accordion-pad">
+                <div id="expenses-list-root"></div>
+              </div>
+            </div>
+          </div>
+        </article>
 
-        <!-- Breakdown & Pacing Chart -->
+        <!-- Insights (collapsed by default) -->
         <article class="section-card no-print">
           <button type="button" class="protocol-toggle-btn" data-app-action="toggle-accordion" data-target="budget-breakdown-body" aria-expanded="false" aria-controls="budget-breakdown-body">
-            <span>Daily Chart, Categories &amp; Cash Split</span>
+            <span>Insights — Daily Chart, Categories &amp; Cash Split</span>
             <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
@@ -504,23 +522,6 @@
             </div>
           </div>
         </article>
-
-        <!-- All Expenses -->
-        <article class="section-card">
-          <button type="button" class="protocol-toggle-btn no-print" data-app-action="toggle-accordion" data-target="all-expenses-body" aria-expanded="true" aria-controls="all-expenses-body">
-            <span>All Expenses</span>
-            <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="collapsible-grid is-open" id="all-expenses-body" aria-hidden="false">
-            <div class="collapsible-inner">
-              <div class="accordion-pad">
-                <div id="expenses-list-root"></div>
-              </div>
-            </div>
-          </div>
-        </article>
       </section>
 
       <!-- ==================== TAB 4: GROUP (MEMBERS, ROLES, CONFLICTS, OFFLINE) ==================== -->
@@ -531,7 +532,7 @@
             <p class="section-sub m-0">Manage verified Google members, ownership, conflicts, history, and offline update sharing.</p>
             <div class="group-trip-context is-hidden" id="group-active-trip-context"></div>
           </div>
-          <button type="button" class="btn btn-sm is-hidden" id="btn-group-back-welcome" data-app-action="close-sync-sheet">Back</button>
+          <button type="button" class="btn btn-sm btn-ghost is-hidden" id="btn-group-back-welcome" data-app-action="close-sync-sheet">Back</button>
         </div>
 
         <div class="group-subtabs" role="tablist" aria-label="Group sections">
@@ -546,7 +547,7 @@
           <div class="card group-card">
             <div id="cloud-signed-out-pane">
               <div class="wizard-info-box is-hidden" id="cloud-pending-invite-banner" role="status" aria-live="polite"></div>
-              <button type="button" class="btn btn-teal w-full" id="btn-cloud-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
+              <button type="button" class="btn btn-primary w-full" id="btn-cloud-sign-in" data-app-action="cloud-sign-in">Sign in with Google</button>
               <button type="button" class="btn w-full mt-xs is-hidden" id="btn-cloud-sign-in-redirect" data-app-action="cloud-sign-in-redirect">Use Redirect Sign-In Instead</button>
               <p class="cloud-status-msg is-hidden" id="cloud-signed-out-status" role="alert" aria-live="polite"></p>
               <p class="cloud-helper-note">Verified Google Sign-In only — only invited Google emails can join a trip. Once active, trips continue working offline and sync automatically.</p>
@@ -555,7 +556,6 @@
             <div id="cloud-signed-in-pane" class="is-hidden">
               <div class="cloud-account-row">
                 <span class="cloud-user-label" id="cloud-user-label">Signed in</span>
-                <button type="button" class="btn btn-sm" data-app-action="cloud-sign-out">Sign Out</button>
               </div>
               <p class="cloud-status-msg" id="cloud-status-text" role="status" aria-live="polite"></p>
 
@@ -564,7 +564,7 @@
                 <div id="cloud-incoming-invites-list" class="member-list mt-xs"></div>
               </div>
 
-              <button type="button" class="btn btn-teal w-full mt-sm" id="btn-cloud-publish" data-app-action="cloud-publish-trip">Share Active Trip Live</button>
+              <button type="button" class="btn btn-primary w-full mt-sm" id="btn-cloud-publish" data-app-action="cloud-publish-trip">Share Active Trip Live</button>
 
               <div class="cloud-code-box is-hidden" id="cloud-code-box">
                 <div class="cloud-code-row">
@@ -573,15 +573,10 @@
                     <div class="cloud-code-val tabular" id="cloud-trip-code-display">—</div>
                   </div>
                   <div class="cloud-code-actions">
-                    <button type="button" class="btn btn-sm" data-app-action="cloud-copy-code">Copy Code</button>
-                    <button type="button" class="btn btn-sm btn-teal" data-app-action="cloud-copy-invite">Copy Link</button>
+                    <button type="button" class="btn btn-sm btn-ghost" data-app-action="cloud-copy-code">Copy Code</button>
+                    <button type="button" class="btn btn-sm" data-app-action="cloud-copy-invite">Copy Link</button>
                   </div>
                 </div>
-                <details class="qr-disclosure mt-xs">
-                  <summary class="qr-disclosure-summary">Show invite QR code</summary>
-                  <div id="sync-qr-svg-box" class="sync-qr-svg-box"></div>
-                  <p class="sync-qr-caption" id="sync-qr-caption"></p>
-                </details>
               </div>
 
               <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
@@ -593,7 +588,7 @@
                   <datalist id="group-suggested-emails"></datalist>
                   <label for="cloud-invite-email-label" class="sr-only">Label (optional)</label>
                   <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Label (optional)" maxlength="40" autocomplete="off" />
-                  <button type="submit" class="btn btn-sm btn-teal" id="btn-cloud-invite-email">Send Invite</button>
+                  <button type="submit" class="btn btn-sm btn-primary" id="btn-cloud-invite-email">Send Invite</button>
                 </form>
                 <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
 
@@ -605,49 +600,62 @@
 
               <div id="cloud-members-list" class="member-list mt-sm"></div>
 
-              <form class="cloud-join-form" data-cloud-join-form novalidate>
-                <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
-                <input type="text" id="cloud-join-input" class="text-input" placeholder="Have a trip code or ?join= link?" maxlength="320" autocomplete="off" aria-invalid="false" />
-                <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
-              </form>
-              <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
+              <details class="group-disclosure">
+                <summary class="group-disclosure-summary">Join another trip with a code</summary>
+                <form class="cloud-join-form mt-xs" data-cloud-join-form novalidate>
+                  <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
+                  <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code or ?join= link" maxlength="320" autocomplete="off" aria-invalid="false" />
+                  <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
+                </form>
+                <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
+              </details>
 
               <div class="cloud-space-actions">
-                <button type="button" class="btn btn-sm is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave</button>
+                <button type="button" class="btn btn-sm btn-danger-outline is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave Trip</button>
               </div>
             </div>
           </div>
 
           <div class="card group-card mt-md">
-            <details class="role-details">
-              <summary class="role-details-summary">Role Permissions <span class="role-details-hint">(Owner vs Member)</span></summary>
-              <div class="role-matrix mt-xs">
-                <div class="role-matrix-col">
-                  <div class="role-pill role-pill-owner">Owner</div>
-                  <ul class="role-list">
-                    <li>Invite &amp; remove verified Google members</li>
-                    <li>Transfer ownership via <strong>Make Owner</strong></li>
-                    <li>Edit trip plan, budget cap &amp; cash buffer directly</li>
-                    <li>Review conflicts (<strong>Accept</strong>, <strong>Reject</strong>, or <strong>Keep Both</strong>)</li>
-                  </ul>
-                </div>
-                <div class="role-matrix-col">
-                  <div class="role-pill role-pill-member">Member</div>
-                  <ul class="role-list">
-                    <li>Add &amp; edit expenses, notes, custom stops &amp; packing</li>
-                    <li>Non-conflicting offline updates auto-merge online</li>
-                    <li>Overlapping edits &amp; budget changes route to Owner</li>
-                    <li>Export offline updates to share directly with Owner</li>
-                  </ul>
+            <details class="group-disclosure-card" id="trip-details-disclosure">
+              <summary class="group-disclosure-summary">Trip Details &amp; Permissions</summary>
+
+              <div class="group-disclosure-section is-hidden" id="trip-qr-section">
+                <p class="cloud-code-label m-0">Invite QR Code</p>
+                <div id="sync-qr-svg-box" class="sync-qr-svg-box mt-xs"></div>
+                <p class="sync-qr-caption" id="sync-qr-caption"></p>
+              </div>
+
+              <div class="group-disclosure-section">
+                <p class="cloud-code-label m-0">Role Permissions <span class="role-details-hint">(Owner vs Member)</span></p>
+                <div class="role-matrix mt-xs">
+                  <div class="role-matrix-col">
+                    <div class="role-pill role-pill-owner">Owner</div>
+                    <ul class="role-list">
+                      <li>Invite &amp; remove verified Google members</li>
+                      <li>Transfer ownership via <strong>Make Owner</strong></li>
+                      <li>Edit trip plan, budget cap &amp; cash buffer directly</li>
+                      <li>Review conflicts (<strong>Accept</strong>, <strong>Reject</strong>, or <strong>Keep Both</strong>)</li>
+                    </ul>
+                  </div>
+                  <div class="role-matrix-col">
+                    <div class="role-pill role-pill-member">Member</div>
+                    <ul class="role-list">
+                      <li>Add &amp; edit expenses, notes, custom stops &amp; packing</li>
+                      <li>Non-conflicting offline updates auto-merge online</li>
+                      <li>Overlapping edits &amp; budget changes route to Owner</li>
+                      <li>Export offline updates to share directly with Owner</li>
+                    </ul>
+                  </div>
                 </div>
               </div>
-            </details>
-          </div>
 
-          <div class="card group-card mt-md" id="cloud-travelers-section">
-            <p class="cloud-code-label m-0">Trip Expense Roster</p>
-            <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed or referenced legacy members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
-            <div id="cloud-travelers-root" class="member-list mt-sm"></div>
+              <div class="group-disclosure-section" id="cloud-travelers-section">
+                <p class="cloud-code-label m-0">Trip Expense Roster</p>
+                <p class="cloud-helper-note m-0 mt-xs">Verified Google members appear here automatically once they accept. Removed or referenced legacy members stay labeled <strong>Former</strong> so past splits remain accurate.</p>
+                <div id="cloud-travelers-root" class="member-list mt-sm"></div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -696,7 +704,7 @@
                 <p class="cloud-code-label m-0">Offline Sync Queue</p>
                 <p class="cloud-helper-note m-0 mt-xs" id="offline-queue-summary">All changes are synced.</p>
               </div>
-              <button type="button" class="btn btn-sm btn-teal" id="btn-sync-now" data-app-action="cloud-sync-now">Sync Now</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-sync-now" data-app-action="cloud-sync-now">Sync Now</button>
             </div>
             <div id="cloud-outbox-list" class="member-list mt-sm"></div>
           </div>
@@ -763,7 +771,7 @@
           <h2 class="ios-install-title m-0" id="trip-switcher-title">Your Trips</h2>
           <p class="ios-install-desc m-0">Switch trips, accept invites, recover synced trips, or plan something new.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-trip-switcher">Close</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-trip-switcher">Close</button>
       </div>
       <div class="cloud-invites-section is-hidden mb-sm" id="switcher-incoming-section">
         <p class="cloud-code-label m-0 mb-xs">Invitations for You</p>
@@ -775,7 +783,7 @@
         <div id="switcher-cloud-list" class="member-list"></div>
       </div>
       <div class="add-stop-actions mt-md" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-teal" style="flex:1;" data-app-action="open-wizard">+ Plan a New Trip</button>
+        <button type="button" class="btn btn-primary" style="flex:1;" data-app-action="open-wizard">+ Plan a New Trip</button>
         <button type="button" class="btn is-hidden" id="btn-switcher-sign-out" data-app-action="cloud-sign-out">Sign Out</button>
       </div>
     </div>
@@ -790,7 +798,7 @@
           <h2 class="ios-install-title m-0" id="trip-wizard-title">Plan a New Trip</h2>
           <p class="ios-install-desc m-0">Sign in with Google, add bookings or paste text, and confirm each required step.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-wizard" aria-label="Close trip planner">Close</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-wizard" aria-label="Close trip planner">Close</button>
       </div>
       <div id="trip-wizard-body"></div>
     </div>
@@ -819,12 +827,12 @@
           <h2 class="ios-install-title m-0" id="calendar-export-title">Add to Calendar</h2>
           <p class="ios-install-desc m-0">Export bookings &amp; deadlines to Apple, Google, or Outlook Calendar.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-calendar-modal">Close</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-calendar-modal">Close</button>
       </div>
       <div class="cal-preview-list" id="cal-preview-list"></div>
       <div class="cal-modal-actions mt-md">
-        <button type="button" class="btn btn-sm" data-app-action="close-calendar-modal">Cancel</button>
-        <button type="button" class="btn btn-sm btn-teal" data-app-action="download-ics">Download .ics</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-calendar-modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" data-app-action="download-ics">Download .ics</button>
       </div>
     </div>
   </div>
@@ -838,7 +846,7 @@
           <h2 class="ios-install-title m-0" id="print-keepsake-title">Print / Save PDF</h2>
           <p class="ios-install-desc m-0">Print your full plan or a compact 1-page passport cheat sheet.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-print-modal">Close</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-print-modal">Close</button>
       </div>
       <label class="print-opt-row">
         <input type="checkbox" id="print-opt-cheatsheet" />
@@ -848,7 +856,7 @@
         </span>
       </label>
       <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-sm" data-app-action="close-print-modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-print-modal">Cancel</button>
         <button type="button" class="btn btn-sm btn-primary" data-app-action="run-keepsake-print">Print / Save PDF</button>
       </div>
     </div>
@@ -863,7 +871,7 @@
           <h2 class="ios-install-title m-0" id="share-export-title">Share &amp; Export</h2>
           <p class="ios-install-desc m-0" id="share-export-subtitle">One place to share summaries, export files, and manage backups.</p>
         </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-share-export">Close</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-share-export">Close</button>
       </div>
 
       <div class="share-export-group">
@@ -917,7 +925,7 @@
         <p class="share-export-label">Offline &amp; Full Backup</p>
         <p class="cloud-helper-note m-0 mb-xs">No signal? Share your queued changes via AirDrop / Quick Share, or save a full trip backup file.</p>
         <div class="backup-json-row">
-          <button type="button" class="btn btn-sm btn-teal" id="btn-export-offline-updates" data-app-action="export-offline-updates">Export Offline Updates</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-export-offline-updates" data-app-action="export-offline-updates">Export Offline Updates</button>
           <label class="btn btn-sm" for="offline-updates-import-input">Import Updates</label>
           <input type="file" id="offline-updates-import-input" accept="application/json,.json" class="sr-only" />
         </div>
@@ -928,8 +936,8 @@
           <p class="cloud-helper-note m-0 mt-xs" id="offline-import-preview-meta"></p>
           <ul class="offline-preview-list" id="offline-import-preview-list"></ul>
           <div class="backup-json-row mt-xs">
-            <button type="button" class="btn btn-sm btn-teal" data-app-action="confirm-offline-import">Apply Updates</button>
-            <button type="button" class="btn btn-sm" data-app-action="cancel-offline-import">Cancel</button>
+            <button type="button" class="btn btn-sm btn-primary" data-app-action="confirm-offline-import">Apply Updates</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-app-action="cancel-offline-import">Cancel</button>
           </div>
         </div>
 
@@ -951,7 +959,7 @@
           <h2 class="ios-install-title m-0" id="reset-data-title">Reset Current Trip</h2>
           <p class="ios-install-desc m-0">Choose what to clear (you can Undo right after).</p>
         </div>
-        <button type="button" class="btn btn-sm" data-app-action="close-reset-modal">Close</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-reset-modal">Close</button>
       </div>
       <div class="print-opt-list">
         <label class="print-opt-row"><input type="checkbox" id="reset-opt-checks" /><span><span class="print-opt-title">Visited Stops &amp; Checklists</span></span></label>
@@ -960,7 +968,7 @@
       </div>
       <p class="wizard-field-error is-hidden" id="reset-data-error" role="alert"></p>
       <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
-        <button type="button" class="btn btn-sm" data-app-action="close-reset-modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-reset-modal">Cancel</button>
         <button type="button" class="btn btn-sm btn-danger" data-app-action="apply-reset-selection">Reset Selected</button>
       </div>
     </div>
@@ -974,7 +982,7 @@
         <h2 class="ios-install-title m-0" id="vault-viewer-title">Document</h2>
         <div style="display:flex;gap:8px;align-items:center;">
           <a id="vault-viewer-download" class="btn btn-sm" href="#" download>Download</a>
-          <button type="button" class="btn btn-sm" data-app-action="close-vault-viewer">Close</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-vault-viewer">Close</button>
         </div>
       </div>
       <div class="vault-viewer-body" id="vault-viewer-body"></div>
