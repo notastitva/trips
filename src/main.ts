@@ -88,6 +88,7 @@ import {
   type VaultDocument,
 } from './shared/docVault.ts';
 import { closeManagedModal, openManagedModal, syncTablistRoving, wireRovingTablist } from './shared/modalFocus.ts';
+import { wireSheetSwipeDismiss } from './shared/sheetSwipe.ts';
 import { renderRouteDirectoryHtml, type DirectoryStopItem } from './shared/routeDirectory.ts';
 import { renderDailySpendChartSvg } from './shared/spendChart.ts';
 import {
@@ -1404,7 +1405,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       '<div class="stop-timeline-item">' +
         `<div class="stop-row${checked ? ' is-done' : ''}${skipped ? ' is-skipped' : ''}${expanded ? ' is-expanded' : ''}" data-stop-id="${escapeHtml(st.id)}">` +
           '<div class="stop-row-summary">' +
-            `<button type="button" class="stop-check-btn${checked ? ' is-checked' : ''}" data-app-action="toggle-stop" data-stop-id="${escapeHtml(st.id)}" aria-label="Mark ${escapeHtml(st.title)} visited">${checked ? '✓' : ''}</button>` +
+            `<button type="button" class="stop-check-btn${checked ? ' is-checked' : ''}" data-app-action="toggle-stop" data-stop-id="${escapeHtml(st.id)}" aria-pressed="${checked ? 'true' : 'false'}" aria-label="Mark ${escapeHtml(st.title)} visited"></button>` +
             `<button type="button" class="stop-summary-main" data-app-action="toggle-stop-expand" data-stop-id="${escapeHtml(st.id)}" aria-expanded="${expanded ? 'true' : 'false'}">` +
               `<span class="stop-summary-time tabular">${escapeHtml(st.time)}</span>` +
               `<span class="stop-summary-title">${escapeHtml(st.title)}</span>` +
@@ -4660,7 +4661,49 @@ import { TripWizardController } from './ui/tripWizard.ts';
   applyTheme(savedTheme);
   wireRovingTablist(document.getElementById('main-tabs-nav'));
   wireRovingTablist(document.getElementById('mobile-bottom-nav'));
+  wireRovingTablist(document.querySelector('.bookings-subtabs-bar') as HTMLElement | null);
   wireRovingTablist(document.querySelector('.group-subtabs') as HTMLElement | null);
+
+  // Swipe-down-to-dismiss on Options (⋯) popover and every mobile bottom sheet modal
+  wireSheetSwipeDismiss(
+    document.getElementById('header-tools-popover'),
+    () => {
+      document.getElementById('header-tools-popover')?.classList.remove('is-open');
+      document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
+      document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
+    },
+    { backdropEl: document.getElementById('tools-sheet-backdrop') }
+  );
+  [
+    'trip-switcher-modal',
+    'trip-wizard-modal',
+    'expense-editor-modal',
+    'print-keepsake-modal',
+    'calendar-export-modal',
+    'share-export-modal',
+    'reset-data-modal',
+    'vault-viewer-modal',
+    'ios-install-modal',
+  ].forEach((id) => {
+    const backdrop = document.getElementById(id);
+    const sheet = backdrop?.querySelector('.ios-install-sheet') as HTMLElement | null;
+    if (!backdrop || !sheet) return;
+    wireSheetSwipeDismiss(
+      sheet,
+      () => {
+        if (id === 'trip-wizard-modal') {
+          wizard.close();
+          return;
+        }
+        if (id === 'vault-viewer-modal') {
+          closeVaultViewer();
+          return;
+        }
+        closeManagedModal(backdrop);
+      },
+      { backdropEl: backdrop }
+    );
+  });
 
   renderAll();
   void refreshVaultList();

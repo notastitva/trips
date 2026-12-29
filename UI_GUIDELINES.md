@@ -27,19 +27,19 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 
 ---
 
-## 3. Checkbox & Toggle Controls (2 Patterns Only)
+## 3. Checkbox Controls (1 Unified Pattern Everywhere)
 
 | Pattern | Appearance | Usage |
 | --- | --- | --- |
-| **Standard Checkbox** (`.ui-check` wrapping `<input type="checkbox">`) | `18×18px` rounded square (`5px` radius), `appearance: none`, `1.75px solid var(--border-strong)`, checked `var(--teal)` fill with crisp white checkmark, shared `var(--focus-ring)` | **All** checkboxes: Trip Checklist, Packing, AI Wallet review, Print/Reset modals, Trip Wizard options. |
-| **Timeline Stop Toggle** (`.stop-check-btn`) | `24×24px` circle (`aria-label` required) | **Only** for checking off stops along the Trip day timeline rail. |
+| **Standard Checkbox** (`.ui-check` wrapping `<input type="checkbox">`, and `.stop-check-btn` on the Trip timeline) | `18×18px` rounded square (`5px` radius), `1.75px solid var(--border-strong)`, checked `var(--teal)` fill with crisp `var(--on-teal)` checkmark, shared `var(--focus-ring)`. `.stop-check-btn` expands its invisible touch target to `36×36px` via `::before`. | **All** checkboxes across the app: Trip timeline stops, Trip Checklist, Packing, AI Wallet review, Print/Reset modals, and Trip Wizard options. |
 
 ---
 
-## 4. Segmented Controls, Filter Chips & Inputs
+## 4. Sub-Tab Pill Tracks, Filter Chips, Sheets & Inputs
 
-- **Segmented Control (`.segmented-bar` > `.segmented-btn`):** `36px` tall pill track (`var(--surface-soft)`, `3px` padding); active item uses `var(--surface)` + `var(--ink)` + subtle elevation. Used identically for **Bookings (`Passes | Checklist | Rules`)**, **Checklist phase**, **Group (`Members | Conflicts | History | Offline`)**, and **Split mode**.
-- **Filter Chip (`.filter-chip`):** `30px` tall `999px` pill, `12px / 600`; active state uses `var(--teal)` fill and `var(--on-teal)` text. Used identically across Itinerary filters and Group History filters.
+- **Sub-Tab Pill Track (`.segmented-bar` > `.segmented-btn`, `.group-subtabs` > `.group-subtab-btn`):** Horizontally scrollable rounded-rectangle track (`12px` radius, `var(--surface-soft)`, `1px solid var(--border)`, `4px` padding) containing `36px` tall `8px`-radius pills; active item uses `var(--teal)` fill and `var(--on-teal)` text. Used identically for **Bookings (`Passes | Checklist | Rules`)** and **Group (`Members | Conflicts | History | Offline`)**.
+- **Filter Chip (`.filter-btn`, `.filter-chip`, `.history-filter-btn`):** Rounded rectangle (`var(--radius-sm)` / `7px`, never `999px` capsules), `12–13px / 600`; used consistently across **Trip** itinerary filters and **Group → History** filters.
+- **Mobile Bottom Sheets (`src/shared/sheetSwipe.ts`):** All `.ios-install-sheet` modals and the **`⋯` Options** sheet support touch swipe-down dismissal from the grab handle, header, or top scroll position (`scrollTop <= 0`).
 - **Inputs & Selects (`.text-input`, `.form-select`):** `42px` min-height, `8px` radius, `14px`, `1px solid var(--border-strong)`, focus ring `var(--focus-ring)`.
 - **Cards (`.section-card`, `.group-card`):** `18px` mobile / `22px` desktop padding, `14px` radius (`--radius-lg`), `1px solid var(--border)`, `var(--surface)` fill, `16px` bottom margin.
 
