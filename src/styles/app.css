@@ -10495,26 +10495,42 @@ html[data-theme="dark"] .invite-email-warn {
 .budget-hero-card {
   align-items: center;
   text-align: center;
-  gap: 10px;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+@media (min-width: 768px) {
+  .budget-hero-card {
+    padding: 16px 20px;
+  }
 }
 
 .budget-hero-card .budget-kpi-head-row {
   justify-content: center;
+  gap: 6px;
+}
+
+.budget-hero-line {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
 .budget-hero-card .budget-hero-num {
-  justify-content: center;
-  font-size: clamp(1.9rem, 5vw, 2.5rem);
-  letter-spacing: -0.025em;
-  line-height: 1.08;
+  display: inline;
+  font-size: clamp(1.35rem, 3.2vw, 1.65rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
 }
 
-.budget-hero-sub {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.budget-hero-card .budget-hero-of {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--subtle);
 }
 
 .budget-hero-card .budget-bar-track,
@@ -10531,7 +10547,7 @@ html[data-theme="dark"] .invite-email-warn {
 .budget-hero-card .budget-kpi-tile {
   align-items: center;
   text-align: center;
-  padding: 10px 8px;
+  padding: 7px 8px;
 }
 
 .budget-hero-actions {
@@ -10539,7 +10555,7 @@ html[data-theme="dark"] .invite-email-warn {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
-  max-width: 340px;
+  max-width: 320px;
   margin-top: 2px;
 }
 

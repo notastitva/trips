@@ -2,7 +2,6 @@ import {
   computePersonalExpenseImpact,
   computeSimplifiedSettlements,
   computeTravelerBalances,
-  groupExpensesByDay,
   resolveExpensePayers,
   validateExpenseSplit,
 } from '../shared/splits.ts';
@@ -18,12 +17,21 @@ import { buildExpenseCategoryIconSvg, escapeHtml, formatINR, renderAvatar } from
 
 export type ExpenseListFilter = 'all' | 'i_paid' | 'my_share';
 
+export interface ExpenseStopOption {
+  id: string;
+  title: string;
+  est?: number;
+  tags?: string[];
+}
+
 export interface BalancesViewOptions {
   getTrip: () => TripDefinition | null;
   getExpenses: () => ExpenseEntry[];
   getSettlements: () => SettlementEntry[];
   getDefaultPayerId: () => string;
   getExpenseFilter?: () => ExpenseListFilter;
+  getActiveDay?: () => number;
+  getStopsForDay?: (day: number) => ExpenseStopOption[];
   getMemberName?: (uid: string) => string;
   getPendingInviteCount?: () => number;
   isExpenseQueued?: (id: string) => boolean;
@@ -214,67 +222,77 @@ export class BalancesViewController {
       return;
     }
 
-    const groups = groupExpensesByDay(filtered, trip.days);
+    const sorted = filtered
+      .slice()
+      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0) || b.day - a.day);
+    const dayMeta = new Map(trip.days.map((d) => [d.day, d]));
+    const stopTitleById = new Map<string, string>();
+    for (const d of trip.days) {
+      const stops = this.opts.getStopsForDay ? this.opts.getStopsForDay(d.day) : d.stops;
+      for (const st of stops) {
+        if (st.id && st.title) stopTitleById.set(st.id, st.title);
+      }
+    }
     const justSavedId = this.opts.getJustSavedExpenseId?.() || '';
 
-    root.innerHTML = groups
-      .map((grp) => {
-        const rowsHtml = grp.items
-          .map((exp) => {
-            const impact = computePersonalExpenseImpact(exp, trip.travelers, viewerId);
-            const isQueued = Boolean(this.opts.isExpenseQueued?.(exp.id));
-            const syncPill = isQueued ? ' <span class="invite-status-pill is-pending">Queued</span>' : '';
-            const savedClass = justSavedId && exp.id === justSavedId ? ' is-just-saved' : '';
-            const actorUid = exp.updatedByUid || exp.createdByUid || '';
-            const actorName = actorUid && this.opts.getMemberName ? this.opts.getMemberName(actorUid) : '';
-            const metaLine = `${impact.payerSummary}${actorName && !impact.payerSummary.toLowerCase().includes(actorName.toLowerCase()) ? ` · by ${actorName}` : ''}`;
+    const rowsHtml = sorted
+      .map((exp) => {
+        const impact = computePersonalExpenseImpact(exp, trip.travelers, viewerId);
+        const isQueued = Boolean(this.opts.isExpenseQueued?.(exp.id));
+        const syncPill = isQueued ? ' <span class="invite-status-pill is-pending">Queued</span>' : '';
+        const savedClass = justSavedId && exp.id === justSavedId ? ' is-just-saved' : '';
+        const actorUid = exp.updatedByUid || exp.createdByUid || '';
+        const actorName = actorUid && this.opts.getMemberName ? this.opts.getMemberName(actorUid) : '';
 
-            let impactClass = 'is-even';
-            let impactTop = 'settled';
-            let impactSub = formatINR(exp.amount);
-            if (impact.status === 'lent') {
-              impactClass = 'is-positive';
-              impactTop = 'you lent';
-              impactSub = formatINR(impact.netAmount);
-            } else if (impact.status === 'borrowed') {
-              impactClass = 'is-negative';
-              impactTop = 'you borrowed';
-              impactSub = formatINR(impact.netAmount);
-            } else if (impact.status === 'not_involved') {
-              impactClass = 'is-muted';
-              impactTop = 'not involved';
-              impactSub = formatINR(exp.amount);
-            }
+        const dNum = Number.isFinite(exp.day) ? exp.day : 0;
+        const dMeta = dNum > 0 ? dayMeta.get(dNum) : undefined;
+        const whenLabel = dNum > 0 ? (dMeta?.shortDate ? `Day ${dNum} (${dMeta.shortDate})` : `Day ${dNum}`) : 'Pre-Trip';
+        const linkedTitle = exp.linkedItemId ? stopTitleById.get(exp.linkedItemId) || '' : '';
+        const metaParts = [whenLabel, impact.payerSummary];
+        if (linkedTitle && linkedTitle.toLowerCase() !== exp.title.trim().toLowerCase()) {
+          metaParts.push(linkedTitle);
+        }
+        if (actorName && !impact.payerSummary.toLowerCase().includes(actorName.toLowerCase())) {
+          metaParts.push(`by ${actorName}`);
+        }
+        const metaLine = metaParts.join(' · ');
 
-            return (
-              `<button type="button" class="expense-feed-row expense-feed-row-btn${savedClass}" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}" aria-label="Edit ${escapeHtml(exp.title)}, ${escapeHtml(formatINR(exp.amount))}">` +
-                `<span class="expense-cat-badge" aria-hidden="true">${buildExpenseCategoryIconSvg(exp.category)}</span>` +
-                '<span class="expense-feed-main">' +
-                  `<span class="expense-feed-title">${escapeHtml(exp.title)}${syncPill}</span>` +
-                  `<span class="expense-feed-meta">${escapeHtml(metaLine)}</span>` +
-                  (exp.note ? `<span class="expense-feed-note">${escapeHtml(exp.note)}</span>` : '') +
-                '</span>' +
-                `<span class="expense-feed-right ${impactClass}">` +
-                  `<span class="expense-impact-label">${escapeHtml(impactTop)}</span>` +
-                  `<span class="expense-feed-amt tabular">${escapeHtml(impactSub)}</span>` +
-                  `<span class="expense-total-sub tabular">${impact.status === 'lent' || impact.status === 'borrowed' ? `of ${escapeHtml(formatINR(exp.amount))}` : 'total'}</span>` +
-                '</span>' +
-              '</button>'
-            );
-          })
-          .join('');
+        let impactClass = 'is-even';
+        let impactTop = 'settled';
+        let impactSub = formatINR(exp.amount);
+        if (impact.status === 'lent') {
+          impactClass = 'is-positive';
+          impactTop = 'you lent';
+          impactSub = formatINR(impact.netAmount);
+        } else if (impact.status === 'borrowed') {
+          impactClass = 'is-negative';
+          impactTop = 'you borrowed';
+          impactSub = formatINR(impact.netAmount);
+        } else if (impact.status === 'not_involved') {
+          impactClass = 'is-muted';
+          impactTop = 'not involved';
+          impactSub = formatINR(exp.amount);
+        }
 
         return (
-          '<div class="expense-day-group">' +
-            '<div class="expense-day-head">' +
-              `<span class="expense-day-label">${escapeHtml(grp.label)}</span>` +
-              `<span class="expense-day-total tabular">${escapeHtml(formatINR(grp.total))}</span>` +
-            '</div>' +
-            `<div class="expense-feed">${rowsHtml}</div>` +
-          '</div>'
+          `<button type="button" class="expense-feed-row expense-feed-row-btn${savedClass}" data-bal-action="edit-expense" data-id="${escapeHtml(exp.id)}" aria-label="Edit ${escapeHtml(exp.title)}, ${escapeHtml(formatINR(exp.amount))}">` +
+            `<span class="expense-cat-badge" aria-hidden="true">${buildExpenseCategoryIconSvg(exp.category)}</span>` +
+            '<span class="expense-feed-main">' +
+              `<span class="expense-feed-title">${escapeHtml(exp.title)}${syncPill}</span>` +
+              `<span class="expense-feed-meta">${escapeHtml(metaLine)}</span>` +
+              (exp.note ? `<span class="expense-feed-note">${escapeHtml(exp.note)}</span>` : '') +
+            '</span>' +
+            `<span class="expense-feed-right ${impactClass}">` +
+              `<span class="expense-impact-label">${escapeHtml(impactTop)}</span>` +
+              `<span class="expense-feed-amt tabular">${escapeHtml(impactSub)}</span>` +
+              `<span class="expense-total-sub tabular">${impact.status === 'lent' || impact.status === 'borrowed' ? `of ${escapeHtml(formatINR(exp.amount))}` : 'total'}</span>` +
+            '</span>' +
+          '</button>'
         );
       })
       .join('');
+
+    root.innerHTML = `<div class="expense-feed">${rowsHtml}</div>`;
   }
 
   public openExpenseEditor(prefill?: Partial<ExpenseEntry>): void {
@@ -308,7 +326,7 @@ export class BalancesViewController {
         id: makeSafeId('ex'),
         ...(prefill?.linkedItemId ? { linkedItemId: prefill.linkedItemId } : {}),
         title: prefill?.title || '',
-        day: prefill?.day ?? 1,
+        day: prefill?.day ?? this.opts.getActiveDay?.() ?? 1,
         category: prefill?.category || 'dining',
         paymentMode: prefill?.paymentMode || trip.paymentBuckets[1]?.id || trip.paymentBuckets[0]?.id || 'upi_card',
         amount,
@@ -442,6 +460,26 @@ export class BalancesViewController {
       ),
     ].join('');
 
+    const dayStops = draft.day > 0
+      ? this.opts.getStopsForDay
+        ? this.opts.getStopsForDay(draft.day)
+        : trip.days.find((d) => d.day === draft.day)?.stops || []
+      : [];
+    const linkedStopHtml = dayStops.length
+      ? '<div class="form-field span-2">' +
+          '<label for="exp-ed-linked-stop">Link to a specific stop (optional)</label>' +
+          '<select id="exp-ed-linked-stop" class="form-select">' +
+            `<option value=""${!draft.linkedItemId ? ' selected' : ''}>Standalone item (not linked to a stop)</option>` +
+            dayStops
+              .map(
+                (st) =>
+                  `<option value="${escapeHtml(st.id)}"${draft.linkedItemId === st.id ? ' selected' : ''}>${escapeHtml(st.title)}${st.est ? ` (~${escapeHtml(formatINR(st.est))})` : ''}</option>`
+              )
+              .join('') +
+          '</select>' +
+        '</div>'
+      : '';
+
     const titleErr = this.editorErrors['exp-ed-title'] || '';
     const amtErr = this.editorErrors['exp-ed-amount'] || '';
 
@@ -477,6 +515,7 @@ export class BalancesViewController {
               .join('') +
           '</select>' +
         '</div>' +
+        linkedStopHtml +
       '</div>' +
 
       '<div class="exp-section-box mt-md">' +
@@ -537,6 +576,7 @@ export class BalancesViewController {
     const modeEl = document.getElementById('exp-ed-mode') as HTMLSelectElement | null;
     const dayEl = document.getElementById('exp-ed-day') as HTMLSelectElement | null;
     const catEl = document.getElementById('exp-ed-cat') as HTMLSelectElement | null;
+    const stopEl = document.getElementById('exp-ed-linked-stop') as HTMLSelectElement | null;
     const noteEl = document.getElementById('exp-ed-note') as HTMLInputElement | null;
 
     if (titleEl) draft.title = titleEl.value.trim();
@@ -544,6 +584,10 @@ export class BalancesViewController {
     if (modeEl) draft.paymentMode = modeEl.value;
     if (dayEl) draft.day = Number(dayEl.value) || 0;
     if (catEl) draft.category = catEl.value;
+    if (stopEl) {
+      if (stopEl.value) draft.linkedItemId = stopEl.value;
+      else delete draft.linkedItemId;
+    }
     if (noteEl) draft.note = noteEl.value.trim();
 
     if (this.multiPayerOpen) {
@@ -851,6 +895,56 @@ export class BalancesViewController {
         const validation = validateExpenseSplit(draft, trip.travelers);
         errEl.textContent = validation.valid ? '' : validation.error || '';
         errEl.classList.toggle('is-hidden', validation.valid || !validation.error);
+      }
+    });
+
+    document.addEventListener('change', (e) => {
+      const target = e.target as HTMLSelectElement | null;
+      if (!target || !this.modal?.contains(target) || !this.editingDraft) return;
+      const trip = this.opts.getTrip();
+      if (!trip) return;
+
+      if (target.id === 'exp-ed-day') {
+        this.syncEditorFields();
+        const stops =
+          this.editingDraft.day > 0
+            ? this.opts.getStopsForDay
+              ? this.opts.getStopsForDay(this.editingDraft.day)
+              : trip.days.find((d) => d.day === this.editingDraft!.day)?.stops || []
+            : [];
+        if (this.editingDraft.linkedItemId && !stops.some((s) => s.id === this.editingDraft!.linkedItemId)) {
+          delete this.editingDraft.linkedItemId;
+        }
+        this.renderEditorModal();
+        return;
+      }
+
+      if (target.id === 'exp-ed-linked-stop') {
+        this.syncEditorFields();
+        const stopId = target.value;
+        if (!stopId) return;
+        const stops =
+          this.editingDraft.day > 0
+            ? this.opts.getStopsForDay
+              ? this.opts.getStopsForDay(this.editingDraft.day)
+              : trip.days.find((d) => d.day === this.editingDraft!.day)?.stops || []
+            : [];
+        const picked = stops.find((s) => s.id === stopId);
+        if (!picked) return;
+        let changed = false;
+        if (!this.editingDraft.title.trim()) {
+          this.editingDraft.title = picked.title;
+          changed = true;
+        }
+        if (this.editingDraft.amount <= 0 && picked.est && picked.est > 0) {
+          this.editingDraft.amount = Math.round(picked.est);
+          changed = true;
+        }
+        if (picked.tags?.includes('cafes') && !this.isEditingExisting) {
+          this.editingDraft.category = 'dining';
+          changed = true;
+        }
+        if (changed) this.renderEditorModal();
       }
     });
   }

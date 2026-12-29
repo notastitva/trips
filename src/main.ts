@@ -586,6 +586,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
     getSettlements: () => Object.values(settlementsMap),
     getDefaultPayerId,
     getExpenseFilter: () => expenseListFilter,
+    getActiveDay: () => Number(progress?.activeDay) || 1,
+    getStopsForDay: (day: number) => getStopsForDay(day),
     getMemberName: getMemberNameByUid,
     getPendingInviteCount: () => {
       const nowMs = Date.now();

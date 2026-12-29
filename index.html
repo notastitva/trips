@@ -484,13 +484,19 @@
 
       <!-- ==================== TAB 3: BUDGET & WHO PAID WHAT ==================== -->
       <section id="panel-budget" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-budget">
+        <div class="segmented-bar budget-subtabs-bar no-print" role="tablist" aria-label="Budget sections">
+          <button type="button" role="tab" id="budget-subtab-btn-expenses" aria-selected="true" aria-controls="budget-subtab-expenses" class="segmented-btn is-active" data-app-action="switch-budget-subtab" data-subtab="expenses">Expenses</button>
+          <button type="button" role="tab" id="budget-subtab-btn-balances" aria-selected="false" aria-controls="budget-subtab-balances" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="balances">Balances</button>
+          <button type="button" role="tab" id="budget-subtab-btn-insights" aria-selected="false" aria-controls="budget-subtab-insights" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="insights">Insights</button>
+        </div>
+
         <article class="section-card budget-hero-card">
           <div class="budget-kpi-head-row">
             <span class="kpi-label">Logged Spend</span>
             <span class="budget-sync-pill is-hidden no-print" id="budget-sync-pill" role="status" aria-live="polite"></span>
           </div>
-          <div class="budget-hero-num tabular" id="kpi-actual">₹0</div>
-          <div class="budget-hero-sub tabular">
+          <div class="budget-hero-line tabular">
+            <span class="budget-hero-num" id="kpi-actual">₹0</span>
             <span class="budget-hero-of">of <span id="hero-cap-display">₹50,000</span></span>
             <span class="budget-per-person is-hidden" id="kpi-per-person"></span>
           </div>
@@ -535,12 +541,6 @@
             </div>
           </div>
         </article>
-
-        <div class="segmented-bar budget-subtabs-bar no-print" role="tablist" aria-label="Budget sections">
-          <button type="button" role="tab" id="budget-subtab-btn-expenses" aria-selected="true" aria-controls="budget-subtab-expenses" class="segmented-btn is-active" data-app-action="switch-budget-subtab" data-subtab="expenses">Expenses</button>
-          <button type="button" role="tab" id="budget-subtab-btn-balances" aria-selected="false" aria-controls="budget-subtab-balances" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="balances">Balances</button>
-          <button type="button" role="tab" id="budget-subtab-btn-insights" aria-selected="false" aria-controls="budget-subtab-insights" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="insights">Insights</button>
-        </div>
 
         <!-- Sub-Tab 1: Expenses (Splitwise ledger + Quick Add) -->
         <div id="budget-subtab-expenses" class="budget-subtab-panel is-active" role="tabpanel" aria-labelledby="budget-subtab-btn-expenses">
