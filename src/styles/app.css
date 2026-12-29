@@ -11038,18 +11038,38 @@ html[data-theme="dark"] .invite-email-warn {
   white-space: nowrap;
 }
 
-.stop-places-box {
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--teal-border);
-  background: var(--teal-soft);
+.stop-title-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.places-live-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--teal);
+  white-space: nowrap;
+}
+
+.stop-suggest-wrap {
+  margin-top: 6px;
+}
+
+.stop-suggest-status {
+  margin: 0 0 4px;
 }
 
 .place-suggest-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--teal-border);
+  background: var(--surface-soft);
 }
 
 .place-suggest-item {
@@ -11058,7 +11078,7 @@ html[data-theme="dark"] .invite-email-warn {
   align-items: flex-start;
   gap: 1px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);

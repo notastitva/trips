@@ -270,21 +270,32 @@ export class StopEditorViewController {
   }
 
   private renderSearchSection(): void {
-    const wrap = document.getElementById('stop-ed-places-wrap');
-    if (!wrap) return;
+    const badge = document.getElementById('stop-ed-places-badge');
+    const wrap = document.getElementById('stop-ed-suggest-wrap');
+    const titleInput = document.getElementById('stop-ed-title') as HTMLInputElement | null;
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    if (!isOnline || !this.placesConfigured) {
+    const active = isOnline && Boolean(this.placesConfigured);
+
+    if (badge) {
+      badge.classList.toggle('is-hidden', !active);
+    }
+    if (titleInput) {
+      titleInput.setAttribute('aria-expanded', active && this.searchSuggestions.length > 0 ? 'true' : 'false');
+    }
+    if (!wrap) return;
+
+    if (!active) {
       wrap.innerHTML = '';
       wrap.classList.add('is-hidden');
       return;
     }
-    wrap.classList.remove('is-hidden');
+
     const listHtml = this.searchSuggestions.length
-      ? '<div class="place-suggest-list" role="listbox">' +
+      ? '<div id="stop-ed-suggest-list" class="place-suggest-list" role="listbox" aria-label="Place suggestions">' +
         this.searchSuggestions
           .map(
             (s, idx) =>
-              `<button type="button" class="place-suggest-item" data-stop-ed-action="pick-place" data-place-idx="${idx}">` +
+              `<button type="button" role="option" class="place-suggest-item" data-stop-ed-action="pick-place" data-place-idx="${idx}">` +
                 `<span class="place-suggest-main">${escapeHtml(s.title)}</span>` +
                 (s.subtitle ? `<span class="place-suggest-sub">${escapeHtml(s.subtitle)}</span>` : '') +
               '</button>'
@@ -292,13 +303,19 @@ export class StopEditorViewController {
           .join('') +
         '</div>'
       : '';
-    wrap.innerHTML =
-      '<div class="form-field span-2 stop-places-box">' +
-        '<label for="stop-ed-place-search">Search places (Mappls · online only)</label>' +
-        `<input id="stop-ed-place-search" type="search" class="text-input" autocomplete="off" maxlength="45" placeholder="Type a place name to autofill location…" value="${escapeHtml(this.searchQuery)}" />` +
-        (this.searchStatus ? `<p class="exp-stop-hint">${escapeHtml(this.searchStatus)}</p>` : '') +
-        listHtml +
-      '</div>';
+
+    const statusHtml = this.searchStatus
+      ? `<p class="exp-stop-hint stop-suggest-status">${escapeHtml(this.searchStatus)}</p>`
+      : '';
+
+    if (!listHtml && !statusHtml) {
+      wrap.innerHTML = '';
+      wrap.classList.add('is-hidden');
+      return;
+    }
+
+    wrap.innerHTML = statusHtml + listHtml;
+    wrap.classList.remove('is-hidden');
   }
 
   private render(): void {
@@ -339,10 +356,13 @@ export class StopEditorViewController {
 
     body.innerHTML =
       '<div class="wizard-grid-2">' +
-        '<div id="stop-ed-places-wrap" class="span-2 is-hidden"></div>' +
-        '<div class="form-field span-2">' +
-          '<label for="stop-ed-title">Place or activity name <span class="req-star" aria-hidden="true">*</span></label>' +
-          `<input id="stop-ed-title" type="text" class="text-input${this.titleErr ? ' is-invalid' : ''}" maxlength="140" placeholder="e.g., Hawa Mahal or Tapri Central" value="${escapeHtml(this.title)}" aria-invalid="${this.titleErr ? 'true' : 'false'}" />` +
+        '<div class="form-field span-2 stop-title-field">' +
+          '<label for="stop-ed-title" class="stop-title-label">' +
+            '<span>Place or activity name <span class="req-star" aria-hidden="true">*</span></span>' +
+            '<span id="stop-ed-places-badge" class="places-live-hint is-hidden">Mappls autocomplete</span>' +
+          '</label>' +
+          `<input id="stop-ed-title" type="text" class="text-input${this.titleErr ? ' is-invalid' : ''}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="stop-ed-suggest-list" aria-expanded="false" maxlength="140" placeholder="e.g., Hawa Mahal or Tapri Central" value="${escapeHtml(this.title)}" aria-invalid="${this.titleErr ? 'true' : 'false'}" />` +
+          '<div id="stop-ed-suggest-wrap" class="stop-suggest-wrap is-hidden"></div>' +
           (this.titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.titleErr)}</p>` : '') +
         '</div>' +
         '<div class="form-field">' +
@@ -490,8 +510,12 @@ export class StopEditorViewController {
   private scheduleAutocomplete(raw: string): void {
     this.searchQuery = raw;
     if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchAbort?.abort();
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (!isOnline || !this.placesConfigured) return;
+
     const trimmed = raw.trim();
-    if (trimmed.length < 3) {
+    if (trimmed.length < 3 || /^https?:\/\//i.test(trimmed)) {
       this.searchSuggestions = [];
       this.searchStatus = '';
       this.renderSearchSection();
@@ -513,7 +537,7 @@ export class StopEditorViewController {
     this.renderSearchSection();
     this.searchTimer = setTimeout(() => {
       void this.runAutocomplete(trimmed, cacheKey);
-    }, 420);
+    }, 350);
   }
 
   private async runAutocomplete(query: string, cacheKey: string): Promise<void> {
@@ -524,6 +548,7 @@ export class StopEditorViewController {
     const regionHint = trip?.days.find((d) => d.day === this.targetDay)?.region || '';
     try {
       const token = await this.opts.getIdToken();
+      if (ctrl.signal.aborted) return;
       if (!token) {
         this.searchStatus = 'Sign in with Google to search places.';
         this.renderSearchSection();
@@ -574,18 +599,36 @@ export class StopEditorViewController {
   }
 
   private applyPickedSuggestion(suggestion: PlaceSuggestion): void {
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchAbort?.abort();
     this.syncFields();
     this.title = suggestion.title;
     this.mapQuery = suggestion.mapQuery || suggestion.title;
-    this.searchQuery = '';
+    this.searchQuery = this.title;
     this.searchSuggestions = [];
     this.searchStatus = 'Location filled — set timings & opening hours manually if needed.';
-    this.render();
+
+    if (this.titleErr) {
+      this.titleErr = '';
+      this.render();
+      return;
+    }
+
+    const titleEl = document.getElementById('stop-ed-title') as HTMLInputElement | null;
+    const mapEl = document.getElementById('stop-ed-map') as HTMLInputElement | null;
+    if (titleEl) titleEl.value = this.title;
+    if (mapEl) mapEl.value = this.mapQuery;
+    this.renderSearchSection();
   }
 
   private wireEvents(): void {
     document.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null;
+      if (this.modal?.classList.contains('is-open') && this.searchSuggestions.length && !target?.closest('.stop-title-field')) {
+        this.searchSuggestions = [];
+        this.searchStatus = '';
+        this.renderSearchSection();
+      }
       const btn = target?.closest('[data-stop-ed-action]') as HTMLElement | null;
       if (!btn || !this.modal?.contains(btn)) return;
       const action = btn.getAttribute('data-stop-ed-action');
@@ -688,12 +731,15 @@ export class StopEditorViewController {
     document.addEventListener('input', (e) => {
       const target = e.target as HTMLInputElement | null;
       if (!target || !this.modal?.contains(target)) return;
-      if (target.id === 'stop-ed-place-search') {
+      if (target.id === 'stop-ed-title') {
+        if (/^https?:\/\//i.test(target.value.trim())) {
+          this.searchSuggestions = [];
+          this.searchStatus = '';
+          this.renderSearchSection();
+          this.applyGoogleMapsUrlIfPresent(target.value.trim(), 'title');
+          return;
+        }
         this.scheduleAutocomplete(target.value);
-        return;
-      }
-      if (target.id === 'stop-ed-title' && /^https?:\/\//i.test(target.value.trim())) {
-        this.applyGoogleMapsUrlIfPresent(target.value.trim(), 'title');
         return;
       }
       if (target.id === 'stop-ed-map' && /^https?:\/\//i.test(target.value.trim())) {
