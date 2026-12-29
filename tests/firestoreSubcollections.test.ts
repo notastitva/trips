@@ -162,4 +162,53 @@ describe('firestoreSubcollections (Option 2 flat 5/5 schema)', () => {
     ]);
     assert.deepEqual(diff.deletes, ['c']);
   });
+
+  it('deduplicates stale tr_<uid> and double-prefixed tr_tr_<uid> traveler docs and preserves isFormer', () => {
+    const plan = buildOfflineTripDefinition({
+      step: 5,
+      title: 'Dream',
+      startDate: '2027-01-12',
+      endDate: '2027-01-16',
+      manualLocations: ['Main Destination'],
+      bookings: [],
+      budgetCap: 25000,
+      cashBuffer: '0',
+      hasCashHeavyLeg: false,
+      travelers: [{ id: 'tr_u1', name: 'Astitva', uid: 'u1', color: '#0d9488', isGuest: false }],
+      preferences: { vibes: ['cafes'], pace: 'balanced', mustDos: '', constraints: '', perLegNotes: {} },
+      uploadedDocIds: [],
+      updatedAt: 1798395000000,
+    });
+    const baseCore = splitPlanForSubcollections(plan).core as unknown as Record<string, unknown>;
+    const rebuilt = reassemblePlanFromSubcollections(
+      baseCore,
+      [
+        {
+          id: 'tr_u1',
+          kind: 'traveler',
+          sortOrder: 0,
+          payloadJson: JSON.stringify({ id: 'tr_u1', name: 'Astitva', uid: 'u1', color: '#0d9488', isGuest: false }),
+        },
+        {
+          id: 'tr_u2',
+          kind: 'traveler',
+          sortOrder: 1,
+          payloadJson: JSON.stringify({ id: 'tr_u2', name: 'Manish', uid: 'u2', color: '#2563eb', isGuest: false }),
+        },
+        {
+          id: 'tr_tr_u2',
+          kind: 'traveler',
+          sortOrder: 1,
+          payloadJson: JSON.stringify({ id: 'tr_u2', name: 'Manish', color: '#2563eb', isGuest: false, isFormer: true }),
+        },
+      ],
+      []
+    );
+    assert.ok(rebuilt);
+    assert.equal(rebuilt.travelers.length, 2);
+    const manish = rebuilt.travelers.find((t) => t.id === 'tr_u2');
+    assert.ok(manish);
+    assert.equal(manish.isFormer, true);
+    assert.equal(manish.uid, undefined);
+  });
 });

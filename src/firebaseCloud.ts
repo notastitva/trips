@@ -1859,63 +1859,149 @@ export class GroupCloudSync {
   private async syncMissingMemberTravelers(tripCode: string): Promise<void> {
     if (!this.user || this.ownerUid !== this.user.uid || this.syncingMemberTravelers) return;
     if (!this.hasSubcollectionPlan || !this.memberUids.length) return;
-    const missing = this.memberUids.filter((mUid) => {
-      if (!mUid) return false;
-      for (const entry of Object.values(this.lastPlanEntries)) {
-        if (entry.kind !== 'traveler') continue;
-        try {
-          const parsed = JSON.parse(entry.payloadJson) as { uid?: unknown };
-          if (parsed && parsed.uid === mUid) return false;
-        } catch {
-          /* skip malformed legacy JSON */
+
+    const activeUidSet = new Set(this.memberUids.filter(Boolean));
+    type ParsedTrDoc = { entry: PlanEntryDoc; data: Traveler };
+    const byTravelerId = new Map<string, ParsedTrDoc[]>();
+    const travelerDocs: ParsedTrDoc[] = [];
+
+    for (const entry of Object.values(this.lastPlanEntries)) {
+      if (entry.kind !== 'traveler') continue;
+      try {
+        const parsed = JSON.parse(entry.payloadJson) as Traveler;
+        if (!parsed || typeof parsed !== 'object' || !parsed.name) continue;
+        const tId = typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : entry.id;
+        const rec: ParsedTrDoc = { entry, data: { ...parsed, id: tId } };
+        travelerDocs.push(rec);
+        const list = byTravelerId.get(tId) || [];
+        list.push(rec);
+        byTravelerId.set(tId, list);
+      } catch {
+        /* skip malformed legacy JSON */
+      }
+    }
+
+    const batch = writeBatch(db);
+    let mutations = 0;
+    const nextLocalEntries: Record<string, PlanEntryDoc> = { ...this.lastPlanEntries };
+    const activeMatchedUids = new Set<string>();
+
+    // 1. Reconcile duplicates (e.g. legacy tr_<uid> vs double-prefixed tr_tr_<uid>) and stale removed UIDs
+    for (const [tId, docs] of byTravelerId.entries()) {
+      const sorted = docs.slice().sort((a, b) => a.entry.id.length - b.entry.id.length || (a.entry.sortOrder || 0) - (b.entry.sortOrder || 0));
+      const keep = sorted[0];
+      const extras = sorted.slice(1);
+      const anyFormer = docs.some((d) => d.data.isFormer === true);
+      const liveUid = docs.map((d) => d.data.uid).find((u) => typeof u === 'string' && activeUidSet.has(u)) || '';
+      const staleRemovedUid = docs.some((d) => typeof d.data.uid === 'string' && d.data.uid && !activeUidSet.has(d.data.uid));
+
+      let nextData: Traveler = { ...keep.data, id: tId };
+      let shouldUpdate = false;
+
+      if (liveUid) {
+        activeMatchedUids.add(liveUid);
+        if (nextData.isFormer || nextData.uid !== liveUid || nextData.isGuest) {
+          nextData = { ...nextData, uid: liveUid, isGuest: false };
+          delete nextData.isFormer;
+          shouldUpdate = true;
+        }
+      } else if (anyFormer || staleRemovedUid) {
+        if (!nextData.isFormer || nextData.uid) {
+          nextData = { ...nextData, uid: undefined, isFormer: true };
+          shouldUpdate = true;
         }
       }
-      return true;
-    });
-    if (!missing.length) return;
+
+      if (shouldUpdate) {
+        const json = JSON.stringify(nextData);
+        if (json.length <= 8000) {
+          const updated: PlanEntryDoc = { ...keep.entry, payloadJson: json };
+          batch.set(doc(db, 'trips', tripCode, 'planEntries', keep.entry.id), {
+            ...updated,
+            updatedBy: this.user.uid,
+            updatedAt: serverTimestamp(),
+          });
+          nextLocalEntries[keep.entry.id] = updated;
+          mutations += 1;
+        }
+      }
+
+      for (const extra of extras) {
+        batch.delete(doc(db, 'trips', tripCode, 'planEntries', extra.entry.id));
+        delete nextLocalEntries[extra.entry.id];
+        mutations += 1;
+      }
+    }
+
+    // 2. Ensure every currently active memberUid has an active traveler entry (reactivating if previously Former)
+    let travelerCount = byTravelerId.size;
+    for (const mUid of activeUidSet) {
+      if (activeMatchedUids.has(mUid)) continue;
+      const canonicalId = toSafeDocId('tr', mUid);
+      const existingList = byTravelerId.get(canonicalId);
+      const prof = this.memberProfiles[mUid];
+      if (existingList?.length) {
+        const keep = existingList.slice().sort((a, b) => a.entry.id.length - b.entry.id.length)[0];
+        const reactivated: Traveler = {
+          ...keep.data,
+          id: canonicalId,
+          name: (prof?.displayName || keep.data.name || 'Traveler').trim().slice(0, 40) || 'Traveler',
+          uid: mUid,
+          color: prof?.color || keep.data.color || TRAVELER_COLORS[0],
+          isGuest: false,
+        };
+        delete reactivated.isFormer;
+        const json = JSON.stringify(reactivated);
+        if (json.length <= 8000) {
+          const entry: PlanEntryDoc = { ...keep.entry, payloadJson: json };
+          batch.set(doc(db, 'trips', tripCode, 'planEntries', keep.entry.id), {
+            ...entry,
+            updatedBy: this.user.uid,
+            updatedAt: serverTimestamp(),
+          });
+          nextLocalEntries[keep.entry.id] = entry;
+          mutations += 1;
+        }
+        continue;
+      }
+
+      if (travelerCount >= 20) break;
+      const traveler: Traveler = {
+        id: canonicalId,
+        name: (prof?.displayName || 'Traveler').trim().slice(0, 40) || 'Traveler',
+        uid: mUid,
+        color: prof?.color || TRAVELER_COLORS[travelerCount % TRAVELER_COLORS.length],
+        isGuest: false,
+      };
+      const json = JSON.stringify(traveler);
+      if (json.length > 8000) continue;
+      const entry: PlanEntryDoc = {
+        id: canonicalId,
+        kind: 'traveler',
+        sortOrder: travelerCount,
+        payloadJson: json,
+      };
+      batch.set(doc(db, 'trips', tripCode, 'planEntries', canonicalId), {
+        ...entry,
+        updatedBy: this.user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      nextLocalEntries[canonicalId] = entry;
+      travelerCount += 1;
+      mutations += 1;
+    }
+
+    if (mutations === 0) return;
 
     this.syncingMemberTravelers = true;
     try {
-      let travelerCount = Object.values(this.lastPlanEntries).filter((e) => e.kind === 'traveler').length;
-      if (travelerCount >= 20) return;
-      const batch = writeBatch(db);
-      let added = 0;
-      for (const mUid of missing) {
-        if (travelerCount >= 20) break;
-        const prof = this.memberProfiles[mUid];
-        const id = toSafeDocId('tr', mUid);
-        const traveler: Traveler = {
-          id,
-          name: (prof?.displayName || 'Traveler').trim().slice(0, 40) || 'Traveler',
-          uid: mUid,
-          color: prof?.color || TRAVELER_COLORS[travelerCount % TRAVELER_COLORS.length],
-          isGuest: false,
-        };
-        const json = JSON.stringify(traveler);
-        if (json.length > 8000) continue;
-        const entry: PlanEntryDoc = {
-          id,
-          kind: 'traveler',
-          sortOrder: travelerCount,
-          payloadJson: json,
-        };
-        batch.set(doc(db, 'trips', tripCode, 'planEntries', id), {
-          ...entry,
-          updatedBy: this.user.uid,
-          updatedAt: serverTimestamp(),
-        });
-        this.lastPlanEntries[id] = entry;
-        travelerCount += 1;
-        added += 1;
-      }
-      if (added > 0) {
-        batch.update(doc(db, 'trips', tripCode), {
-          travelerCount: Math.max(1, Math.min(20, travelerCount)),
-          updatedBy: this.user.uid,
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
-      }
+      batch.update(doc(db, 'trips', tripCode), {
+        travelerCount: Math.max(1, Math.min(20, travelerCount)),
+        updatedBy: this.user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      this.lastPlanEntries = nextLocalEntries;
     } catch {
       /* Non-fatal: owner client will retry on next snapshot */
     } finally {
@@ -1942,15 +2028,56 @@ export class GroupCloudSync {
         updatedBy: ownerUid,
         updatedAt: serverTimestamp(),
       });
+
+      const canonicalId = toSafeDocId('tr', memberUid);
+      const matchedTravelerIds = new Set<string>([canonicalId]);
       const plan = this.cb.getLocalPlan();
       if (plan) {
-        const nextTravelers = plan.travelers.map((t) =>
-          t.uid === memberUid ? { ...t, uid: undefined, isFormer: true } : t
-        );
-        nextTravelers.forEach((t, i) => {
-          const orig = plan.travelers[i];
-          if (orig && orig.uid === memberUid) {
-            const json = JSON.stringify(t);
+        for (const t of plan.travelers) {
+          if (t.uid === memberUid && t.id) matchedTravelerIds.add(t.id);
+        }
+      }
+
+      // Update the exact existing planEntries doc(s) (never double-prefix tr_ -> tr_tr_)
+      const matchingEntries: Array<{ entry: PlanEntryDoc; parsed: Traveler }> = [];
+      for (const entry of Object.values(this.lastPlanEntries)) {
+        if (entry.kind !== 'traveler') continue;
+        try {
+          const parsed = JSON.parse(entry.payloadJson) as Traveler;
+          if (!parsed || typeof parsed !== 'object') continue;
+          if (parsed.uid === memberUid || matchedTravelerIds.has(parsed.id) || entry.id === canonicalId) {
+            matchingEntries.push({ entry, parsed });
+          }
+        } catch {
+          /* ignore malformed entry */
+        }
+      }
+
+      if (matchingEntries.length > 0) {
+        matchingEntries.sort((a, b) => a.entry.id.length - b.entry.id.length);
+        const keep = matchingEntries[0];
+        const nextTraveler: Traveler = {
+          ...keep.parsed,
+          uid: undefined,
+          isFormer: true,
+        };
+        const json = JSON.stringify(nextTraveler);
+        if (json.length <= 8000) {
+          batch.set(doc(db, 'trips', code, 'planEntries', keep.entry.id), {
+            ...keep.entry,
+            payloadJson: json,
+            updatedBy: ownerUid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        for (const dup of matchingEntries.slice(1)) {
+          batch.delete(doc(db, 'trips', code, 'planEntries', dup.entry.id));
+        }
+      } else if (plan) {
+        plan.travelers.forEach((t, i) => {
+          if (t.uid === memberUid) {
+            const nextTraveler: Traveler = { ...t, uid: undefined, isFormer: true };
+            const json = JSON.stringify(nextTraveler);
             if (json.length <= 8000) {
               const id = toSafeDocId('tr', t.id || String(i));
               batch.set(doc(db, 'trips', code, 'planEntries', id), {
@@ -1965,6 +2092,7 @@ export class GroupCloudSync {
           }
         });
       }
+
       await batch.commit();
       const removedName = this.memberProfiles[memberUid]?.displayName || 'a member';
       void this.logActivity(code, 'people', 'member_removed', `Removed ${removedName} from the trip`);
@@ -2207,12 +2335,26 @@ export class GroupCloudSync {
       this.emit('error', 'Only the trip owner can edit the trip roster.');
       return;
     }
+    const prevTravelerEntries: Record<string, PlanEntryDoc> = {};
+    const existingDocIdByTravelerId = new Map<string, string>();
+    for (const [id, entry] of Object.entries(this.lastPlanEntries)) {
+      if (entry.kind !== 'traveler') continue;
+      prevTravelerEntries[id] = entry;
+      try {
+        const parsed = JSON.parse(entry.payloadJson) as { id?: string };
+        const tId = typeof parsed?.id === 'string' && parsed.id.trim() ? parsed.id.trim() : id;
+        const cur = existingDocIdByTravelerId.get(tId);
+        if (!cur || id.length < cur.length) existingDocIdByTravelerId.set(tId, id);
+      } catch {
+        /* ignore */
+      }
+    }
     const cleanList = travelers.slice(0, 20);
     const nextTravelerEntries: Record<string, PlanEntryDoc> = {};
     cleanList.forEach((t, i) => {
       const json = JSON.stringify(t);
       if (json.length > 8000) return;
-      const id = toSafeDocId('tr', t.id || String(i));
+      const id = existingDocIdByTravelerId.get(t.id) || toSafeDocId('tr', t.id || String(i));
       nextTravelerEntries[id] = {
         id,
         kind: 'traveler',
@@ -2220,10 +2362,6 @@ export class GroupCloudSync {
         payloadJson: json,
       };
     });
-    const prevTravelerEntries: Record<string, PlanEntryDoc> = {};
-    for (const [id, entry] of Object.entries(this.lastPlanEntries)) {
-      if (entry.kind === 'traveler') prevTravelerEntries[id] = entry;
-    }
     const { upserts, deletes } = diffRecordMap(prevTravelerEntries, nextTravelerEntries);
 
     try {
@@ -2346,8 +2484,35 @@ export class GroupCloudSync {
       }
 
       const splitPlan = splitPlanForSubcollections(plan);
+      const existingTravelerDocIdById = new Map<string, string>();
+      for (const [id, entry] of Object.entries(this.lastPlanEntries)) {
+        if (entry.kind !== 'traveler') continue;
+        try {
+          const parsed = JSON.parse(entry.payloadJson) as { id?: string };
+          const tId = typeof parsed?.id === 'string' && parsed.id.trim() ? parsed.id.trim() : id;
+          const cur = existingTravelerDocIdById.get(tId);
+          if (!cur || id.length < cur.length) existingTravelerDocIdById.set(tId, id);
+        } catch {
+          /* ignore */
+        }
+      }
       const nextEntries: Record<string, PlanEntryDoc> = {};
-      for (const e of splitPlan.entries) nextEntries[e.id] = e;
+      for (const e of splitPlan.entries) {
+        if (e.kind === 'traveler') {
+          try {
+            const parsed = JSON.parse(e.payloadJson) as { id?: string };
+            const tId = typeof parsed?.id === 'string' && parsed.id.trim() ? parsed.id.trim() : '';
+            const mappedId = tId ? existingTravelerDocIdById.get(tId) : undefined;
+            if (mappedId) {
+              nextEntries[mappedId] = { ...e, id: mappedId };
+              continue;
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        nextEntries[e.id] = e;
+      }
       const nextStops: Record<string, PlanStopDoc> = {};
       for (const s of splitPlan.stops) nextStops[s.id] = s;
 

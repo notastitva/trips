@@ -33,6 +33,7 @@ export interface BalancesViewOptions {
   getActiveDay?: () => number;
   getStopsForDay?: (day: number) => ExpenseStopOption[];
   getMemberName?: (uid: string) => string;
+  getActiveMemberUids?: () => string[] | null;
   getPendingInviteCount?: () => number;
   isExpenseQueued?: (id: string) => boolean;
   getJustSavedExpenseId?: () => string;
@@ -355,8 +356,17 @@ export class BalancesViewController {
     openManagedModal(this.modal);
   }
 
+  private isTravelerInactive(t: { uid?: string; isFormer?: boolean }): boolean {
+    if (t.isFormer) return true;
+    const activeUids = this.opts.getActiveMemberUids?.();
+    if (activeUids && activeUids.length > 0 && t.uid && !activeUids.includes(t.uid)) {
+      return true;
+    }
+    return false;
+  }
+
   private getEligibleTravelers(trip: TripDefinition) {
-    const active = trip.travelers.filter((t) => !t.isFormer);
+    const active = trip.travelers.filter((t) => !this.isTravelerInactive(t));
     return active.length ? active : trip.travelers;
   }
 
@@ -364,7 +374,7 @@ export class BalancesViewController {
     const existingIds = new Set(
       this.isEditingExisting ? draft.payers.filter((p) => p.amount > 0).map((p) => p.travelerId) : []
     );
-    const list = trip.travelers.filter((t) => !t.isFormer || existingIds.has(t.id));
+    const list = trip.travelers.filter((t) => !this.isTravelerInactive(t) || existingIds.has(t.id));
     return list.length ? list : trip.travelers;
   }
 
@@ -372,7 +382,7 @@ export class BalancesViewController {
     const existingIds = new Set(
       this.isEditingExisting ? draft.participants.map((p) => p.travelerId) : []
     );
-    const list = trip.travelers.filter((t) => !t.isFormer || existingIds.has(t.id));
+    const list = trip.travelers.filter((t) => !this.isTravelerInactive(t) || existingIds.has(t.id));
     return list.length ? list : trip.travelers;
   }
 

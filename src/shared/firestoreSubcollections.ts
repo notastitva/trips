@@ -335,7 +335,6 @@ export function reassemblePlanFromSubcollections(
   stops: PlanStopDoc[]
 ): TripDefinition | null {
   const sortedEntries = entries.slice().sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-  const travelers: Traveler[] = [];
   const legs: TripLeg[] = [];
   const bookings: BookingItem[] = [];
   const stays: StayItem[] = [];
@@ -350,11 +349,28 @@ export function reassemblePlanFromSubcollections(
   const emergencyFields: WalletFieldSpec[] = [];
   const perLegNotes: Record<string, string> = {};
 
+  const travelersById = new Map<string, Traveler>();
   for (const e of sortedEntries) {
     const parsed = safeJsonParse(e.payloadJson);
     if (!parsed || typeof parsed !== 'object') continue;
-    if (e.kind === 'traveler') travelers.push(parsed as Traveler);
-    else if (e.kind === 'leg') legs.push(parsed as TripLeg);
+    if (e.kind === 'traveler') {
+      const cand = parsed as Traveler;
+      const key = typeof cand.id === 'string' && cand.id.trim() ? cand.id.trim() : e.id;
+      const prev = travelersById.get(key);
+      if (!prev) {
+        travelersById.set(key, cand.isFormer ? { ...cand, uid: undefined, isFormer: true } : cand);
+      } else {
+        const mergedFormer = Boolean(prev.isFormer || cand.isFormer);
+        travelersById.set(
+          key,
+          mergedFormer
+            ? { ...prev, ...cand, id: prev.id || cand.id, uid: undefined, isFormer: true }
+            : { ...prev, ...cand, id: prev.id || cand.id }
+        );
+      }
+      continue;
+    }
+    if (e.kind === 'leg') legs.push(parsed as TripLeg);
     else if (e.kind === 'booking') bookings.push(parsed as BookingItem);
     else if (e.kind === 'stay') stays.push(parsed as StayItem);
     else if (e.kind === 'day') dayMetas.push(parsed as Omit<TripDay, 'stops'>);
@@ -371,6 +387,7 @@ export function reassemblePlanFromSubcollections(
       if (ln.legName && ln.note) perLegNotes[ln.legName] = ln.note;
     }
   }
+  const travelers = Array.from(travelersById.values());
 
   const stopsByDay = new Map<number, TripStop[]>();
   for (const st of stops.slice().sort((a, b) => a.day - b.day || (a.sortOrder || 0) - (b.sortOrder || 0))) {

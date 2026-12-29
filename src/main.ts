@@ -591,6 +591,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     getActiveDay: () => Number(progress?.activeDay) || 1,
     getStopsForDay: (day: number) => getStopsForDay(day),
     getMemberName: getMemberNameByUid,
+    getActiveMemberUids: () =>
+      isCloudBoundToActiveTrip() && latestCloudStatus?.members?.length
+        ? latestCloudStatus.members.map((m) => m.uid).filter(Boolean)
+        : null,
     getPendingInviteCount: () => {
       const nowMs = Date.now();
       return (latestCloudStatus?.invites || []).filter(
