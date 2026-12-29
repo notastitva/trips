@@ -955,15 +955,28 @@ import { TripWizardController } from './ui/tripWizard.ts';
           const confirming = pendingDeleteTripId === t.id;
           const cloudSummary = t.cloudCode ? cloudTripSummaries.find((c) => c.code === t.cloudCode) : null;
           const isSoloCloudOwner = Boolean(t.cloudCode && (!cloudSummary || (cloudSummary.isOwner && cloudSummary.memberCount <= 1)));
+          let activeTravelerCount = t.travelerCount;
+          if (isActive && activeTrip) {
+            const liveUids =
+              isCloudBoundToActiveTrip() && latestCloudStatus?.members?.length
+                ? new Set(latestCloudStatus.members.map((m) => m.uid).filter(Boolean))
+                : null;
+            const activeOnly = activeTrip.travelers.filter(
+              (tr) => !tr.isFormer && !(liveUids && tr.uid && !liveUids.has(tr.uid))
+            );
+            activeTravelerCount = activeOnly.length || 1;
+          } else if (t.cloudCode && cloudSummary) {
+            activeTravelerCount = Math.max(1, cloudSummary.memberCount);
+          }
           return (
-            `<div class="trip-switcher-card${isActive ? ' is-active' : ''}">` +
+            `<div class="trip-switcher-card${isActive ? ' is-active' : ''}${confirming ? ' is-confirming' : ''}">` +
               `<button type="button" class="trip-switcher-main" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">` +
                 `<div class="trip-switcher-title-row">` +
                   `<strong>${escapeHtml(t.title)}</strong>` +
                   (t.cloudCode ? '<span class="trip-sync-badge">Synced</span>' : '') +
                 '</div>' +
                 `<div class="trip-switcher-sub">${escapeHtml(t.dateLabel)} · ${escapeHtml(t.legsLabel)}</div>` +
-                `<div class="trip-switcher-meta">${t.totalDays}D · ${t.travelerCount} ${t.travelerCount === 1 ? 'traveler' : 'travelers'}</div>` +
+                `<div class="trip-switcher-meta">${t.totalDays}D · ${activeTravelerCount} ${activeTravelerCount === 1 ? 'traveler' : 'travelers'}</div>` +
               '</button>' +
               '<div class="trip-switcher-actions">' +
                 (confirming
@@ -976,7 +989,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
                         '<button type="button" class="btn btn-sm btn-ghost" data-app-action="cancel-delete-trip">Cancel</button>' +
                       '</div>' +
                       (t.cloudCode && isSignedIn
-                        ? `<span class="trip-switcher-confirm-note">${isSoloCloudOwner ? 'Delete All removes local + cloud permanently.' : 'Leave &amp; Remove leaves the shared trip.'}</span>`
+                        ? `<span class="trip-switcher-confirm-note">${isSoloCloudOwner ? 'Remove Local hides on this phone only. Delete All permanently deletes local + cloud.' : 'Remove Local hides on this phone only. Leave & Remove exits the shared trip.'}</span>`
                         : '') +
                     '</div>'
                   : `<button type="button" class="btn btn-sm btn-ghost" data-app-action="adapt-trip" data-trip-id="${escapeHtml(t.id)}">Edit</button>` +
@@ -998,11 +1011,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
           .map((c) => {
             const confirmingCloud = pendingDeleteCloudCode === c.code;
             const actionLabel = c.isOwner && c.memberCount <= 1 ? 'Delete' : 'Leave';
+            const datePart = c.dateLabel || 'Synced Trip';
+            const metaLine = /\b\d+D\b/i.test(datePart)
+              ? `${datePart} · ${c.code}`
+              : `${datePart} · ${c.totalDays}D · ${c.code}`;
             return (
-              '<div class="member-row">' +
+              `<div class="member-row${confirmingCloud ? ' is-confirming' : ''}">` +
                 '<div class="invite-meta-col">' +
                   `<span class="invite-hint-line"><strong>${escapeHtml(c.title)}</strong></span>` +
-                  `<span class="invite-sub-line"><span>${escapeHtml(c.dateLabel || 'Synced Trip')} · ${c.totalDays}D · ${escapeHtml(c.code)}</span></span>` +
+                  `<span class="invite-sub-line"><span>${escapeHtml(metaLine)}</span></span>` +
                 '</div>' +
                 '<div class="member-row-actions">' +
                   (confirmingCloud

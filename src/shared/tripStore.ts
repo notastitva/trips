@@ -60,13 +60,14 @@ export function createBrowserStorageAdapter(): StorageAdapter {
 }
 
 export function buildSummaryMeta(trip: TripDefinition, cloudCode?: string, ownerUid?: string): TripSummaryMeta {
+  const activeCount = trip.travelers.filter((t) => !t.isFormer).length || trip.travelers.length || 1;
   return {
     id: trip.id,
     title: trip.title,
     dateLabel: trip.dateLabel,
     legsLabel: trip.legs.map((l) => l.name).join(' → '),
     totalDays: trip.totalDays,
-    travelerCount: trip.travelers.length,
+    travelerCount: activeCount,
     ...(cloudCode ? { cloudCode } : {}),
     ...(ownerUid ? { ownerUid } : {}),
     updatedAt: trip.updatedAt || Date.now(),

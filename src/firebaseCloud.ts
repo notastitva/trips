@@ -1651,8 +1651,22 @@ export class GroupCloudSync {
       })
     );
     const out: CloudTripSummary[] = [];
-    for (const r of results) {
-      if (r.status === 'fulfilled' && r.value) out.push(r.value);
+    const missingCodes: string[] = [];
+    results.forEach((r, idx) => {
+      if (r.status === 'fulfilled') {
+        if (r.value) out.push(r.value);
+        else missingCodes.push(codes[idx]);
+      }
+    });
+    if (missingCodes.length) {
+      const next = this.tripIds.filter((c) => !missingCodes.includes(c));
+      if (next.length !== this.tripIds.length) {
+        this.tripIds = next;
+        void updateDoc(doc(db, 'users', uid), {
+          tripIds: next,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
     }
     return out;
   }
