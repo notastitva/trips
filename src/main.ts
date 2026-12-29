@@ -1186,7 +1186,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (stickyProg && activeDayObj) {
       const stops = getStopsForDay(activeDayObj.day);
       const done = stops.filter((s) => progress!.checkedStops[s.id]).length;
+      const { pct } = computeDayCompletion(stops.length, done);
       stickyProg.textContent = `${done}/${stops.length}`;
+      const stickyFill = document.getElementById('mobile-sticky-daybar-fill');
+      if (stickyFill) stickyFill.style.width = `${pct}%`;
     }
 
     if (!daysRoot) return;
@@ -3366,6 +3369,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
         balancesView.renderExpensesFeed();
         showToast('Discarded failed queued change.');
       }
+      return;
+    }
+    if (action === 'scroll-top') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (action === 'copy-text') {

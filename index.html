@@ -32,10 +32,11 @@
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
-  <div class="mobile-sticky-daybar no-print" id="mobile-sticky-daybar" aria-live="polite">
+  <button type="button" class="mobile-sticky-daybar no-print" id="mobile-sticky-daybar" data-app-action="scroll-top" aria-label="Scroll back to top of day">
     <span id="mobile-sticky-day-label">Day 1</span>
-    <span class="mobile-sticky-daybar-meta" id="mobile-sticky-day-progress">0/0</span>
-  </div>
+    <span class="mobile-sticky-daybar-meta"><span id="mobile-sticky-day-progress">0/0</span> <span class="mobile-sticky-top-arrow" aria-hidden="true">↑</span></span>
+    <span class="mobile-sticky-daybar-track" aria-hidden="true"><span class="mobile-sticky-daybar-fill" id="mobile-sticky-daybar-fill"></span></span>
+  </button>
 
   <div class="app-shell">
     <!-- Calm Minimal Header -->
@@ -576,8 +577,11 @@
                     <button type="button" class="btn btn-sm btn-teal" data-app-action="cloud-copy-invite">Copy Link</button>
                   </div>
                 </div>
-                <div id="sync-qr-svg-box" class="sync-qr-svg-box"></div>
-                <p class="sync-qr-caption" id="sync-qr-caption"></p>
+                <details class="qr-disclosure mt-xs">
+                  <summary class="qr-disclosure-summary">Show invite QR code</summary>
+                  <div id="sync-qr-svg-box" class="sync-qr-svg-box"></div>
+                  <p class="sync-qr-caption" id="sync-qr-caption"></p>
+                </details>
               </div>
 
               <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
@@ -615,27 +619,29 @@
           </div>
 
           <div class="card group-card mt-md">
-            <p class="cloud-code-label m-0">Role Permissions</p>
-            <div class="role-matrix mt-xs">
-              <div class="role-matrix-col">
-                <div class="role-pill role-pill-owner">Owner</div>
-                <ul class="role-list">
-                  <li>Invite &amp; remove verified Google members</li>
-                  <li>Transfer ownership via <strong>Make Owner</strong></li>
-                  <li>Edit trip plan, budget cap &amp; cash buffer directly</li>
-                  <li>Review conflicts (<strong>Accept</strong>, <strong>Reject</strong>, or <strong>Keep Both</strong>)</li>
-                </ul>
+            <details class="role-details">
+              <summary class="role-details-summary">Role Permissions <span class="role-details-hint">(Owner vs Member)</span></summary>
+              <div class="role-matrix mt-xs">
+                <div class="role-matrix-col">
+                  <div class="role-pill role-pill-owner">Owner</div>
+                  <ul class="role-list">
+                    <li>Invite &amp; remove verified Google members</li>
+                    <li>Transfer ownership via <strong>Make Owner</strong></li>
+                    <li>Edit trip plan, budget cap &amp; cash buffer directly</li>
+                    <li>Review conflicts (<strong>Accept</strong>, <strong>Reject</strong>, or <strong>Keep Both</strong>)</li>
+                  </ul>
+                </div>
+                <div class="role-matrix-col">
+                  <div class="role-pill role-pill-member">Member</div>
+                  <ul class="role-list">
+                    <li>Add &amp; edit expenses, notes, custom stops &amp; packing</li>
+                    <li>Non-conflicting offline updates auto-merge online</li>
+                    <li>Overlapping edits &amp; budget changes route to Owner</li>
+                    <li>Export offline updates to share directly with Owner</li>
+                  </ul>
+                </div>
               </div>
-              <div class="role-matrix-col">
-                <div class="role-pill role-pill-member">Member</div>
-                <ul class="role-list">
-                  <li>Add &amp; edit expenses, notes, custom stops &amp; packing</li>
-                  <li>Non-conflicting offline updates auto-merge online</li>
-                  <li>Overlapping edits &amp; budget changes route to Owner</li>
-                  <li>Export offline updates to share directly with Owner</li>
-                </ul>
-              </div>
-            </div>
+            </details>
           </div>
 
           <div class="card group-card mt-md" id="cloud-travelers-section">

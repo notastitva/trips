@@ -5602,18 +5602,22 @@ html[data-theme="dark"] .tools-popover {
     top: 0;
     left: 0;
     right: 0;
+    width: 100%;
     z-index: 60;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
-    background: var(--surface);
+    padding: calc(9px + env(safe-area-inset-top, 0px)) 16px 10px;
+    border: 0;
     border-bottom: 1px solid var(--border);
+    background: var(--surface);
     box-shadow: 0 2px 10px rgba(28, 25, 23, 0.08);
     font-size: 12.5px;
     font-weight: 600;
     color: var(--ink);
+    text-align: left;
+    cursor: pointer;
     transform: translateY(-100%);
     opacity: 0;
     pointer-events: none;
@@ -5627,9 +5631,34 @@ html[data-theme="dark"] .tools-popover {
   }
 
   .mobile-sticky-daybar-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: var(--teal-dark);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  .mobile-sticky-top-arrow {
+    font-size: 11px;
+    opacity: 0.72;
+  }
+
+  .mobile-sticky-daybar-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2.5px;
+    background: var(--surface-soft);
+  }
+
+  .mobile-sticky-daybar-fill {
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: var(--teal);
+    transition: width 0.25s ease;
   }
 }
 
@@ -9590,8 +9619,133 @@ html[data-theme="dark"] .invite-email-warn {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .budget-cat-seg {
+  .budget-cat-seg,
+  .mobile-sticky-daybar-fill {
     transition: none;
+  }
+}
+
+/* ---------- Phase 4: Group Declutter Disclosures ---------- */
+.qr-disclosure {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.qr-disclosure-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--teal-dark);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qr-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.qr-disclosure-summary::before {
+  content: "▸";
+  font-size: 11px;
+  transition: transform 0.15s ease;
+}
+
+.qr-disclosure[open] > .qr-disclosure-summary::before {
+  transform: rotate(90deg);
+}
+
+.role-details-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.role-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.role-details-summary::before {
+  content: "▸";
+  font-size: 11px;
+  color: var(--teal-dark);
+  transition: transform 0.15s ease;
+}
+
+.role-details[open] > .role-details-summary::before {
+  transform: rotate(90deg);
+}
+
+.role-details-hint {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--subtle);
+}
+
+/* ---------- Phase 4: Crisp Pocket Print / PDF Keepsake ---------- */
+@media print {
+  .stop-map-pin,
+  .day-card-progress,
+  .day-card-nav,
+  .stop-disclosure-chevron,
+  .budget-sync-pill,
+  .quick-split-pills,
+  .booking-pnr-copy,
+  .mobile-sticky-daybar {
+    display: none !important;
+  }
+
+  body.print-cheatsheet-mode #panel-group {
+    display: none !important;
+  }
+
+  .day-card,
+  .slot-group,
+  .stop-row,
+  .booking-card,
+  .budget-hero-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
+
+  .stop-row.is-done,
+  .stop-row.is-skipped {
+    opacity: 1 !important;
+  }
+
+  .stop-row.is-done .stop-summary-title {
+    color: var(--ink) !important;
+  }
+
+  .site-title {
+    font-size: 20pt !important;
+  }
+
+  .day-card-title {
+    font-size: 14pt !important;
+  }
+
+  .booking-card {
+    border-color: #c7bfb2 !important;
+    background: #ffffff !important;
+  }
+
+  .booking-card-footer {
+    border-top-color: #c7bfb2 !important;
+  }
+
+  .slot-timeline::before {
+    background: #d5cdc0 !important;
   }
 }
 
