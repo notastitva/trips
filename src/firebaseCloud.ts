@@ -2230,8 +2230,53 @@ export class GroupCloudSync {
     }
   }
 
+  private async verifyLeaseActiveOrPause(): Promise<boolean> {
+    if (!this.user) return false;
+    if (this.deviceSessionPaused) {
+      this.emit(
+        'offline',
+        `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+      );
+      return false;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return true;
+    }
+    try {
+      const leaseSnap = await getDoc(doc(db, 'users', this.user.uid));
+      if (leaseSnap.exists()) {
+        const leaseData = leaseSnap.data();
+        const check = evaluateDeviceLease(this.localDeviceId, {
+          activeDeviceId: typeof leaseData.activeDeviceId === 'string' ? leaseData.activeDeviceId : '',
+          activeDeviceLabel: typeof leaseData.activeDeviceLabel === 'string' ? leaseData.activeDeviceLabel : '',
+        });
+        if (check.status === 'paused_by_other') {
+          this.deviceSessionPaused = true;
+          this.pausedByDeviceLabel = check.otherDeviceLabel;
+          this.cleanupListeners();
+          this.emit('offline', `Syncing paused — your account is active on ${check.otherDeviceLabel}.`);
+          this.cb.onNotice?.(
+            `Syncing paused on this device because you signed in on ${check.otherDeviceLabel}.`
+          );
+          return false;
+        }
+      }
+    } catch {
+      /* Transient read failures should not lock out normal offline/error handling */
+    }
+    return true;
+  }
+
   public async pushPlan(plan: TripDefinition): Promise<void> {
     if (!this.user || !this.activeTripCode || this.applyingRemote) return;
+    if (this.deviceSessionPaused) {
+      this.lastPlanDigest = '';
+      this.emit(
+        'offline',
+        `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+      );
+      return;
+    }
     const digest = JSON.stringify(plan);
     if (digest === this.lastPlanDigest) return;
     const uid = this.user.uid;
@@ -2261,6 +2306,11 @@ export class GroupCloudSync {
       } else {
         await this.flushOutboxNow();
       }
+      return;
+    }
+
+    if (!(await this.verifyLeaseActiveOrPause())) {
+      this.lastPlanDigest = '';
       return;
     }
 
@@ -2387,9 +2437,14 @@ export class GroupCloudSync {
     };
     enqueueOutboxOp(this.outboxStorage, uid, code, op);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isOffline) {
+    if (isOffline || this.deviceSessionPaused) {
       const count = loadOutbox(this.outboxStorage, uid, code).length;
-      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued.`);
+      this.emit(
+        'offline',
+        this.deviceSessionPaused
+          ? `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+          : `Offline — ${count} change${count === 1 ? '' : 's'} queued.`
+      );
       return 'queued';
     }
     await this.flushOutboxNow();
@@ -2420,9 +2475,14 @@ export class GroupCloudSync {
     };
     enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isOffline) {
+    if (isOffline || this.deviceSessionPaused) {
       const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
-      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      this.emit(
+        'offline',
+        this.deviceSessionPaused
+          ? `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+          : `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`
+      );
       return;
     }
     await this.flushOutboxNow();
@@ -2447,9 +2507,14 @@ export class GroupCloudSync {
     };
     enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isOffline) {
+    if (isOffline || this.deviceSessionPaused) {
       const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
-      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      this.emit(
+        'offline',
+        this.deviceSessionPaused
+          ? `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+          : `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`
+      );
       return;
     }
     await this.flushOutboxNow();
@@ -2483,9 +2548,14 @@ export class GroupCloudSync {
     };
     enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isOffline) {
+    if (isOffline || this.deviceSessionPaused) {
       const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
-      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      this.emit(
+        'offline',
+        this.deviceSessionPaused
+          ? `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+          : `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`
+      );
       return;
     }
     await this.flushOutboxNow();
@@ -2509,9 +2579,14 @@ export class GroupCloudSync {
     };
     enqueueOutboxOp(this.outboxStorage, this.user.uid, this.activeTripCode, op);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (isOffline) {
+    if (isOffline || this.deviceSessionPaused) {
       const count = loadOutbox(this.outboxStorage, this.user.uid, this.activeTripCode).length;
-      this.emit('offline', `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`);
+      this.emit(
+        'offline',
+        this.deviceSessionPaused
+          ? `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+          : `Offline — ${count} change${count === 1 ? '' : 's'} queued and will sync when reconnected.`
+      );
       return;
     }
     await this.flushOutboxNow();
@@ -2519,6 +2594,7 @@ export class GroupCloudSync {
 
   public async clearTripExpensesAndSettlements(): Promise<void> {
     if (!this.user || !this.activeTripCode) return;
+    if (!(await this.verifyLeaseActiveOrPause())) return;
     const code = this.activeTripCode;
     try {
       for (const sub of ['expenses', 'settlements'] as const) {
@@ -3616,6 +3692,9 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
       return { ok: false, error: 'Only the trip owner can accept change requests.' };
     }
+    if (!(await this.verifyLeaseActiveOrPause())) {
+      return { ok: false, error: `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.` };
+    }
     const req = this.changeRequests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return { ok: false, error: 'Change request is no longer pending.' };
     const code = this.activeTripCode;
@@ -3714,6 +3793,9 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
       return { ok: false, error: 'Only the trip owner can reject change requests.' };
     }
+    if (!(await this.verifyLeaseActiveOrPause())) {
+      return { ok: false, error: `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.` };
+    }
     const req = this.changeRequests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return { ok: false, error: 'Change request is no longer pending.' };
     const code = this.activeTripCode;
@@ -3735,6 +3817,9 @@ export class GroupCloudSync {
   public async resolveConflictKeepBoth(reqId: string, resolutionNote = ''): Promise<{ ok: boolean; error?: string }> {
     if (!this.user || !this.activeTripCode || this.ownerUid !== this.user.uid) {
       return { ok: false, error: 'Only the trip owner can resolve conflicts.' };
+    }
+    if (!(await this.verifyLeaseActiveOrPause())) {
+      return { ok: false, error: `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.` };
     }
     const req = this.changeRequests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return { ok: false, error: 'Change request is no longer pending.' };
@@ -3791,6 +3876,9 @@ export class GroupCloudSync {
 
   public async cancelChangeRequest(reqId: string): Promise<{ ok: boolean; error?: string }> {
     if (!this.user || !this.activeTripCode) return { ok: false, error: 'Not signed in.' };
+    if (!(await this.verifyLeaseActiveOrPause())) {
+      return { ok: false, error: `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.` };
+    }
     const code = this.activeTripCode;
     const req = this.changeRequests.find((r) => r.id === reqId);
     try {
@@ -3818,10 +3906,12 @@ export class GroupCloudSync {
       this.debounceTimer = null;
       void this.pushProgressNow();
     }
-    void this.flushOutboxNow();
+    if (!this.deviceSessionPaused) {
+      void this.flushOutboxNow();
+    }
   }
 
-  private async pushProgressNow(): Promise<void> {
+  private async pushProgressNow(skipLeaseCheck = false): Promise<void> {
     if (!this.user || !this.activeTripCode || this.applyingRemote) return;
     const raw = this.cb.getLocalProgress();
     if (!raw) return;
@@ -3833,6 +3923,8 @@ export class GroupCloudSync {
     const code = this.activeTripCode;
     const isOwner = Boolean(this.ownerUid && this.ownerUid === uid);
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const paused = this.deviceSessionPaused;
+    const deferToOutbox = isOffline || paused;
     const authorName = (this.user.displayName || this.user.email || 'Collaborator').slice(0, 80);
 
     const prevCore = this.lastProgressCore;
@@ -3866,7 +3958,7 @@ export class GroupCloudSync {
     };
 
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
-    if (prevCore && (budgetChanged || (!isOffline && prevCore.version !== split.core.version))) {
+    if (prevCore && (budgetChanged || (!deferToOutbox && prevCore.version !== split.core.version))) {
       if (budgetChanged && !isOwner) {
         // Protected budget fields require owner approval via changeRequests.
         queueOp(
@@ -3877,7 +3969,7 @@ export class GroupCloudSync {
           { ...split.core } as unknown as Record<string, unknown>,
           `Budget cap / cash buffer update (₹${split.core.budgetCap.toLocaleString('en-IN')})`
         );
-      } else if (isOffline) {
+      } else if (deferToOutbox) {
         queueOp(
           'meta/progress',
           'progress',
@@ -3895,7 +3987,7 @@ export class GroupCloudSync {
           })
         );
       }
-    } else if (!prevCore && isOwner && !isOffline) {
+    } else if (!prevCore && isOwner && !deferToOutbox) {
       ops.push((b) =>
         b.set(doc(db, 'trips', code, 'meta', 'progress'), {
           ...split.core,
@@ -3906,7 +3998,7 @@ export class GroupCloudSync {
     }
 
     const onlineActivitySummaries: Array<{ action: string; summary: string; detail?: string }> = [];
-    if (budgetChanged && isOwner && !isOffline) {
+    if (budgetChanged && isOwner && !deferToOutbox) {
       onlineActivitySummaries.push({
         action: 'budget_updated',
         summary: `Updated budget cap to ₹${split.core.budgetCap.toLocaleString('en-IN')}`,
@@ -3956,7 +4048,7 @@ export class GroupCloudSync {
       for (const [id, val] of upserts) {
         const opKind: 'add' | 'update' = prev[id] ? 'update' : 'add';
         const natural = describeProgressActivity(sub, val, prev[id], labelLookup, opKind);
-        if (isOffline) {
+        if (deferToOutbox) {
           queueOp(sub, id, 'upsert', prev[id] ? { ...prev[id] } : null, { ...val }, natural);
         } else {
           ops.push((b) =>
@@ -3976,7 +4068,7 @@ export class GroupCloudSync {
       }
       for (const id of deletes) {
         const natural = describeProgressActivity(sub, undefined, prev[id], labelLookup, 'remove');
-        if (isOffline) {
+        if (deferToOutbox) {
           queueOp(sub, id, 'delete', prev[id] ? { ...prev[id] } : null, null, natural);
         } else {
           ops.push((b) => b.delete(doc(db, 'trips', code, sub, id)));
@@ -4021,6 +4113,13 @@ export class GroupCloudSync {
       return;
     }
 
+    // Re-check single-device lease right before any direct Firestore commit so a race
+    // before onSnapshot fires can never push edits from a superseded device.
+    if (ops.length > 0 && !skipLeaseCheck && !(await this.verifyLeaseActiveOrPause())) {
+      await this.pushProgressNow(true);
+      return;
+    }
+
     const prevSnapshot = {
       core: this.lastProgressCore,
       stopNotes: this.lastStopNotes,
@@ -4052,12 +4151,17 @@ export class GroupCloudSync {
         for (const fn of ops.slice(i, i + 400)) fn(batch);
         await batch.commit();
       }
-      if (!isOffline) {
+      if (!deferToOutbox) {
         for (const ev of onlineActivitySummaries) {
           void this.logActivity(code, 'plan', ev.action, ev.summary, ev.detail || '');
         }
       }
-      if (queuedOutboxOps.length > 0 && !isOffline) {
+      if (paused) {
+        this.emit(
+          'offline',
+          `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+        );
+      } else if (queuedOutboxOps.length > 0 && !isOffline) {
         void this.flushOutboxNow();
         this.cb.onNotice?.('Budget change sent to the trip owner for approval.');
       } else if (isOffline && queuedOutboxOps.length > 0) {

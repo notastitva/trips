@@ -315,4 +315,51 @@ describe('splits engine (Who Paid What)', () => {
     assert.equal(groups[1].label, 'Pre-Trip');
     assert.equal(groups[1].total, 5000);
   });
+
+  it('excludes Former members from new quick-add parsing and empty-participant split fallbacks', () => {
+    const groupWithFormer: Traveler[] = [
+      { id: 't1', name: 'Aman', color: '#0d9488', isGuest: false },
+      { id: 't2', name: 'Priya', color: '#d97706', isGuest: false },
+      { id: 't3', name: 'Manish', color: '#0284c7', isGuest: false, isFormer: true },
+    ];
+    const parsed = parseQuickExpenseOffline(
+      'Dinner 1000 paid by Manish for Manish and Priya',
+      groupWithFormer,
+      't1',
+      ['prepaid', 'upi_card', 'cash']
+    );
+    assert.equal(parsed.paidByTravelerId, 't1');
+    assert.deepEqual(parsed.participantIds, ['t2']);
+
+    const parsedDefault = parseQuickExpenseOffline(
+      'Coffee 400',
+      groupWithFormer,
+      't1',
+      ['prepaid', 'upi_card', 'cash']
+    );
+    assert.deepEqual(parsedDefault.participantIds, ['t1', 't2']);
+
+    for (const splitMode of ['equal', 'selected', 'exact', 'shares'] as const) {
+      const shares = resolveExpenseShares(
+        {
+          id: `e_${splitMode}`,
+          title: 'Test',
+          day: 1,
+          category: 'dining',
+          paymentMode: 'upi_card',
+          amount: 1000,
+          payers: [{ travelerId: 't1', amount: 1000 }],
+          splitMode,
+          participants: [],
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        groupWithFormer
+      );
+      assert.deepEqual(
+        shares.map((s) => s.travelerId),
+        ['t1', 't2']
+      );
+    }
+  });
 });

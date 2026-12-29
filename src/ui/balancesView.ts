@@ -315,16 +315,21 @@ export class BalancesViewController {
     } else {
       this.isEditingExisting = false;
       this.dayChosen = prefill?.day !== undefined || Boolean(prefill?.linkedItemId);
-      const activeTravelers = trip.travelers.filter((t) => !t.isFormer);
-      const defaultPool = activeTravelers.length ? activeTravelers : trip.travelers;
+      const defaultPool = this.getEligibleTravelers(trip);
+      const poolIds = new Set(defaultPool.map((t) => t.id));
       const defaultActivePayer = defaultPool.some((t) => t.id === defaultPayerId)
         ? defaultPayerId
         : defaultPool[0]?.id || defaultPayerId;
       const amount = Math.max(0, Math.round(Number(prefill?.amount) || 0));
-      const payers =
-        prefill?.payers && prefill.payers.length
-          ? prefill.payers.map((p) => ({ ...p }))
-          : [{ travelerId: defaultActivePayer, amount }];
+      const filteredPayers = (prefill?.payers || [])
+        .filter((p) => poolIds.has(p.travelerId))
+        .map((p) => ({ ...p }));
+      const payers = filteredPayers.length
+        ? filteredPayers
+        : [{ travelerId: defaultActivePayer, amount }];
+      const filteredParticipants = (prefill?.participants || [])
+        .filter((p) => poolIds.has(p.travelerId))
+        .map((p) => ({ ...p }));
       this.editingDraft = {
         id: makeSafeId('ex'),
         ...(prefill?.linkedItemId ? { linkedItemId: prefill.linkedItemId } : {}),
@@ -335,10 +340,9 @@ export class BalancesViewController {
         amount,
         payers,
         splitMode: prefill?.splitMode || 'equal',
-        participants:
-          prefill?.participants && prefill.participants.length
-            ? prefill.participants.map((p) => ({ ...p }))
-            : defaultPool.map((t) => ({ travelerId: t.id, shares: 1 })),
+        participants: filteredParticipants.length
+          ? filteredParticipants
+          : defaultPool.map((t) => ({ travelerId: t.id, shares: 1 })),
         note: prefill?.note || '',
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -349,6 +353,27 @@ export class BalancesViewController {
     this.editorErrors = {};
     this.renderEditorModal();
     openManagedModal(this.modal);
+  }
+
+  private getEligibleTravelers(trip: TripDefinition) {
+    const active = trip.travelers.filter((t) => !t.isFormer);
+    return active.length ? active : trip.travelers;
+  }
+
+  private getSelectablePayers(trip: TripDefinition, draft: ExpenseEntry) {
+    const existingIds = new Set(
+      this.isEditingExisting ? draft.payers.filter((p) => p.amount > 0).map((p) => p.travelerId) : []
+    );
+    const list = trip.travelers.filter((t) => !t.isFormer || existingIds.has(t.id));
+    return list.length ? list : trip.travelers;
+  }
+
+  private getSelectableParticipants(trip: TripDefinition, draft: ExpenseEntry) {
+    const existingIds = new Set(
+      this.isEditingExisting ? draft.participants.map((p) => p.travelerId) : []
+    );
+    const list = trip.travelers.filter((t) => !t.isFormer || existingIds.has(t.id));
+    return list.length ? list : trip.travelers;
   }
 
   public closeEditor(): void {
@@ -365,21 +390,25 @@ export class BalancesViewController {
     const draft = this.editingDraft;
     if (!body || !trip || !draft) return;
 
-    const primaryPayerId = draft.payers[0]?.travelerId || trip.travelers[0]?.id || '';
+    const selectablePayers = this.getSelectablePayers(trip, draft);
+    const selectableParticipants = this.getSelectableParticipants(trip, draft);
+    const primaryPayerId = draft.payers[0]?.travelerId || selectablePayers[0]?.id || '';
     const payerMap = new Map(draft.payers.map((p) => [p.travelerId, p.amount]));
     const participantMap = new Map(draft.participants.map((p) => [p.travelerId, p]));
     const selectedSet = new Set(draft.participants.map((p) => p.travelerId));
     const validation = validateExpenseSplit(draft, trip.travelers);
+    const labelName = (t: { name: string; isFormer?: boolean }) =>
+      t.isFormer ? `${t.name} (Former)` : t.name;
 
     const payerSum = draft.payers.reduce((s, p) => s + (p.amount || 0), 0);
     const payerRem = draft.amount - payerSum;
     const payerSection = this.multiPayerOpen
       ? '<div class="split-rows">' +
-        trip.travelers
+        selectablePayers
           .map(
             (t) =>
               '<label class="split-input-row">' +
-                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)}</span>` +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(labelName(t))}</span>` +
                 `<input type="number" min="0" step="1" class="text-input tabular split-num-input" data-exp-payer-amt="${escapeHtml(t.id)}" value="${payerMap.get(t.id) || ''}" placeholder="0" />` +
               '</label>'
           )
@@ -389,11 +418,11 @@ export class BalancesViewController {
           : '') +
         '</div>'
       : '<div class="wizard-chip-row">' +
-        trip.travelers
+        selectablePayers
           .map(
             (t) =>
               `<button type="button" class="filter-pill${primaryPayerId === t.id ? ' is-active' : ''}" data-exp-action="set-single-payer" data-id="${escapeHtml(t.id)}">` +
-                `${escapeHtml(t.name)}` +
+                `${escapeHtml(labelName(t))}` +
               '</button>'
           )
           .join('') +
@@ -401,20 +430,19 @@ export class BalancesViewController {
 
     let splitSection = '';
     const activeCount = draft.splitMode === 'equal' && draft.participants.length
-      ? draft.participants.filter((p) => trip.travelers.some((t) => t.id === p.travelerId)).length
-      : trip.travelers.filter((t) => !t.isFormer).length || trip.travelers.length;
+      ? draft.participants.filter((p) => selectableParticipants.some((t) => t.id === p.travelerId)).length
+      : selectableParticipants.length;
     if (draft.splitMode === 'equal') {
       splitSection = `<p class="wizard-muted-note m-0" id="exp-equal-preview">Split equally across ${activeCount} traveler${activeCount === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, activeCount)))) : '₹0'} each approx.).</p>`;
     } else if (draft.splitMode === 'selected') {
       splitSection =
         '<p class="wizard-muted-note m-0" style="margin-bottom:8px;">Uncheck yourself if you paid for someone else without involving yourself.</p>' +
         '<div class="wizard-chip-row">' +
-          trip.travelers
-            .filter((t) => !t.isFormer || selectedSet.has(t.id))
+          selectableParticipants
             .map(
               (t) =>
                 `<button type="button" class="filter-pill${selectedSet.has(t.id) ? ' is-active' : ''}" data-exp-action="toggle-participant" data-id="${escapeHtml(t.id)}">` +
-                  `${selectedSet.has(t.id) ? '✓ ' : ''}${escapeHtml(t.isFormer ? `${t.name} (Former)` : t.name)}` +
+                  `${selectedSet.has(t.id) ? '✓ ' : ''}${escapeHtml(labelName(t))}` +
                 '</button>'
             )
             .join('') +
@@ -424,11 +452,11 @@ export class BalancesViewController {
       const exactRem = draft.amount - exactSum;
       splitSection =
         '<div class="split-rows">' +
-        trip.travelers
+        selectableParticipants
           .map(
             (t) =>
               '<label class="split-input-row">' +
-                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)}</span>` +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(labelName(t))}</span>` +
                 `<input type="number" min="0" step="1" class="text-input tabular split-num-input" data-exp-exact-amt="${escapeHtml(t.id)}" value="${participantMap.get(t.id)?.amount ?? ''}" placeholder="0" />` +
               '</label>'
           )
@@ -439,16 +467,16 @@ export class BalancesViewController {
         '</div>' +
         '</div>';
     } else {
-      const totalWt = trip.travelers.reduce((sum, t) => sum + (participantMap.get(t.id)?.shares ?? 1), 0);
+      const totalWt = selectableParticipants.reduce((sum, t) => sum + (participantMap.get(t.id)?.shares ?? 1), 0);
       splitSection =
         '<div class="split-rows">' +
-        trip.travelers
+        selectableParticipants
           .map((t) => {
             const wt = participantMap.get(t.id)?.shares ?? 1;
             const est = totalWt > 0 && draft.amount > 0 ? Math.round((draft.amount * wt) / totalWt) : 0;
             return (
               '<label class="split-input-row">' +
-                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(t.name)} <span class="wizard-muted-note tabular" data-exp-share-preview="${escapeHtml(t.id)}" style="font-size:12px;">${est > 0 ? `(${escapeHtml(formatINR(est))})` : ''}</span></span>` +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(labelName(t))} <span class="wizard-muted-note tabular" data-exp-share-preview="${escapeHtml(t.id)}" style="font-size:12px;">${est > 0 ? `(${escapeHtml(formatINR(est))})` : ''}</span></span>` +
                 `<input type="number" min="0" step="0.5" class="text-input tabular split-num-input" data-exp-share-wt="${escapeHtml(t.id)}" value="${wt}" placeholder="1" />` +
               '</label>'
             );
@@ -722,21 +750,23 @@ export class BalancesViewController {
           return;
         }
         if (action === 'toggle-multi-payer') {
+          const selectablePayers = this.getSelectablePayers(trip, this.editingDraft);
           this.multiPayerOpen = !this.multiPayerOpen;
           if (!this.multiPayerOpen) {
-            const first = this.editingDraft.payers[0]?.travelerId || trip.travelers[0]?.id || 'tr_me';
+            const first = this.editingDraft.payers[0]?.travelerId || selectablePayers[0]?.id || 'tr_me';
             this.editingDraft.payers = [{ travelerId: first, amount: this.editingDraft.amount }];
           } else if (this.editingDraft.payers.length === 0) {
-            this.editingDraft.payers = [{ travelerId: trip.travelers[0]?.id || 'tr_me', amount: this.editingDraft.amount }];
+            this.editingDraft.payers = [{ travelerId: selectablePayers[0]?.id || 'tr_me', amount: this.editingDraft.amount }];
           }
           this.renderEditorModal();
           return;
         }
         if (action === 'balance-payers') {
+          const selectablePayers = this.getSelectablePayers(trip, this.editingDraft);
           const assigned = this.editingDraft.payers.reduce((s, p) => s + (p.amount || 0), 0);
           const rem = this.editingDraft.amount - assigned;
-          if (rem !== 0 && trip.travelers.length) {
-            const zeroTraveler = trip.travelers.find((t) => !this.editingDraft!.payers.some((p) => p.travelerId === t.id && p.amount > 0)) || trip.travelers[0];
+          if (rem !== 0 && selectablePayers.length) {
+            const zeroTraveler = selectablePayers.find((t) => !this.editingDraft!.payers.some((p) => p.travelerId === t.id && p.amount > 0)) || selectablePayers[0];
             const existing = this.editingDraft.payers.find((p) => p.travelerId === zeroTraveler.id);
             if (existing) existing.amount = Math.max(0, existing.amount + rem);
             else if (rem > 0) this.editingDraft.payers.push({ travelerId: zeroTraveler.id, amount: rem });
@@ -745,13 +775,14 @@ export class BalancesViewController {
           return;
         }
         if (action === 'balance-exact') {
+          const selectableParticipants = this.getSelectableParticipants(trip, this.editingDraft);
           const assigned = this.editingDraft.participants.reduce((s, p) => s + (p.amount || 0), 0);
           const rem = this.editingDraft.amount - assigned;
-          if (rem !== 0 && trip.travelers.length) {
-            const targetTr = trip.travelers.find((t) => {
+          if (rem !== 0 && selectableParticipants.length) {
+            const targetTr = selectableParticipants.find((t) => {
               const p = this.editingDraft!.participants.find((x) => x.travelerId === t.id);
               return !p || !p.amount;
-            }) || trip.travelers[0];
+            }) || selectableParticipants[0];
             const existing = this.editingDraft.participants.find((p) => p.travelerId === targetTr.id);
             if (existing) existing.amount = Math.max(0, (existing.amount || 0) + rem);
             else if (rem > 0) this.editingDraft.participants.push({ travelerId: targetTr.id, amount: rem });
@@ -760,22 +791,23 @@ export class BalancesViewController {
           return;
         }
         if (action === 'set-split-mode') {
+          const pool = this.getEligibleTravelers(trip);
           const mode = expBtn.getAttribute('data-mode') as SplitMode;
           this.editingDraft.splitMode = mode;
           this.editedExactIds.clear();
           if (mode === 'equal') {
-            this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id }));
+            this.editingDraft.participants = pool.map((t) => ({ travelerId: t.id }));
           } else if (mode === 'selected' && !this.editingDraft.participants.length) {
-            this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id }));
+            this.editingDraft.participants = pool.map((t) => ({ travelerId: t.id }));
           } else if (mode === 'exact') {
             const totalAmt = this.editingDraft.amount;
-            const each = Math.floor(totalAmt / Math.max(1, trip.travelers.length));
-            this.editingDraft.participants = trip.travelers.map((t, idx) => ({
+            const each = Math.floor(totalAmt / Math.max(1, pool.length));
+            this.editingDraft.participants = pool.map((t, idx) => ({
               travelerId: t.id,
-              amount: idx === 0 ? totalAmt - each * (trip.travelers.length - 1) : each,
+              amount: idx === 0 ? totalAmt - each * (pool.length - 1) : each,
             }));
           } else if (mode === 'shares') {
-            this.editingDraft.participants = trip.travelers.map((t) => ({ travelerId: t.id, shares: 1 }));
+            this.editingDraft.participants = pool.map((t) => ({ travelerId: t.id, shares: 1 }));
           }
           this.renderEditorModal();
           return;
@@ -816,8 +848,9 @@ export class BalancesViewController {
             document.getElementById(firstId)?.focus();
             return;
           }
+          const selectablePayers = this.getSelectablePayers(trip, this.editingDraft);
           if (!this.multiPayerOpen) {
-            const payerId = this.editingDraft.payers[0]?.travelerId || trip.travelers[0]?.id || 'tr_me';
+            const payerId = this.editingDraft.payers[0]?.travelerId || selectablePayers[0]?.id || 'tr_me';
             this.editingDraft.payers = [{ travelerId: payerId, amount: this.editingDraft.amount }];
           } else {
             this.editingDraft.payers = resolveExpensePayers(this.editingDraft, trip.travelers);
@@ -843,13 +876,14 @@ export class BalancesViewController {
       const draft = this.editingDraft;
       const prevAmount = draft.amount;
       this.syncEditorFields();
+      const selectableParticipants = this.getSelectableParticipants(trip, draft);
 
       if (draft.splitMode === 'exact') {
         const editedTid = target.getAttribute('data-exp-exact-amt');
         if (editedTid) {
           this.editedExactIds.add(editedTid);
           // Auto-adjust the remaining unedited participant (or the other person in 2-way splits)
-          const others = trip.travelers.filter((t) => t.id !== editedTid);
+          const others = selectableParticipants.filter((t) => t.id !== editedTid);
           const unedited = others.filter((t) => !this.editedExactIds.has(t.id));
           const adjustTarget =
             others.length === 1 ? others[0] : unedited.length === 1 ? unedited[0] : null;
@@ -866,16 +900,16 @@ export class BalancesViewController {
             ) as HTMLInputElement | null;
             if (inp) inp.value = String(nextVal);
           }
-        } else if (target.id === 'exp-ed-amount' && draft.amount !== prevAmount && trip.travelers.length > 0) {
+        } else if (target.id === 'exp-ed-amount' && draft.amount !== prevAmount && selectableParticipants.length > 0) {
           // Re-balance Exact ₹ splits automatically when the total expense amount changes
           const totalAmt = draft.amount;
           const prevSum = draft.participants.reduce((s, p) => s + (p.amount || 0), 0);
           if (prevSum > 0 && totalAmt > 0 && this.editedExactIds.size > 0) {
             let assigned = 0;
-            trip.travelers.forEach((t, idx) => {
+            selectableParticipants.forEach((t, idx) => {
               const p = draft.participants.find((x) => x.travelerId === t.id);
               const val =
-                idx === trip.travelers.length - 1
+                idx === selectableParticipants.length - 1
                   ? Math.max(0, totalAmt - assigned)
                   : Math.round((totalAmt * (p?.amount || 0)) / prevSum);
               assigned += val;
@@ -887,9 +921,9 @@ export class BalancesViewController {
               if (inp) inp.value = String(val);
             });
           } else {
-            const each = Math.floor(totalAmt / Math.max(1, trip.travelers.length));
-            trip.travelers.forEach((t, idx) => {
-              const val = idx === 0 ? totalAmt - each * (trip.travelers.length - 1) : each;
+            const each = Math.floor(totalAmt / Math.max(1, selectableParticipants.length));
+            selectableParticipants.forEach((t, idx) => {
+              const val = idx === 0 ? totalAmt - each * (selectableParticipants.length - 1) : each;
               const p = draft.participants.find((x) => x.travelerId === t.id);
               if (p) p.amount = val;
               else draft.participants.push({ travelerId: t.id, amount: val });
@@ -908,7 +942,7 @@ export class BalancesViewController {
         if (remVal) remVal.textContent = formatINR(exactRem);
       } else if (draft.splitMode === 'shares') {
         const totalWt = draft.participants.reduce((s, p) => s + (p.shares || 0), 0);
-        for (const t of trip.travelers) {
+        for (const t of selectableParticipants) {
           const wt = draft.participants.find((p) => p.travelerId === t.id)?.shares ?? 0;
           const est = totalWt > 0 && draft.amount > 0 ? Math.round((draft.amount * wt) / totalWt) : 0;
           const prevEl = this.modal.querySelector(`[data-exp-share-preview="${CSS.escape(t.id)}"]`);
@@ -918,8 +952,11 @@ export class BalancesViewController {
 
       const eqEl = document.getElementById('exp-equal-preview');
       if (eqEl && draft.splitMode === 'equal') {
-        const each = draft.amount > 0 ? Math.round(draft.amount / Math.max(1, trip.travelers.length)) : 0;
-        eqEl.textContent = `Split equally across all ${trip.travelers.length} traveler${trip.travelers.length === 1 ? '' : 's'} (${formatINR(each)} each approx.).`;
+        const count = draft.participants.length
+          ? draft.participants.filter((p) => selectableParticipants.some((t) => t.id === p.travelerId)).length
+          : selectableParticipants.length;
+        const each = draft.amount > 0 ? Math.round(draft.amount / Math.max(1, count)) : 0;
+        eqEl.textContent = `Split equally across ${count} traveler${count === 1 ? '' : 's'} (${formatINR(each)} each approx.).`;
       }
       const errEl = document.getElementById('exp-live-error');
       if (errEl) {

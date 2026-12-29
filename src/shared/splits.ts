@@ -113,7 +113,7 @@ export function resolveExpenseShares(expense: ExpenseEntry, travelers: Traveler[
   if (mode === 'selected') {
     const targetIds = rawParticipants.length
       ? Array.from(new Set(rawParticipants.map((p) => p.travelerId)))
-      : travelers.map((t) => t.id);
+      : defaultPool.map((t) => t.id);
     const alloc = distributeInteger(total, targetIds.map(() => 1));
     return targetIds.map((travelerId, i) => ({ travelerId, amount: alloc[i] }));
   }
@@ -127,8 +127,8 @@ export function resolveExpenseShares(expense: ExpenseEntry, travelers: Traveler[
       }
     }
     if (!merged.size) {
-      const alloc = distributeInteger(total, travelers.map(() => 1));
-      return travelers.map((t, i) => ({ travelerId: t.id, amount: alloc[i] }));
+      const alloc = distributeInteger(total, defaultPool.map(() => 1));
+      return defaultPool.map((t, i) => ({ travelerId: t.id, amount: alloc[i] }));
     }
     return Array.from(merged.entries()).map(([travelerId, amount]) => ({ travelerId, amount }));
   }
@@ -136,8 +136,8 @@ export function resolveExpenseShares(expense: ExpenseEntry, travelers: Traveler[
   // mode === 'shares'
   const positive = rawParticipants.filter((p) => Number.isFinite(p.shares) && Number(p.shares) > 0);
   if (!positive.length) {
-    const alloc = distributeInteger(total, travelers.map(() => 1));
-    return travelers.map((t, i) => ({ travelerId: t.id, amount: alloc[i] }));
+    const alloc = distributeInteger(total, defaultPool.map(() => 1));
+    return defaultPool.map((t, i) => ({ travelerId: t.id, amount: alloc[i] }));
   }
   const alloc = distributeInteger(total, positive.map((p) => Number(p.shares)));
   return positive
@@ -387,28 +387,33 @@ export function parseQuickExpenseOffline(
     category = 'activities';
   }
 
+  const activeTravelers = travelers.filter((t) => !t.isFormer);
+  const eligible = activeTravelers.length ? activeTravelers : travelers;
+  const fallbackPayerId =
+    eligible.some((t) => t.id === defaultPayerId) ? defaultPayerId : eligible[0]?.id;
+
   // Detect "paid by <name>"
-  let paidByTravelerId = defaultPayerId || travelers[0]?.id;
+  let paidByTravelerId = fallbackPayerId;
   const paidByMatch = lower.match(/\bpaid\s+by\s+([a-z0-9\s]+?)(?:\s+for\b|\s+split\b|\s+via\b|$)/i);
   if (paidByMatch) {
     const target = paidByMatch[1].trim();
     if (target === 'me' || target === 'myself') {
-      paidByTravelerId = defaultPayerId || travelers[0]?.id;
+      paidByTravelerId = fallbackPayerId;
     } else {
-      const found = travelers.find((t) => t.name.toLowerCase() === target || t.name.toLowerCase().startsWith(target));
+      const found = eligible.find((t) => t.name.toLowerCase() === target || t.name.toLowerCase().startsWith(target));
       if (found) paidByTravelerId = found.id;
     }
   }
 
   // Detect "for <name1, name2>" (lets user effortlessly log "paid by me for Rohan" without involving self!)
   let splitMode: SplitMode = 'equal';
-  let participantIds = travelers.map((t) => t.id);
+  let participantIds = eligible.map((t) => t.id);
   const forMatch = lower.match(/\b(?:for|split\s+(?:with|between))\s+([a-z0-9,&\s]+?)(?:\s+paid\b|\s+via\b|$)/i);
   if (forMatch) {
     const targetPhrase = forMatch[1].trim();
     if (/\b(all|everyone|everybody)\b/i.test(targetPhrase)) {
       splitMode = 'equal';
-      participantIds = travelers.map((t) => t.id);
+      participantIds = eligible.map((t) => t.id);
     } else {
       const tokens = targetPhrase
         .split(/(?:,|\band\b|&)+/i)
@@ -417,16 +422,16 @@ export function parseQuickExpenseOffline(
       const matched: string[] = [];
       for (const tok of tokens) {
         if (tok === 'me' || tok === 'myself') {
-          if (defaultPayerId && !matched.includes(defaultPayerId)) matched.push(defaultPayerId);
+          if (fallbackPayerId && !matched.includes(fallbackPayerId)) matched.push(fallbackPayerId);
           continue;
         }
-        const found = travelers.find(
+        const found = eligible.find(
           (t) => t.name.toLowerCase() === tok || t.name.toLowerCase().startsWith(tok)
         );
         if (found && !matched.includes(found.id)) matched.push(found.id);
       }
       if (matched.length) {
-        splitMode = matched.length === travelers.length ? 'equal' : 'selected';
+        splitMode = matched.length === eligible.length ? 'equal' : 'selected';
         participantIds = matched;
       }
     }

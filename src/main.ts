@@ -3179,7 +3179,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
             tripSummary: activeTrip.title,
             totalDays: activeTrip.totalDays,
             activeDay: progress?.activeDay || 1,
-            travelers: activeTrip.travelers.map((t) => ({ id: t.id, name: t.name })),
+            travelers: activeTrip.travelers
+              .filter((t) => !t.isFormer)
+              .map((t) => ({ id: t.id, name: t.name })),
             paymentModes: modeIds,
           }),
         });
@@ -3201,17 +3203,24 @@ import { TripWizardController } from './ui/tripWizard.ts';
           document.getElementById('ai-receipt-meta')?.classList.remove('is-visible');
           if (noteEl) noteEl.value = '';
           if (statusEl) statusEl.textContent = '';
+          const activeTravelers = activeTrip.travelers.filter((t) => !t.isFormer);
+          const pool = activeTravelers.length ? activeTravelers : activeTrip.travelers;
+          const activeIds = new Set(pool.map((t) => t.id));
+          const safeParticipants = json.expense.participantIds.filter((id) => activeIds.has(id));
+          const safePayer = activeIds.has(json.expense.paidByTravelerId)
+            ? json.expense.paidByTravelerId
+            : defaultPayerId;
           balancesView.openExpenseEditor({
             title: json.expense.title,
             amount: json.expense.amount,
             day: json.expense.suggestedDay,
             category: json.expense.category,
             paymentMode: json.expense.paymentMode,
-            payers: [{ travelerId: json.expense.paidByTravelerId || defaultPayerId, amount: json.expense.amount }],
+            payers: [{ travelerId: safePayer, amount: json.expense.amount }],
             splitMode: json.expense.splitMode,
-            participants: json.expense.participantIds.length
-              ? json.expense.participantIds.map((id) => ({ travelerId: id }))
-              : activeTrip.travelers.map((t) => ({ travelerId: t.id })),
+            participants: safeParticipants.length
+              ? safeParticipants.map((id) => ({ travelerId: id }))
+              : pool.map((t) => ({ travelerId: t.id })),
             note: json.expense.note,
           });
           return;
