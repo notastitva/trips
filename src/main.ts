@@ -1024,6 +1024,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
       backWelcomeBtn.classList.toggle('is-hidden', Boolean(activeTrip));
     }
 
+    const cloudBtn = document.getElementById('btn-cloud-sync');
+    if (cloudBtn) cloudBtn.classList.toggle('is-trip-open', Boolean(activeTrip));
+
     if (!activeTrip) {
       document.title = 'Trip Pocket Guide';
       if (titleEl) titleEl.textContent = 'Trip Pocket Guide';
@@ -2097,6 +2100,22 @@ import { TripWizardController } from './ui/tripWizard.ts';
         headerLabel.textContent = 'Signed in';
       } else {
         headerLabel.textContent = 'Group';
+      }
+    }
+    const syncDot = document.getElementById('header-sync-dot');
+    if (syncDot) {
+      syncDot.classList.remove('is-live', 'is-warn', 'is-idle');
+      if (
+        (status?.signedIn && status.isOwner && pendingConflictCount > 0) ||
+        (status?.syncState === 'error' && pendingSyncCount > 0) ||
+        (isOfflineNow && pendingSyncCount > 0) ||
+        pendingSyncCount > 0
+      ) {
+        syncDot.classList.add('is-warn');
+      } else if (status?.signedIn && status.tripCode) {
+        syncDot.classList.add('is-live');
+      } else {
+        syncDot.classList.add('is-idle');
       }
     }
 

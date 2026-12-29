@@ -82,12 +82,13 @@
             data-app-action="open-sync-sheet"
             title="Collaborate live with your group or back up"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="header-group-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
               <circle cx="9" cy="7" r="4"></circle>
               <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
               <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
             </svg>
+            <span class="sync-status-dot is-idle" id="header-sync-dot" aria-hidden="true"></span>
             <span id="cloud-sync-btn-label">Group</span>
           </button>
           <div class="tools-menu-wrap" id="tools-menu-wrap">
@@ -182,10 +183,10 @@
 
     <!-- Empty-State Welcome Hero (shown when no trip is open or signed out / locked) -->
     <section id="empty-trip-welcome" class="welcome-hero is-hidden" aria-label="Welcome to Trip Pocket Guide">
-      <div class="welcome-hero-badge">Google Sign-In · Email-Only Invites · Live Sync · ₹ Splits</div>
-      <h2 class="welcome-hero-title">Sign in once.<br />Plan from bookings or text only.</h2>
+      <div class="welcome-hero-badge">Offline-First · Real-Time Group Splits</div>
+      <h2 class="welcome-hero-title">Your trip,<br />beautifully organized.</h2>
       <p class="welcome-hero-desc">
-        Start with your Google account, then upload tickets <strong>or</strong> paste a plain-text trip prompt or day-by-day itinerary. Your trips stay locked when you sign out.
+        Upload your bookings <strong>or</strong> paste a rough itinerary — we turn it into a calm day-by-day pocket guide with checklists, live weather, and effortless ₹ splits.
       </p>
       <div class="welcome-signed-in-bar is-hidden" id="welcome-signed-in-bar">
         <span id="welcome-signed-in-text"></span>
@@ -202,16 +203,19 @@
       </div>
       <div class="welcome-feature-grid">
         <div class="welcome-feature-card">
-          <strong>1. Google Account First</strong>
-          <span>Your trips are securely owned, private by default, and ready for invite-only sync.</span>
+          <span class="welcome-feature-num" aria-hidden="true">01</span>
+          <strong>Plan Your Way</strong>
+          <span>Drop ticket PDFs, add bookings manually, or paste any Day 1–N plan in seconds.</span>
         </div>
         <div class="welcome-feature-card">
-          <strong>2. Bookings or Text Only</strong>
-          <span>Drop PDFs, enter flights manually, or paste any prompt or Day 1–N itinerary.</span>
+          <span class="welcome-feature-num" aria-hidden="true">02</span>
+          <strong>Ready Without Signal</strong>
+          <span>Tickets, stops, and notes live on your phone offline and sync automatically online.</span>
         </div>
         <div class="welcome-feature-card">
-          <strong>3. Smart Stop Checks</strong>
-          <span>Validates dates, routes, budget, group &amp; vibes before creating your tracker.</span>
+          <span class="welcome-feature-num" aria-hidden="true">03</span>
+          <strong>Split Fairly with Friends</strong>
+          <span>Invite your group via Google email and settle up with zero spreadsheet math.</span>
         </div>
       </div>
     </section>
