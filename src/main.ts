@@ -166,6 +166,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let undoStack: Array<{ label: string; progress: TripProgress; expenses: Record<string, ExpenseEntry> }> = [];
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingDeleteTripId = '';
+  let pendingDeleteCloudCode = '';
+  const TRASH_ICON_SVG =
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<polyline points="3 6 5 6 21 6"></polyline>' +
+    '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>' +
+    '<path d="M10 11v6"></path><path d="M14 11v6"></path>' +
+    '<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>' +
+    '</svg>';
 
   let cloudSync: GroupCloudSync | null = null;
   let cloudLoadPromise: Promise<GroupCloudSync | null> | null = null;
@@ -203,6 +211,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     undoStack = [];
     addingStopDay = null;
     pendingDeleteTripId = '';
+    pendingDeleteCloudCode = '';
     pendingRemoveMemberUid = '';
     pendingTransferOwnerUid = '';
     pendingOfflineImportBundle = null;
@@ -317,6 +326,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         cloudTripSummaries = list;
         cloudTripSummariesUid = uid;
         renderTripSwitcher();
+        renderHeader();
       }
     } catch {
       /* ignore transient offline error */
@@ -818,6 +828,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
         .map((t) => {
           const isActive = activeTrip?.id === t.id;
           const confirming = pendingDeleteTripId === t.id;
+          const cloudSummary = t.cloudCode ? cloudTripSummaries.find((c) => c.code === t.cloudCode) : null;
+          const isSoloCloudOwner = Boolean(t.cloudCode && (!cloudSummary || (cloudSummary.isOwner && cloudSummary.memberCount <= 1)));
           return (
             `<div class="trip-switcher-card${isActive ? ' is-active' : ''}">` +
               `<button type="button" class="trip-switcher-main" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">` +
@@ -830,12 +842,20 @@ import { TripWizardController } from './ui/tripWizard.ts';
               '</button>' +
               '<div class="trip-switcher-actions">' +
                 (confirming
-                  ? '<div class="wizard-delete-confirm">' +
-                      `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-trip" data-trip-id="${escapeHtml(t.id)}">Remove</button>` +
-                      '<button type="button" class="btn btn-sm" data-app-action="cancel-delete-trip">Cancel</button>' +
+                  ? '<div class="trip-switcher-cloud-confirm">' +
+                      '<div class="wizard-delete-confirm">' +
+                        `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="confirm-delete-trip" data-trip-id="${escapeHtml(t.id)}">Remove Local</button>` +
+                        (t.cloudCode && isSignedIn
+                          ? `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-trip-both" data-trip-id="${escapeHtml(t.id)}" data-code="${escapeHtml(t.cloudCode)}">${isSoloCloudOwner ? 'Delete All' : 'Leave &amp; Remove'}</button>`
+                          : '') +
+                        '<button type="button" class="btn btn-sm btn-ghost" data-app-action="cancel-delete-trip">Cancel</button>' +
+                      '</div>' +
+                      (t.cloudCode && isSignedIn
+                        ? `<span class="trip-switcher-confirm-note">${isSoloCloudOwner ? 'Delete All removes local + cloud permanently.' : 'Leave &amp; Remove leaves the shared trip.'}</span>`
+                        : '') +
                     '</div>'
-                  : `<button type="button" class="btn btn-sm" data-app-action="adapt-trip" data-trip-id="${escapeHtml(t.id)}">Adapt</button>` +
-                    `<button type="button" class="btn btn-sm" data-app-action="delete-trip" data-trip-id="${escapeHtml(t.id)}" aria-label="Remove ${escapeHtml(t.title)}">×</button>`) +
+                  : `<button type="button" class="btn btn-sm btn-ghost" data-app-action="adapt-trip" data-trip-id="${escapeHtml(t.id)}">Edit</button>` +
+                    `<button type="button" class="btn btn-icon btn-ghost" data-app-action="delete-trip" data-trip-id="${escapeHtml(t.id)}" aria-label="Delete or remove ${escapeHtml(t.title)}" title="Delete or remove trip">${TRASH_ICON_SVG}</button>`) +
               '</div>' +
             '</div>'
           );
@@ -850,18 +870,25 @@ import { TripWizardController } from './ui/tripWizard.ts';
         : [];
       if (recoverable.length) {
         cloudList.innerHTML = recoverable
-          .map(
-            (c) =>
+          .map((c) => {
+            const confirmingCloud = pendingDeleteCloudCode === c.code;
+            const actionLabel = c.isOwner && c.memberCount <= 1 ? 'Delete' : 'Leave';
+            return (
               '<div class="member-row">' +
                 '<div class="invite-meta-col">' +
                   `<span class="invite-hint-line"><strong>${escapeHtml(c.title)}</strong></span>` +
                   `<span class="invite-sub-line"><span>${escapeHtml(c.dateLabel || 'Synced Trip')} · ${c.totalDays}D · ${escapeHtml(c.code)}</span></span>` +
                 '</div>' +
                 '<div class="member-row-actions">' +
-                  `<button type="button" class="btn btn-sm btn-teal" data-app-action="open-cloud-trip" data-code="${escapeHtml(c.code)}">Open</button>` +
+                  (confirmingCloud
+                    ? `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-cloud-trip" data-code="${escapeHtml(c.code)}">${actionLabel}</button>` +
+                      '<button type="button" class="btn btn-sm btn-ghost" data-app-action="cancel-delete-cloud-trip">Cancel</button>'
+                    : `<button type="button" class="btn btn-sm btn-primary" data-app-action="open-cloud-trip" data-code="${escapeHtml(c.code)}">Open</button>` +
+                      `<button type="button" class="btn btn-icon btn-ghost" data-app-action="delete-cloud-trip" data-code="${escapeHtml(c.code)}" aria-label="${actionLabel} ${escapeHtml(c.title)}" title="${actionLabel} cloud trip">${TRASH_ICON_SVG}</button>`) +
                 '</div>' +
               '</div>'
-          )
+            );
+          })
           .join('');
         cloudSec.classList.remove('is-hidden');
       } else {
@@ -962,8 +989,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const tabsEl = document.getElementById('main-tabs-nav');
     const mainEl = document.getElementById('main-content');
     const mobileNav = document.getElementById('mobile-bottom-nav');
-    const planCta = document.getElementById('welcome-plan-cta');
-    const signedBar = document.getElementById('welcome-signed-in-bar');
     const exportJsonBtn = document.getElementById('btn-export-json-backup') as HTMLButtonElement | null;
 
     if (exportJsonBtn) {
@@ -986,19 +1011,78 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (toolsSwitch) toolsSwitch.classList.toggle('is-hidden', !isSignedIn);
     if (toolsSignOut) toolsSignOut.classList.toggle('is-hidden', !isSignedIn);
 
-    if (planCta) {
-      planCta.textContent = isSignedIn ? '+ Plan a New Trip' : 'Sign in with Google & Plan Trip';
+    const welcomeOutView = document.getElementById('welcome-signed-out-view');
+    const welcomeInView = document.getElementById('welcome-signed-in-view');
+    if (welcomeOutView) welcomeOutView.classList.toggle('is-hidden', isSignedIn);
+    if (welcomeInView) welcomeInView.classList.toggle('is-hidden', !isSignedIn);
+
+    const welcomeSignInBtn = document.getElementById('btn-welcome-sign-in') as HTMLButtonElement | null;
+    if (welcomeSignInBtn) {
+      welcomeSignInBtn.disabled = cloudSignInBusy;
+      const span = welcomeSignInBtn.querySelector('span');
+      const label = returningFromRedirect
+        ? 'Completing Google Sign-In…'
+        : cloudSignInBusy
+          ? 'Opening Google Sign-In…'
+          : 'Continue with Google';
+      if (span) span.textContent = label;
+      else welcomeSignInBtn.textContent = label;
     }
+
+    const greetingTitle = document.getElementById('welcome-greeting-title');
     const signedText = document.getElementById('welcome-signed-in-text');
-    if (signedBar) {
-      if (isSignedIn && latestCloudStatus?.displayName) {
-        if (signedText) {
-          signedText.textContent = `Signed in as ${latestCloudStatus.displayName}${latestCloudStatus.email ? ` (${latestCloudStatus.email})` : ''}`;
-        }
-        signedBar.classList.remove('is-hidden');
+    if (isSignedIn) {
+      const firstName = (latestCloudStatus?.displayName || '').trim().split(/\s+/)[0] || '';
+      if (greetingTitle) greetingTitle.textContent = firstName ? `Welcome back, ${firstName}` : 'Welcome back';
+      if (signedText) {
+        signedText.textContent = latestCloudStatus?.email || latestCloudStatus?.displayName || 'Verified Google Account';
+      }
+    } else if (signedText) {
+      signedText.textContent = '';
+    }
+
+    const welcomeTripsSec = document.getElementById('welcome-trips-section');
+    const welcomeTripsList = document.getElementById('welcome-trips-list');
+    if (welcomeTripsSec && welcomeTripsList) {
+      if (isSignedIn) {
+        const localTrips = getVisibleTrips();
+        const cachedCodes = new Set(localTrips.map((t) => t.cloudCode).filter(Boolean));
+        const recoverableCloud =
+          cloudTripSummariesUid === latestCloudStatus?.uid
+            ? cloudTripSummaries.filter((c) => !cachedCodes.has(c.code))
+            : [];
+        const localHtml = localTrips
+          .slice(0, 6)
+          .map(
+            (t) =>
+              '<div class="welcome-trip-tile">' +
+                `<button type="button" class="welcome-trip-tile-main" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">` +
+                  `<div class="welcome-trip-tile-title"><span>${escapeHtml(t.title)}</span>${t.cloudCode ? '<span class="trip-sync-badge">Synced</span>' : ''}</div>` +
+                  `<div class="welcome-trip-tile-meta">${escapeHtml(t.dateLabel)} · ${t.totalDays}D</div>` +
+                '</button>' +
+                `<button type="button" class="btn btn-sm btn-primary" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">Open</button>` +
+              '</div>'
+          )
+          .join('');
+        const cloudHtml = recoverableCloud
+          .slice(0, 6)
+          .map(
+            (c) =>
+              '<div class="welcome-trip-tile">' +
+                `<button type="button" class="welcome-trip-tile-main" data-app-action="open-cloud-trip" data-code="${escapeHtml(c.code)}">` +
+                  `<div class="welcome-trip-tile-title"><span>${escapeHtml(c.title)}</span><span class="trip-sync-badge">Cloud</span></div>` +
+                  `<div class="welcome-trip-tile-meta">${escapeHtml(c.dateLabel || 'Synced Trip')} · ${c.totalDays}D</div>` +
+                '</button>' +
+                `<button type="button" class="btn btn-sm btn-primary" data-app-action="open-cloud-trip" data-code="${escapeHtml(c.code)}">Open</button>` +
+              '</div>'
+          )
+          .join('');
+        const combined = localHtml + cloudHtml;
+        welcomeTripsList.innerHTML = combined;
+        welcomeTripsSec.classList.toggle('is-hidden', !combined);
       } else {
-        if (signedText) signedText.textContent = '';
-        signedBar.classList.add('is-hidden');
+        welcomeTripsList.innerHTML = '';
+        welcomeTripsSec.classList.add('is-hidden');
       }
     }
 
@@ -2229,26 +2313,34 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const pendingSyncCount = status?.signedIn ? status.pendingSyncCount || 0 : 0;
     const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
+    const devicePaused = Boolean(status?.signedIn && status?.deviceSessionPaused);
+    const devicePausedBanner = document.getElementById('global-device-paused-banner');
+    const devicePausedText = document.getElementById('global-device-paused-text');
+    if (devicePausedBanner && devicePausedText) {
+      if (devicePaused) {
+        devicePausedText.textContent = `Syncing is paused on this device — your account is active on ${status?.pausedByDeviceLabel || 'another device'}.`;
+        devicePausedBanner.classList.remove('is-hidden');
+      } else {
+        devicePausedBanner.classList.add('is-hidden');
+      }
+    }
+
     if (headerLabel) {
-      if (status?.signedIn && status.isOwner && pendingConflictCount > 0) {
+      if (devicePaused) {
+        headerLabel.textContent = 'Paused';
+      } else if (status?.signedIn && status.isOwner && pendingConflictCount > 0) {
         headerLabel.textContent = `Review (${pendingConflictCount})`;
       } else if (isOfflineNow && pendingSyncCount > 0) {
         headerLabel.textContent = `Offline (${pendingSyncCount})`;
       } else if (incomingPendingCount > 0 && !status?.tripCode) {
         headerLabel.textContent = `Invites (${incomingPendingCount})`;
       } else if (status?.signedIn && status.tripCode) {
-        const suffix =
-          incomingPendingCount > 0
-            ? ` · ${incomingPendingCount} invite`
-            : pendingSyncCount > 0
-              ? ` · ${pendingSyncCount} queued`
-              : activePendingCount > 0
-                ? ` · ${activePendingCount} pending`
-                : '';
         headerLabel.textContent =
-          activePendingCount > 0 && status.memberCount <= 1 && !incomingPendingCount && !pendingSyncCount
-            ? `Pending (${activePendingCount})`
-            : `Live (${status.memberCount})${suffix}`;
+          pendingSyncCount > 0
+            ? `Queued (${pendingSyncCount})`
+            : activePendingCount > 0 && status.memberCount <= 1 && !incomingPendingCount
+              ? `Pending (${activePendingCount})`
+              : `Live (${status.memberCount})`;
       } else if (status?.signedIn) {
         headerLabel.textContent = 'Signed in';
       } else {
@@ -2259,6 +2351,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (syncDot) {
       syncDot.classList.remove('is-live', 'is-warn', 'is-idle');
       if (
+        devicePaused ||
         (status?.signedIn && status.isOwner && pendingConflictCount > 0) ||
         (status?.syncState === 'error' && pendingSyncCount > 0) ||
         (isOfflineNow && pendingSyncCount > 0) ||
@@ -2289,7 +2382,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const offlineBar = document.getElementById('offline-status-bar');
     if (offlineBar) {
       const hasSyncErr = status?.syncState === 'error' && pendingSyncCount > 0;
-      offlineBar.classList.toggle('is-visible', isOfflineNow || pendingSyncCount > 0);
+      offlineBar.classList.toggle('is-visible', !devicePaused && (isOfflineNow || pendingSyncCount > 0));
       offlineBar.innerHTML =
         hasSyncErr
           ? `<div><span class="status-notice-lead">Sync Error</span>${pendingSyncCount} change${pendingSyncCount === 1 ? '' : 's'} could not sync. ${escapeHtml(status?.message || 'Check Group → Offline.')}</div>`
@@ -2328,27 +2421,37 @@ import { TripWizardController } from './ui/tripWizard.ts';
           : 'Sign in with Google';
     }
 
+    const sameOriginAuthEnabled = import.meta.env.VITE_SAME_ORIGIN_AUTH === 'true';
+    const showRedirect = Boolean(
+      sameOriginAuthEnabled && !status?.signedIn && !cloudSignInBusy && status?.authError?.canRetryWithRedirect
+    );
     if (redirectBtn) {
-      const sameOriginAuthEnabled = import.meta.env.VITE_SAME_ORIGIN_AUTH === 'true';
-      const showRedirect = Boolean(
-        sameOriginAuthEnabled && !status?.signedIn && !cloudSignInBusy && status?.authError?.canRetryWithRedirect
-      );
       redirectBtn.classList.toggle('is-hidden', !showRedirect);
     }
+    const welcomeRedirectBtn = document.getElementById('btn-welcome-sign-in-redirect');
+    if (welcomeRedirectBtn) {
+      welcomeRedirectBtn.classList.toggle('is-hidden', !showRedirect);
+    }
 
+    let authStatusMsg = '';
+    let authStatusIsErr = false;
+    if (cloudLoadFailed && cloudLoadErrorMsg) {
+      authStatusMsg = cloudLoadErrorMsg;
+      authStatusIsErr = true;
+    } else if (status && !status.signedIn && (status.syncState === 'error' || status.syncState === 'connecting' || status.authError)) {
+      authStatusMsg = status.message || status.authError?.message || '';
+      authStatusIsErr = status.syncState === 'error';
+    }
     if (signedOutStatus) {
-      let msg = '';
-      let isErr = false;
-      if (cloudLoadFailed && cloudLoadErrorMsg) {
-        msg = cloudLoadErrorMsg;
-        isErr = true;
-      } else if (status && !status.signedIn && (status.syncState === 'error' || status.syncState === 'connecting' || status.authError)) {
-        msg = status.message || status.authError?.message || '';
-        isErr = status.syncState === 'error';
-      }
-      signedOutStatus.textContent = msg;
-      signedOutStatus.classList.toggle('is-hidden', !msg);
-      signedOutStatus.classList.toggle('is-error', isErr);
+      signedOutStatus.textContent = authStatusMsg;
+      signedOutStatus.classList.toggle('is-hidden', !authStatusMsg);
+      signedOutStatus.classList.toggle('is-error', authStatusIsErr);
+    }
+    const welcomeAuthStatus = document.getElementById('welcome-auth-status');
+    if (welcomeAuthStatus) {
+      welcomeAuthStatus.textContent = authStatusMsg;
+      welcomeAuthStatus.classList.toggle('is-hidden', !authStatusMsg);
+      welcomeAuthStatus.classList.toggle('is-error', authStatusIsErr);
     }
 
     if (userLabel) {
@@ -3093,6 +3196,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const id = btn.getAttribute('data-trip-id') || '';
       if (id) {
         pendingDeleteTripId = id;
+        pendingDeleteCloudCode = '';
         renderTripSwitcher();
       }
       return;
@@ -3100,6 +3204,89 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (action === 'cancel-delete-trip') {
       pendingDeleteTripId = '';
       renderTripSwitcher();
+      return;
+    }
+    if (action === 'delete-cloud-trip') {
+      const code = btn.getAttribute('data-code') || '';
+      if (code) {
+        pendingDeleteCloudCode = code;
+        pendingDeleteTripId = '';
+        renderTripSwitcher();
+      }
+      return;
+    }
+    if (action === 'cancel-delete-cloud-trip') {
+      pendingDeleteCloudCode = '';
+      renderTripSwitcher();
+      return;
+    }
+    if (action === 'confirm-delete-cloud-trip') {
+      const code = btn.getAttribute('data-code') || '';
+      if (!code) return;
+      pendingDeleteCloudCode = '';
+      void (async () => {
+        const sync = await ensureCloudSync();
+        if (!sync) return;
+        const res = await sync.deleteOrLeaveCloudTripByCode(code);
+        if (!res.ok) {
+          showToast(res.error || 'Could not remove that cloud trip.');
+          renderTripSwitcher();
+          return;
+        }
+        cloudTripSummaries = cloudTripSummaries.filter((c) => c.code !== code);
+        renderTripSwitcher();
+        renderAll();
+        void refreshCloudTripSummaries();
+        showToast(res.action === 'deleted' ? `Permanently deleted trip ${code}.` : `Left shared trip ${code}.`);
+      })();
+      return;
+    }
+    if (action === 'confirm-delete-trip-both') {
+      const id = btn.getAttribute('data-trip-id') || '';
+      const code = btn.getAttribute('data-code') || '';
+      if (!id || !code) return;
+      pendingDeleteTripId = '';
+      void (async () => {
+        const sync = await ensureCloudSync();
+        if (!sync) return;
+        const res = await sync.deleteOrLeaveCloudTripByCode(code);
+        if (!res.ok) {
+          showToast(res.error || 'Could not delete cloud trip space.');
+          renderTripSwitcher();
+          return;
+        }
+        const idx = deleteTripData(storage, id);
+        hubIndex = idx;
+        cloudTripSummaries = cloudTripSummaries.filter((c) => c.code !== code);
+        if (activeTrip?.id === id) {
+          activeTrip = idx.activeTripId ? loadTripPlan(storage, idx.activeTripId) : null;
+          progress = activeTrip ? loadTripProgress(storage, activeTrip) : null;
+          expensesMap = activeTrip ? loadTripExpenses(storage, activeTrip.id, activeTrip.totalDays) : {};
+          settlementsMap = activeTrip ? loadTripSettlements(storage, activeTrip.id) : {};
+        }
+        renderTripSwitcher();
+        renderAll();
+        void refreshVaultList();
+        void refreshCloudTripSummaries();
+        showToast(
+          res.action === 'deleted'
+            ? 'Trip permanently deleted from this device and the cloud.'
+            : 'Left shared trip and removed local copy.'
+        );
+      })();
+      return;
+    }
+    if (action === 'claim-device-session') {
+      void (async () => {
+        const sync = await ensureCloudSync();
+        if (!sync) return;
+        const res = await sync.claimDeviceSession();
+        if (!res.ok) {
+          showToast(res.error || 'Could not switch active syncing to this device.');
+        } else {
+          showToast('Syncing is now active on this device.');
+        }
+      })();
       return;
     }
     if (action === 'confirm-delete-trip') {

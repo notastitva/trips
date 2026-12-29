@@ -168,4 +168,12 @@ describe('firestore.rules strict Google-only invite collaboration invariants', (
     assert.match(rules, /incoming\(\)\.updatedAt <= request\.time\.toMillis\(\) \+ 86400000/);
     assert.match(rules, /hasAny\(\['version', 'budgetCap', 'cashBuffer'\]\)/);
   });
+
+  it('supports optional single-active-device session lease fields on /users/{userId}', () => {
+    assert.match(rules, /function hasValidUserDeviceFields\(data\)/);
+    assert.match(rules, /activeDeviceId/);
+    assert.match(rules, /activeDeviceLabel/);
+    assert.match(rules, /activeDeviceUpdatedAt/);
+    assert.match(rules, /match \/users\/\{userId\}[\s\S]*?activeDeviceUpdatedAt == request\.time/);
+  });
 });

@@ -47,6 +47,11 @@ import {
   type AuthSignInResult,
   type RedirectResumeTarget,
 } from './shared/authHelpers.ts';
+import {
+  buildDeviceLabel,
+  evaluateDeviceLease,
+  getOrCreateDeviceId,
+} from './shared/deviceSession.ts';
 import { recordClientError } from './shared/telemetry.ts';
 import {
   INVITE_DEFAULT_TTL_MS,
@@ -297,6 +302,9 @@ export interface CloudSyncStatus {
   syncState: 'idle' | 'connecting' | 'synced' | 'saving' | 'offline' | 'error';
   message: string;
   authError: AuthErrorInfo | null;
+  deviceSessionPaused: boolean;
+  pausedByDeviceLabel: string;
+  localDeviceId: string;
 }
 
 export interface CreatedEmailInvite {
@@ -343,6 +351,11 @@ export class GroupCloudSync {
   private activityUnsub: Unsubscribe | null = null;
   private outboxStorage = createBrowserStorageAdapter();
   private flushingOutbox = false;
+  private localDeviceId = getOrCreateDeviceId();
+  private localDeviceLabel = buildDeviceLabel();
+  private userLeaseUnsub: Unsubscribe | null = null;
+  private deviceSessionPaused = false;
+  private pausedByDeviceLabel = '';
   private tripIds: string[] = [];
   private unsubs: Unsubscribe[] = [];
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -635,7 +648,87 @@ export class GroupCloudSync {
       syncState,
       message,
       authError: this.lastAuthError,
+      deviceSessionPaused: this.deviceSessionPaused,
+      pausedByDeviceLabel: this.pausedByDeviceLabel,
+      localDeviceId: this.localDeviceId,
     });
+  }
+
+  private cleanupUserLeaseListener(): void {
+    if (this.userLeaseUnsub) {
+      try {
+        this.userLeaseUnsub();
+      } catch {
+        /* ignore */
+      }
+      this.userLeaseUnsub = null;
+    }
+  }
+
+  private attachUserLeaseListener(uid: string): void {
+    this.cleanupUserLeaseListener();
+    this.userLeaseUnsub = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (!this.user || this.user.uid !== uid || !snap.exists()) return;
+        const data = snap.data();
+        const check = evaluateDeviceLease(this.localDeviceId, {
+          activeDeviceId: typeof data.activeDeviceId === 'string' ? data.activeDeviceId : '',
+          activeDeviceLabel: typeof data.activeDeviceLabel === 'string' ? data.activeDeviceLabel : '',
+        });
+        if (check.status === 'paused_by_other') {
+          if (!this.deviceSessionPaused) {
+            this.deviceSessionPaused = true;
+            this.pausedByDeviceLabel = check.otherDeviceLabel;
+            this.cleanupListeners();
+            this.emit(
+              'offline',
+              `Syncing paused — your account is active on ${check.otherDeviceLabel}.`
+            );
+            this.cb.onNotice?.(
+              `Syncing paused on this device because you signed in on ${check.otherDeviceLabel}.`
+            );
+          }
+          return;
+        }
+        if (this.deviceSessionPaused && check.status === 'owned') {
+          this.deviceSessionPaused = false;
+          this.pausedByDeviceLabel = '';
+          if (this.activeTripCode) {
+            this.attachTripListeners(this.activeTripCode);
+            void this.flushOutboxNow();
+          } else {
+            this.emit('idle', 'Active on this device.');
+          }
+        }
+      },
+      () => {
+        /* Transient listener errors should not interrupt offline local access */
+      }
+    );
+  }
+
+  public async claimDeviceSession(): Promise<{ ok: boolean; error?: string }> {
+    if (!this.user || !this.isGoogleVerifiedUser(this.user)) {
+      return { ok: false, error: 'Sign in with Google first.' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { ok: false, error: 'Connect to the internet to switch active syncing to this device.' };
+    }
+    try {
+      await this.upsertUserProfile(this.activeTripCode, undefined, undefined, { claimDevice: true });
+      this.deviceSessionPaused = false;
+      this.pausedByDeviceLabel = '';
+      if (this.activeTripCode) {
+        this.attachTripListeners(this.activeTripCode);
+        await this.flushOutboxNow();
+      } else {
+        this.emit('idle', 'Syncing is now active on this device.');
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: this.friendlyError(err) };
+    }
   }
 
   private cleanupInboxListener(): void {
@@ -784,6 +877,7 @@ export class GroupCloudSync {
   ): Promise<void> {
     if (!this.user || !tripCode || !TRIP_CODE_RE.test(tripCode)) return;
     if (!this.isGoogleVerifiedUser(this.user)) return;
+    if (this.deviceSessionPaused) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const cleanSummary = scrubActivityText(summary, 160);
     if (!cleanSummary) return;
@@ -815,6 +909,9 @@ export class GroupCloudSync {
   private async handleAuthChanged(u: User | null): Promise<void> {
     this.cleanupListeners();
     this.cleanupInboxListener();
+    this.cleanupUserLeaseListener();
+    this.deviceSessionPaused = false;
+    this.pausedByDeviceLabel = '';
     this.user = u;
     this.activeTripCode = '';
     this.ownerUid = '';
@@ -855,6 +952,25 @@ export class GroupCloudSync {
     void this.attachInboxListener();
 
     try {
+      const snap = await getDoc(doc(db, 'users', u.uid));
+      let savedCode = '';
+      if (snap.exists()) {
+        const data = snap.data();
+        if (typeof data.activeTripCode === 'string' && TRIP_CODE_RE.test(data.activeTripCode)) {
+          savedCode = data.activeTripCode;
+        }
+        if (Array.isArray(data.tripIds)) {
+          this.tripIds = data.tripIds.filter((c): c is string => typeof c === 'string' && TRIP_CODE_RE.test(c));
+        }
+      }
+
+      // Claim single-active-device lease when online on sign-in so any previously active device stops syncing
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (isOnline) {
+        await this.upsertUserProfile(savedCode, undefined, undefined, { claimDevice: true });
+      }
+      this.attachUserLeaseListener(u.uid);
+
       if (this.pendingInvite) {
         const pending = this.pendingInvite;
         this.pendingInvite = null;
@@ -870,18 +986,6 @@ export class GroupCloudSync {
         return;
       }
 
-      const snap = await getDoc(doc(db, 'users', u.uid));
-      let savedCode = '';
-      if (snap.exists()) {
-        const data = snap.data();
-        if (typeof data.activeTripCode === 'string' && TRIP_CODE_RE.test(data.activeTripCode)) {
-          savedCode = data.activeTripCode;
-        }
-        if (Array.isArray(data.tripIds)) {
-          this.tripIds = data.tripIds.filter((c): c is string => typeof c === 'string' && TRIP_CODE_RE.test(c));
-        }
-      }
-
       if (savedCode) {
         this.attachTripListeners(savedCode);
       } else {
@@ -892,7 +996,12 @@ export class GroupCloudSync {
     }
   }
 
-  private async upsertUserProfile(activeTripCode: string, addTripCode?: string, removeTripCode?: string): Promise<void> {
+  private async upsertUserProfile(
+    activeTripCode: string,
+    addTripCode?: string,
+    removeTripCode?: string,
+    opts?: { claimDevice?: boolean }
+  ): Promise<void> {
     if (!this.user) return;
     const uid = this.user.uid;
     const userRef = doc(db, 'users', uid);
@@ -911,11 +1020,20 @@ export class GroupCloudSync {
       const tripIdsArr = Array.from(nextTripIds).slice(0, 20);
       this.tripIds = tripIdsArr;
 
+      const devicePatch = opts?.claimDevice
+        ? {
+            activeDeviceId: this.localDeviceId,
+            activeDeviceLabel: this.localDeviceLabel,
+            activeDeviceUpdatedAt: serverTimestamp(),
+          }
+        : {};
+
       if (existing.exists()) {
         await updateDoc(userRef, {
           activeTripCode,
           displayName,
           tripIds: tripIdsArr,
+          ...devicePatch,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -924,6 +1042,7 @@ export class GroupCloudSync {
           activeTripCode,
           displayName,
           tripIds: tripIdsArr,
+          ...devicePatch,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1958,6 +2077,94 @@ export class GroupCloudSync {
     this.emit('idle', 'Left that shared trip.');
   }
 
+  public async deleteOrLeaveCloudTripByCode(
+    rawCode: string,
+    knownInboxHashes: string[] = []
+  ): Promise<{ ok: boolean; action?: 'deleted' | 'left'; error?: string }> {
+    if (!this.user || !this.isGoogleVerifiedUser(this.user)) {
+      return { ok: false, error: 'Sign in with Google first.' };
+    }
+    const code = normalizeTripCode(rawCode);
+    if (!code || !TRIP_CODE_RE.test(code)) {
+      return { ok: false, error: 'Invalid trip code.' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { ok: false, error: 'Connect to the internet to delete or leave a cloud trip.' };
+    }
+    if (code === this.activeTripCode) {
+      const wasSoloOwner = this.ownerUid === this.user.uid && this.memberUids.length <= 1;
+      const wasMultiOwner = this.ownerUid === this.user.uid && this.memberUids.length > 1;
+      if (wasMultiOwner) {
+        return {
+          ok: false,
+          error: 'Transfer ownership to another member in Group → Members before leaving or deleting this shared trip.',
+        };
+      }
+      await this.leaveTripSpace(knownInboxHashes);
+      return { ok: true, action: wasSoloOwner ? 'deleted' : 'left' };
+    }
+
+    const uid = this.user.uid;
+    try {
+      const tripSnap = await getDoc(doc(db, 'trips', code));
+      if (!tripSnap.exists()) {
+        await this.upsertUserProfile(this.activeTripCode, undefined, code);
+        return { ok: true, action: 'left' };
+      }
+      const data = tripSnap.data();
+      const ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid : '';
+      const members = Array.isArray(data.memberUids)
+        ? data.memberUids.filter((m): m is string => typeof m === 'string')
+        : [];
+
+      if (ownerUid === uid && members.length <= 1) {
+        for (const sub of TRIP_DATA_SUBCOLLECTIONS) {
+          const snap = await getDocs(collection(db, 'trips', code, sub));
+          const refs = snap.docs.map((d) => d.ref);
+          for (let i = 0; i < refs.length; i += 400) {
+            const batch = writeBatch(db);
+            for (const ref of refs.slice(i, i + 400)) batch.delete(ref);
+            await batch.commit();
+          }
+        }
+        const metaBatch = writeBatch(db);
+        metaBatch.delete(doc(db, 'trips', code, 'meta', 'plan'));
+        metaBatch.delete(doc(db, 'trips', code, 'meta', 'progress'));
+        await metaBatch.commit();
+
+        const finalBatch = writeBatch(db);
+        finalBatch.set(doc(db, 'deletedTrips', code), {
+          deletedByUid: uid,
+          deletedAt: serverTimestamp(),
+        });
+        finalBatch.delete(doc(db, 'trips', code));
+        await finalBatch.commit();
+        await this.upsertUserProfile(this.activeTripCode, undefined, code);
+        this.emit(this.activeTripCode ? 'synced' : 'idle', `Permanently deleted Trip Space ${code}.`);
+        return { ok: true, action: 'deleted' };
+      }
+
+      if (ownerUid === uid) {
+        return {
+          ok: false,
+          error: 'Transfer ownership to another member in Group → Members before deleting or leaving this shared trip.',
+        };
+      }
+
+      await updateDoc(doc(db, 'trips', code), {
+        memberUids: arrayRemove(uid),
+        [`memberProfiles.${uid}`]: deleteField(),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      await this.upsertUserProfile(this.activeTripCode, undefined, code);
+      this.emit(this.activeTripCode ? 'synced' : 'idle', `Left shared trip ${code}.`);
+      return { ok: true, action: 'left' };
+    } catch (err) {
+      return { ok: false, error: this.friendlyError(err) };
+    }
+  }
+
   public async claimTraveler(travelerId: string): Promise<void> {
     if (!this.user || !this.activeTripCode) return;
     const plan = this.cb.getLocalPlan();
@@ -2350,6 +2557,14 @@ export class GroupCloudSync {
 
   private attachTripListeners(code: string): void {
     this.cleanupListeners();
+    if (this.deviceSessionPaused) {
+      this.activeTripCode = code;
+      this.emit(
+        'offline',
+        `Syncing paused — your account is active on ${this.pausedByDeviceLabel || 'another device'}.`
+      );
+      return;
+    }
     this.resetSubcollectionCaches();
     this.activeTripCode = code;
 
@@ -3224,6 +3439,14 @@ export class GroupCloudSync {
     if (!this.user || !this.activeTripCode || this.flushingOutbox) {
       return { merged: 0, queuedForReview: 0, remaining: this.getPendingOutboxOps().length };
     }
+    if (this.deviceSessionPaused) {
+      const remaining = this.getPendingOutboxOps().length;
+      this.emit(
+        'offline',
+        `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+      );
+      return { merged: 0, queuedForReview: 0, remaining };
+    }
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     if (isOffline) {
       const remaining = this.getPendingOutboxOps().length;
@@ -3231,6 +3454,27 @@ export class GroupCloudSync {
         this.emit('offline', `Offline — ${remaining} change${remaining === 1 ? '' : 's'} queued and will sync when reconnected.`);
       }
       return { merged: 0, queuedForReview: 0, remaining };
+    }
+
+    // Re-check remote single-device lease before flushing so an offline Device A never overwrites Device B
+    try {
+      const leaseSnap = await getDoc(doc(db, 'users', this.user.uid));
+      if (leaseSnap.exists()) {
+        const leaseData = leaseSnap.data();
+        const check = evaluateDeviceLease(this.localDeviceId, {
+          activeDeviceId: typeof leaseData.activeDeviceId === 'string' ? leaseData.activeDeviceId : '',
+          activeDeviceLabel: typeof leaseData.activeDeviceLabel === 'string' ? leaseData.activeDeviceLabel : '',
+        });
+        if (check.status === 'paused_by_other') {
+          this.deviceSessionPaused = true;
+          this.pausedByDeviceLabel = check.otherDeviceLabel;
+          this.cleanupListeners();
+          this.emit('offline', `Syncing paused — your account is active on ${check.otherDeviceLabel}.`);
+          return { merged: 0, queuedForReview: 0, remaining: this.getPendingOutboxOps().length };
+        }
+      }
+    } catch {
+      /* Proceed to normal retry/error handling if lease read transiently fails */
     }
 
     this.flushingOutbox = true;

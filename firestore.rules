@@ -11,6 +11,9 @@ rules_version = '2';
 //   - activeTripCode: string (required, '' or valid trip code)
 //   - displayName: string (required, <= 80 chars)
 //   - tripIds: list<string> (required, <= 20 entries; every entry 0..19 validated as trip code)
+//   - activeDeviceId: string (optional; '' or ^[a-zA-Z0-9_-]{8,80}$)
+//   - activeDeviceLabel: string (optional; <= 60 chars, short browser/OS label, no PII)
+//   - activeDeviceUpdatedAt: timestamp (optional; == request.time when created or changed)
 //   - createdAt: timestamp (required, immutable, == request.time on create)
 //   - updatedAt: timestamp (required, == request.time on create/update)
 //
@@ -491,9 +494,35 @@ service cloud.firestore {
         && (list.size() < 20 || isBoundedStr(list[19], minLen, maxLen));
     }
 
+    function hasValidUserDeviceFields(data) {
+      return (!('activeDeviceId' in data) || (
+          data.activeDeviceId is string
+          && (data.activeDeviceId == '' || (
+            data.activeDeviceId.size() >= 8
+            && data.activeDeviceId.size() <= 80
+            && data.activeDeviceId.matches('^[a-zA-Z0-9_-]{8,80}$')
+          ))
+        ))
+        && (!('activeDeviceLabel' in data) || (
+          data.activeDeviceLabel is string
+          && data.activeDeviceLabel.size() <= 60
+        ))
+        && (!('activeDeviceUpdatedAt' in data) || data.activeDeviceUpdatedAt is timestamp);
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'activeTripCode', 'displayName', 'tripIds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'activeTripCode', 'displayName', 'tripIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'activeTripCode',
+          'displayName',
+          'tripIds',
+          'activeDeviceId',
+          'activeDeviceLabel',
+          'activeDeviceUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.uid is string
         && data.uid == userId
         && data.uid == request.auth.uid
@@ -503,6 +532,7 @@ service cloud.firestore {
         && data.displayName.trim().size() >= 1
         && data.displayName.size() <= 80
         && isValidTripIds(data.tripIds)
+        && hasValidUserDeviceFields(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1590,7 +1620,8 @@ service cloud.firestore {
         && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (!('activeDeviceUpdatedAt' in incoming()) || incoming().activeDeviceUpdatedAt == request.time);
 
       allow update: if isVerifiedGoogleUser()
         && isValidId(userId)
@@ -1598,7 +1629,25 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && areImmutableFieldsUnchanged(['uid', 'createdAt'])
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTripCode', 'displayName', 'tripIds', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeTripCode',
+          'displayName',
+          'tripIds',
+          'activeDeviceId',
+          'activeDeviceLabel',
+          'activeDeviceUpdatedAt',
+          'updatedAt'
+        ])
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['activeDeviceId', 'activeDeviceLabel', 'activeDeviceUpdatedAt'])
+          || !('activeDeviceUpdatedAt' in incoming())
+          || incoming().activeDeviceUpdatedAt == request.time
+        )
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['activeDeviceId'])
+          || !('activeDeviceId' in incoming())
+          || ('activeDeviceUpdatedAt' in incoming() && incoming().activeDeviceUpdatedAt == request.time)
+        );
 
       allow delete: if isVerifiedGoogleUser()
         && isValidId(userId)
