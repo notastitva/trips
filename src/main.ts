@@ -982,18 +982,17 @@ import { TripWizardController } from './ui/tripWizard.ts';
                 (confirming
                   ? '<div class="trip-switcher-cloud-confirm">' +
                       '<div class="wizard-delete-confirm">' +
-                        `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="confirm-delete-trip" data-trip-id="${escapeHtml(t.id)}">Remove Local</button>` +
                         (t.cloudCode && isSignedIn
-                          ? `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-trip-both" data-trip-id="${escapeHtml(t.id)}" data-code="${escapeHtml(t.cloudCode)}">${isSoloCloudOwner ? 'Delete All' : 'Leave &amp; Remove'}</button>`
-                          : '') +
+                          ? `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-trip-both" data-trip-id="${escapeHtml(t.id)}" data-code="${escapeHtml(t.cloudCode)}">${isSoloCloudOwner ? 'Delete' : 'Leave Trip'}</button>`
+                          : `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-delete-trip" data-trip-id="${escapeHtml(t.id)}">Delete</button>`) +
                         '<button type="button" class="btn btn-sm btn-ghost" data-app-action="cancel-delete-trip">Cancel</button>' +
                       '</div>' +
                       (t.cloudCode && isSignedIn
-                        ? `<span class="trip-switcher-confirm-note">${isSoloCloudOwner ? 'Remove Local hides on this phone only. Delete All permanently deletes local + cloud.' : 'Remove Local hides on this phone only. Leave & Remove exits the shared trip.'}</span>`
+                        ? `<span class="trip-switcher-confirm-note">${isSoloCloudOwner ? 'Permanently deletes this trip from your device and the cloud.' : 'Leaves this shared trip and removes it from your device.'}</span>`
                         : '') +
                     '</div>'
                   : `<button type="button" class="btn btn-sm btn-ghost" data-app-action="adapt-trip" data-trip-id="${escapeHtml(t.id)}">Edit</button>` +
-                    `<button type="button" class="btn btn-icon btn-ghost" data-app-action="delete-trip" data-trip-id="${escapeHtml(t.id)}" aria-label="Delete or remove ${escapeHtml(t.title)}" title="Delete or remove trip">${TRASH_ICON_SVG}</button>`) +
+                    `<button type="button" class="btn btn-icon btn-ghost" data-app-action="delete-trip" data-trip-id="${escapeHtml(t.id)}" aria-label="Delete ${escapeHtml(t.title)}" title="Delete trip">${TRASH_ICON_SVG}</button>`) +
               '</div>' +
             '</div>'
           );
