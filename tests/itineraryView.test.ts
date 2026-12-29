@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  computeDayCompletion,
+  formatStopCostDisplay,
+  getLegTransitionLabel,
+  groupStopsBySlot,
+} from '../src/shared/itineraryView.ts';
+import type { TripDay, TripLeg, TripStop } from '../src/shared/tripModel.ts';
+
+function makeStop(id: string, slot: TripStop['slot'], title: string): TripStop {
+  return {
+    id,
+    slot,
+    time: '10:00',
+    title,
+    desc: '',
+    highlights: [],
+    maps: [],
+    est: 0,
+    tags: [],
+  };
+}
+
+function makeDay(day: number, legId: string, region: string): TripDay {
+  return {
+    day,
+    date: `2027-01-0${day}`,
+    shortDate: `${day} Jan`,
+    fullDate: `Jan ${day}, 2027`,
+    legId,
+    region,
+    title: `Day ${day}`,
+    stops: [],
+    checklist: [],
+  };
+}
+
+describe('itineraryView helpers (Phase 2 timeline)', () => {
+  it('groups stops by canonical Morning -> Afternoon -> Evening -> Night order while keeping original index', () => {
+    const stops: TripStop[] = [
+      makeStop('s1', 'Evening', 'Sunset Point'),
+      makeStop('s2', 'Morning', 'Amber Fort'),
+      makeStop('s3', 'Night', 'Rooftop Dinner'),
+      makeStop('s4', 'Morning', 'Stepwell'),
+    ];
+    const groups = groupStopsBySlot(stops);
+    assert.deepEqual(
+      groups.map((g) => g.slot),
+      ['Morning', 'Evening', 'Night']
+    );
+    assert.deepEqual(
+      groups[0]?.items.map((x) => ({ id: x.stop.id, index: x.index })),
+      [
+        { id: 's2', index: 1 },
+        { id: 's4', index: 3 },
+      ]
+    );
+    assert.equal(groups[1]?.items[0]?.index, 0);
+    assert.equal(groups[2]?.items[0]?.index, 2);
+  });
+
+  it('detects leg/region transitions between consecutive days', () => {
+    const legs: TripLeg[] = [
+      { id: 'l1', name: 'Delhi', startDate: '2027-01-01', endDate: '2027-01-02', startDay: 1, endDay: 2, accentColor: '#0d9488' },
+      { id: 'l2', name: 'Jaipur', startDate: '2027-01-03', endDate: '2027-01-04', startDay: 3, endDay: 4, accentColor: '#d97706' },
+    ];
+    assert.equal(getLegTransitionLabel(null, makeDay(1, 'l1', 'Delhi'), legs), null);
+    assert.equal(getLegTransitionLabel(makeDay(1, 'l1', 'Delhi'), makeDay(2, 'l1', 'Delhi'), legs), null);
+    assert.equal(getLegTransitionLabel(makeDay(2, 'l1', 'Delhi'), makeDay(3, 'l2', 'Jaipur'), legs), 'Delhi → Jaipur');
+  });
+
+  it('distinguishes actual logged spend from estimated cost', () => {
+    assert.deepEqual(formatStopCostDisplay(500, 480), { text: '₹480', kind: 'actual' });
+    assert.deepEqual(formatStopCostDisplay(500, 0), { text: '₹0', kind: 'actual' });
+    assert.deepEqual(formatStopCostDisplay(500, null), { text: '~₹500', kind: 'est' });
+    assert.deepEqual(formatStopCostDisplay(0, null), { text: '', kind: 'none' });
+  });
+
+  it('computes bounded day completion percentage and isComplete flag', () => {
+    assert.deepEqual(computeDayCompletion(0, 0), { pct: 0, isComplete: false });
+    assert.deepEqual(computeDayCompletion(4, 2), { pct: 50, isComplete: false });
+    assert.deepEqual(computeDayCompletion(4, 4), { pct: 100, isComplete: true });
+    assert.deepEqual(computeDayCompletion(3, 5), { pct: 100, isComplete: true });
+  });
+});

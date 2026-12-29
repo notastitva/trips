@@ -540,9 +540,11 @@ button {
 }
 
 .day-pill {
+  position: relative;
+  overflow: hidden;
   flex: 0 0 auto;
   min-height: 38px;
-  padding: 0 9px;
+  padding: 0 10px 3px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg);
@@ -554,6 +556,45 @@ button {
   align-items: center;
   gap: 4px;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.day-pill-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: var(--day-accent, var(--teal));
+  border-radius: 0 2px 0 0;
+  transition: width 0.25s ease;
+}
+
+.day-pill.is-active .day-pill-progress {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.day-pill-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--day-accent, var(--teal));
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  margin-right: 2px;
+}
+
+.day-pill.is-active .day-pill-check {
+  background: rgba(255, 255, 255, 0.28);
+  color: var(--on-teal);
+}
+
+.day-pill.is-complete:not(.is-active) {
+  border-color: var(--teal-border);
+  color: var(--ink);
 }
 
 @media (min-width: 1024px) {
@@ -7666,12 +7707,45 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
 
 /* Day Card & Compact Expandable Stop Rows */
 .day-card {
+  position: relative;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  padding: 16px;
+  padding: 18px 16px 16px;
   margin-bottom: 14px;
+}
+
+.day-card-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--surface-soft);
+}
+
+.day-card-progress-fill {
+  height: 100%;
+  background: var(--leg-accent, var(--teal));
+  transition: width 0.3s ease;
+}
+
+.leg-transition-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--leg-accent, var(--teal)) 12%, transparent);
+  color: var(--leg-accent, var(--teal-dark));
+  border: 1px solid color-mix(in srgb, var(--leg-accent, var(--teal)) 28%, transparent);
 }
 
 .day-card-head {
@@ -7705,7 +7779,78 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
 .stops-flow {
   display: flex;
   flex-direction: column;
+  gap: 16px;
+}
+
+.slot-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slot-group-heading {
+  margin: 0;
+  padding-left: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.slot-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  padding-left: 14px;
+}
+
+.slot-timeline::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--leg-accent, var(--teal)) 24%, var(--border));
+}
+
+.stop-timeline-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.stop-transit-connector {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 4px 1px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.stop-transit-arrow {
+  color: var(--leg-accent, var(--teal-dark));
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.day-card-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.day-nav-btn {
+  min-width: 88px;
 }
 
 .stop-row {
@@ -7774,7 +7919,7 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 4px 8px;
   background: none;
   border: 0;
   padding: 0;
@@ -7798,6 +7943,18 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   line-height: 1.35;
 }
 
+.stop-disclosure-chevron {
+  align-self: center;
+  color: var(--subtle);
+  flex-shrink: 0;
+  transition: transform 0.18s ease, color 0.15s ease;
+}
+
+.stop-row.is-expanded .stop-disclosure-chevron {
+  transform: rotate(180deg);
+  color: var(--teal-dark);
+}
+
 .stop-row.is-done .stop-summary-title {
   text-decoration: line-through;
   color: var(--muted);
@@ -7811,19 +7968,28 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   flex-shrink: 0;
 }
 
+.stop-summary-cost.is-est {
+  font-weight: 500;
+  color: var(--subtle);
+}
+
+.stop-summary-cost.is-actual {
+  font-weight: 700;
+  color: var(--teal-dark);
+}
+
 .stop-map-pin {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
+  color: var(--muted);
   text-decoration: none;
-  white-space: nowrap;
   flex-shrink: 0;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
@@ -7832,6 +7998,14 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   background: var(--teal-soft);
   border-color: var(--teal);
   color: var(--teal-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day-pill-progress,
+  .day-card-progress-fill,
+  .stop-disclosure-chevron {
+    transition: none;
+  }
 }
 
 .stop-row-detail {
