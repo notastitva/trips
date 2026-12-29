@@ -65,7 +65,6 @@ export class StopEditorViewController {
   private fallbackSlot: StopSlot = 'Afternoon';
   private isFlexibleTime = false;
   private startMin = 14 * 60; // 2:00 PM
-  private hasEndTime = true;
   private endMin = 16 * 60; // 4:00 PM
   private endsNextDay = false;
   private est = 0;
@@ -100,7 +99,6 @@ export class StopEditorViewController {
     this.fallbackSlot = 'Afternoon';
     this.isFlexibleTime = false;
     this.startMin = 14 * 60;
-    this.hasEndTime = true;
     this.endMin = 16 * 60;
     this.endsNextDay = false;
     this.est = 0;
@@ -128,18 +126,16 @@ export class StopEditorViewController {
     if (parsedRange) {
       this.isFlexibleTime = false;
       this.startMin = parsedRange.startMin;
-      this.endsNextDay = Boolean(parsedRange.endsNextDay);
       if (parsedRange.endMin !== null) {
-        this.hasEndTime = true;
         this.endMin = parsedRange.endMin;
+        this.endsNextDay = Boolean(parsedRange.endsNextDay);
       } else {
-        this.hasEndTime = false;
         this.endMin = (parsedRange.startMin + 120) % 1440;
+        this.endsNextDay = Boolean(parsedRange.endsNextDay) || parsedRange.startMin + 120 >= 1440;
       }
     } else {
       this.isFlexibleTime = true;
       this.startMin = 14 * 60;
-      this.hasEndTime = false;
       this.endMin = 16 * 60;
       this.endsNextDay = false;
     }
@@ -205,7 +201,7 @@ export class StopEditorViewController {
 
   private getCurrentTimeString(): string {
     if (this.isFlexibleTime) return 'Flexible';
-    return formatTimeRange12h(this.startMin, this.hasEndTime ? this.endMin : null, this.endsNextDay);
+    return formatTimeRange12h(this.startMin, this.endMin, this.endsNextDay);
   }
 
   private renderTimingPreview(): void {
@@ -216,29 +212,21 @@ export class StopEditorViewController {
       el.classList.remove('is-overnight');
       return;
     }
-    const end = this.hasEndTime ? this.endMin : null;
-    const dur = computeDurationLabel(this.startMin, end, this.endsNextDay);
+    const dur = computeDurationLabel(this.startMin, this.endMin, this.endsNextDay);
     const startLabel = formatTime12h(this.startMin);
+    const endLabel = formatTime12h(this.endMin);
     const trip = this.opts.getTrip();
     const hasNextDay = Boolean(trip?.days.some((d) => d.day === this.targetDay + 1));
 
     if (this.endsNextDay) {
       const nextLabel = hasNextDay ? `Day ${this.targetDay + 1}` : 'next day';
-      if (end !== null) {
-        el.textContent = `Day ${this.targetDay} · ${startLabel} → ${nextLabel} · ${formatTime12h(end)}${dur ? ` (${dur})` : ''}`;
-      } else {
-        el.textContent = `Day ${this.targetDay} · ${startLabel} → continues past 12:00 AM on ${nextLabel}`;
-      }
+      el.textContent = `Day ${this.targetDay} · ${startLabel} → ${nextLabel} · ${endLabel}${dur ? ` (${dur})` : ''}`;
       el.classList.add('is-overnight');
       return;
     }
 
     el.classList.remove('is-overnight');
-    if (end !== null) {
-      el.textContent = `Day ${this.targetDay} · ${startLabel} – ${formatTime12h(end)}${dur ? ` (${dur})` : ''}`;
-    } else {
-      el.textContent = `Starts Day ${this.targetDay} at ${startLabel}`;
-    }
+    el.textContent = `Day ${this.targetDay} · ${startLabel} – ${endLabel}${dur ? ` (${dur})` : ''}`;
   }
 
   private renderSearchSection(): void {
@@ -344,12 +332,12 @@ export class StopEditorViewController {
           '</div>' +
           '<div class="stop-native-time-grid mt-xs">' +
             '<div class="form-field">' +
-              '<div class="stop-time-field-label"><label for="stop-ed-start-time">Start</label></div>' +
+              '<label for="stop-ed-start-time">Start</label>' +
               `<input id="stop-ed-start-time" type="time" class="text-input stop-time-input tabular" value="${startVal}"${this.isFlexibleTime ? ' disabled' : ''} />` +
             '</div>' +
             '<div class="form-field">' +
-              `<div class="stop-time-field-label"><label for="stop-ed-end-time">End</label><label class="ui-check ui-check-inline"><input id="stop-ed-has-end" type="checkbox"${this.hasEndTime && !this.isFlexibleTime ? ' checked' : ''}${this.isFlexibleTime ? ' disabled' : ''} /><span>Set</span></label></div>` +
-              `<input id="stop-ed-end-time" type="time" class="text-input stop-time-input tabular" value="${endVal}"${this.isFlexibleTime || !this.hasEndTime ? ' disabled' : ''} />` +
+              '<label for="stop-ed-end-time">End</label>' +
+              `<input id="stop-ed-end-time" type="time" class="text-input stop-time-input tabular" value="${endVal}"${this.isFlexibleTime ? ' disabled' : ''} />` +
             '</div>' +
           '</div>' +
           `<label class="ui-check stop-next-day-check mt-sm${this.isFlexibleTime ? ' is-disabled' : ''}">` +
@@ -629,15 +617,6 @@ export class StopEditorViewController {
         this.render();
         return;
       }
-      if (target.id === 'stop-ed-has-end') {
-        this.syncFields();
-        this.hasEndTime = (target as HTMLInputElement).checked;
-        if (this.hasEndTime && !this.isFlexibleTime && this.endMin < this.startMin) {
-          this.endsNextDay = true;
-        }
-        this.render();
-        return;
-      }
       if (target.id === 'stop-ed-next-day') {
         this.syncFields();
         this.endsNextDay = (target as HTMLInputElement).checked;
@@ -647,7 +626,6 @@ export class StopEditorViewController {
       if (target.id === 'stop-ed-day' || target.id === 'stop-ed-start-time' || target.id === 'stop-ed-end-time') {
         this.syncFields();
         if (
-          this.hasEndTime &&
           !this.isFlexibleTime &&
           (target.id === 'stop-ed-start-time' || target.id === 'stop-ed-end-time')
         ) {

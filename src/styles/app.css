@@ -11157,14 +11157,6 @@ html[data-theme="dark"] .invite-email-warn {
   cursor: not-allowed;
 }
 
-.stop-time-field-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 20px;
-}
-
 .ui-check-inline {
   gap: 6px;
   font-size: 12px;
