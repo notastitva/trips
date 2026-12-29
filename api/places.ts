@@ -1,20 +1,17 @@
 import { metric } from '@vercel/functions';
 import { getHeaderIp, isOriginAllowed } from './ai.ts';
 import { verifyFirebaseGoogleIdToken, type VerifiedFirebaseToken } from './invite-email.ts';
-import { convertGoogleOpeningHours } from '../src/shared/stopSchedule.ts';
 
 const DEFAULT_PROJECT_ID = 'delta-manifest-dv85f';
 const MAX_BODY_BYTES = 4 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_PER_IP = 30;
 const RATE_MAX_PER_UID = 25;
-const DEFAULT_DAILY_DETAILS_LIMIT = 25; // Matches global 1,000/mo Enterprise cap ÷ 31 with headroom
-const PLACE_ID_RE = /^[A-Za-z0-9_\-]{6,200}$/;
-const SESSION_TOKEN_RE = /^[A-Za-z0-9_\-]{8,80}$/;
+const MAPPLS_AUTOSUGGEST_URL = 'https://search.mappls.com/search/places/autosuggest/json';
+const MAPPLS_MAX_QUERY_LEN = 45; // Mappls returns 400 Bad Request for queries > 45 chars
 
 const ipHits = new Map<string, number[]>();
 const uidHits = new Map<string, number[]>();
-let dailyDetailsBucket = { dayKey: '', count: 0 };
 
 interface VercelLikeRequest {
   method?: string;
@@ -70,12 +67,11 @@ function isRateLimited(store: Map<string, number[]>, key: string, max: number, n
 export function resetPlacesRateLimits(): void {
   ipHits.clear();
   uidHits.clear();
-  dailyDetailsBucket = { dayKey: '', count: 0 };
 }
 
 function emitPlacesMetric(action: string, outcome: string): void {
   try {
-    metric('places.request', 1, { action, outcome });
+    metric('places.request', 1, { action, outcome, provider: 'mappls' });
   } catch {
     /* local dev / tests without Vercel runtime */
   }
@@ -83,22 +79,6 @@ function emitPlacesMetric(action: string, outcome: string): void {
 
 function emitLog(event: string, data: Record<string, unknown>): void {
   console.log(JSON.stringify({ event, ...data }));
-}
-
-function getDailyLimit(env: NodeJS.ProcessEnv): number {
-  const raw = Number(env.PLACES_DAILY_SOFT_LIMIT);
-  if (Number.isFinite(raw) && raw >= 1 && raw <= 500) return Math.floor(raw);
-  return DEFAULT_DAILY_DETAILS_LIMIT;
-}
-
-function consumeDailyDetailQuota(nowMs: number, limit: number): boolean {
-  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
-  if (dailyDetailsBucket.dayKey !== dayKey) {
-    dailyDetailsBucket = { dayKey, count: 0 };
-  }
-  if (dailyDetailsBucket.count >= limit) return false;
-  dailyDetailsBucket.count += 1;
-  return true;
 }
 
 export async function handlePlacesRequest(
@@ -109,7 +89,7 @@ export async function handlePlacesRequest(
   const env = deps.env || process.env;
   const fetchImpl = deps.fetchImpl || fetch;
   const now = (deps.nowMs || Date.now)();
-  const apiKey = String(env.GOOGLE_MAPS_API_KEY || '').trim();
+  const apiKey = String(env.MAPPLS_API_KEY || '').trim();
 
   if (!isOriginAllowed(headers)) {
     emitPlacesMetric('guard', 'origin_denied');
@@ -120,12 +100,12 @@ export async function handlePlacesRequest(
   const action = String(body.action || 'status').trim();
 
   if (action === 'status') {
-    return { status: 200, body: { configured: Boolean(apiKey) } };
+    return { status: 200, body: { configured: Boolean(apiKey), provider: 'mappls' } };
   }
 
   if (!apiKey) {
     emitPlacesMetric(action, 'unconfigured');
-    return { status: 200, body: { configured: false, suggestions: [], place: null } };
+    return { status: 200, body: { configured: false, provider: 'mappls', suggestions: [] } };
   }
 
   const authHeader = getHeader(headers, 'authorization');
@@ -136,7 +116,9 @@ export async function handlePlacesRequest(
   }
 
   const projectId = String(env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID).trim();
-  const verifier = deps.verifyIdToken || ((tok: string, pid: string) => verifyFirebaseGoogleIdToken(tok, pid, fetchImpl, now));
+  const verifier =
+    deps.verifyIdToken ||
+    ((tok: string, pid: string) => verifyFirebaseGoogleIdToken(tok, pid, fetchImpl, now));
   const verified = await verifier(bearer, projectId);
   if (!verified?.uid) {
     emitPlacesMetric(action, 'invalid_auth');
@@ -150,135 +132,60 @@ export async function handlePlacesRequest(
   }
 
   if (action === 'autocomplete') {
-    const query = String(body.query || '').trim().slice(0, 120);
-    if (query.length < 3) {
-      return { status: 200, body: { configured: true, suggestions: [] } };
+    const rawQuery = String(body.query || '').trim();
+    if (rawQuery.length < 3) {
+      return { status: 200, body: { configured: true, provider: 'mappls', suggestions: [] } };
     }
-    const regionHint = String(body.regionHint || '').trim().slice(0, 60);
-    const sessionTokenRaw = String(body.sessionToken || '').trim();
-    const sessionToken = SESSION_TOKEN_RE.test(sessionTokenRaw) ? sessionTokenRaw : undefined;
-    const input = regionHint && !query.toLowerCase().includes(regionHint.toLowerCase())
-      ? `${query}, ${regionHint}`
-      : query;
+    const regionHint = String(body.regionHint || '').trim();
+    const combined =
+      regionHint && !rawQuery.toLowerCase().includes(regionHint.toLowerCase()) && rawQuery.length + regionHint.length + 2 <= MAPPLS_MAX_QUERY_LEN
+        ? `${rawQuery} ${regionHint}`
+        : rawQuery;
+    const query = combined.slice(0, MAPPLS_MAX_QUERY_LEN).trim();
+
+    const qs = new URLSearchParams({
+      query,
+      access_token: apiKey,
+    });
 
     try {
-      const payload: Record<string, unknown> = {
-        input,
-        languageCode: 'en',
-        regionCode: 'in',
-        includedRegionCodes: ['in'],
-        ...(sessionToken ? { sessionToken } : {}),
-      };
-      const resp = await fetchImpl('https://places.googleapis.com/v1/places:autocomplete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask':
-            'suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat',
-        },
-        body: JSON.stringify(payload),
+      const resp = await fetchImpl(`${MAPPLS_AUTOSUGGEST_URL}?${qs.toString()}`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
       });
       if (resp.status === 429) {
         emitPlacesMetric('autocomplete', 'quota_reached');
-        return { status: 429, body: { error: 'Free daily place search cap reached. You can still enter details manually.' } };
+        return { status: 429, body: { error: 'Mappls search limit reached. Enter the place manually.' } };
       }
       if (!resp.ok) {
-        emitLog('places_autocomplete_error', { status: resp.status });
+        emitLog('mappls_autocomplete_error', { status: resp.status });
         emitPlacesMetric('autocomplete', 'upstream_error');
         return { status: 502, body: { error: 'Place search unavailable right now.' } };
       }
       const data = (await resp.json()) as {
-        suggestions?: Array<{
-          placePrediction?: {
-            placeId?: string;
-            text?: { text?: string };
-            structuredFormat?: {
-              mainText?: { text?: string };
-              secondaryText?: { text?: string };
-            };
-          };
+        suggestedLocations?: Array<{
+          eLoc?: string;
+          mapplsPin?: string;
+          placeName?: string;
+          placeAddress?: string;
+          type?: string;
         }>;
       };
-      const suggestions = (data.suggestions || [])
-        .map((s) => s.placePrediction)
-        .filter((p): p is NonNullable<typeof p> => Boolean(p?.placeId && PLACE_ID_RE.test(p.placeId)))
-        .slice(0, 5)
-        .map((p) => ({
-          placeId: p.placeId!,
-          title: (p.structuredFormat?.mainText?.text || p.text?.text || '').slice(0, 120),
-          subtitle: (p.structuredFormat?.secondaryText?.text || '').slice(0, 160),
-        }))
+      const suggestions = (data.suggestedLocations || [])
+        .slice(0, 6)
+        .map((item) => {
+          const title = String(item.placeName || '').trim().slice(0, 120);
+          const subtitle = String(item.placeAddress || '').trim().slice(0, 180);
+          const mapQuery = [title, subtitle].filter(Boolean).join(', ').slice(0, 200);
+          const placeId = String(item.eLoc || item.mapplsPin || title).trim().slice(0, 80);
+          return { placeId, title, subtitle, mapQuery };
+        })
         .filter((s) => Boolean(s.title));
       emitPlacesMetric('autocomplete', 'ok');
-      return { status: 200, body: { configured: true, suggestions } };
+      return { status: 200, body: { configured: true, provider: 'mappls', suggestions } };
     } catch {
       emitPlacesMetric('autocomplete', 'network_error');
       return { status: 502, body: { error: 'Place search unavailable right now.' } };
-    }
-  }
-
-  if (action === 'details') {
-    const placeId = String(body.placeId || '').trim();
-    if (!PLACE_ID_RE.test(placeId)) {
-      return { status: 400, body: { error: 'Invalid place selection.' } };
-    }
-    const dailyLimit = getDailyLimit(env);
-    if (!consumeDailyDetailQuota(now, dailyLimit)) {
-      emitPlacesMetric('details', 'soft_cap_reached');
-      return { status: 429, body: { error: 'Daily Google Places lookup limit reached — add details manually to stay at ₹0.' } };
-    }
-
-    const sessionTokenRaw = String(body.sessionToken || '').trim();
-    const qs = new URLSearchParams({ languageCode: 'en', regionCode: 'in' });
-    if (SESSION_TOKEN_RE.test(sessionTokenRaw)) qs.set('sessionToken', sessionTokenRaw);
-
-    try {
-      const resp = await fetchImpl(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?${qs.toString()}`, {
-        method: 'GET',
-        headers: {
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask': 'id,displayName,formattedAddress,googleMapsUri,regularOpeningHours',
-        },
-      });
-      if (resp.status === 429) {
-        emitPlacesMetric('details', 'quota_reached');
-        return { status: 429, body: { error: 'Free daily place lookup cap reached. Enter details manually.' } };
-      }
-      if (!resp.ok) {
-        emitLog('places_details_error', { status: resp.status });
-        emitPlacesMetric('details', 'upstream_error');
-        return { status: 502, body: { error: 'Could not load place details right now.' } };
-      }
-      const data = (await resp.json()) as {
-        id?: string;
-        displayName?: { text?: string };
-        formattedAddress?: string;
-        googleMapsUri?: string;
-        regularOpeningHours?: unknown;
-      };
-      const title = String(data.displayName?.text || '').trim().slice(0, 120);
-      const address = String(data.formattedAddress || '').trim().slice(0, 180);
-      const mapQuery = [title, address].filter(Boolean).join(', ').slice(0, 200);
-      const openingHours = convertGoogleOpeningHours(data.regularOpeningHours);
-      emitPlacesMetric('details', 'ok');
-      return {
-        status: 200,
-        body: {
-          configured: true,
-          place: {
-            placeId: data.id || placeId,
-            title,
-            address,
-            mapQuery,
-            googleMapsUri: typeof data.googleMapsUri === 'string' && data.googleMapsUri.startsWith('https://') ? data.googleMapsUri : '',
-            openingHours,
-          },
-        },
-      };
-    } catch {
-      emitPlacesMetric('details', 'network_error');
-      return { status: 502, body: { error: 'Could not load place details right now.' } };
     }
   }
 

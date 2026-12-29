@@ -40,19 +40,11 @@ interface PlaceSuggestion {
   placeId: string;
   title: string;
   subtitle: string;
+  mapQuery: string;
 }
 
 const MINUTE_OPTIONS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
-const PLACES_CACHE_PREFIX = 'tpg_places_v1_';
-
-function makeSessionToken(): string {
-  const bytes = new Uint8Array(12);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
+const PLACES_CACHE_PREFIX = 'tpg_mappls_v1_';
 
 function nearestMinuteStep(m: number): number {
   const rounded = Math.round(m / 5) * 5;
@@ -105,7 +97,7 @@ export class StopEditorViewController {
   private closedDays = new Set<number>();
   private titleErr = '';
 
-  // Online-only Google Places API (New) availability + ephemeral search state
+  // Online-only Mappls Autosuggest availability + ephemeral search state
   private placesConfigured: boolean | null = null;
   private placesCheckPromise: Promise<boolean> | null = null;
   private searchQuery = '';
@@ -113,7 +105,6 @@ export class StopEditorViewController {
   private searchStatus = '';
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private searchAbort: AbortController | null = null;
-  private sessionToken = makeSessionToken();
 
   constructor(opts: StopEditorViewOptions) {
     this.opts = opts;
@@ -214,7 +205,6 @@ export class StopEditorViewController {
     this.searchQuery = '';
     this.searchSuggestions = [];
     this.searchStatus = '';
-    this.sessionToken = makeSessionToken();
   }
 
   private async ensurePlacesStatus(): Promise<boolean> {
@@ -293,8 +283,8 @@ export class StopEditorViewController {
       ? '<div class="place-suggest-list" role="listbox">' +
         this.searchSuggestions
           .map(
-            (s) =>
-              `<button type="button" class="place-suggest-item" data-stop-ed-action="pick-place" data-place-id="${escapeHtml(s.placeId)}">` +
+            (s, idx) =>
+              `<button type="button" class="place-suggest-item" data-stop-ed-action="pick-place" data-place-idx="${idx}">` +
                 `<span class="place-suggest-main">${escapeHtml(s.title)}</span>` +
                 (s.subtitle ? `<span class="place-suggest-sub">${escapeHtml(s.subtitle)}</span>` : '') +
               '</button>'
@@ -304,8 +294,8 @@ export class StopEditorViewController {
       : '';
     wrap.innerHTML =
       '<div class="form-field span-2 stop-places-box">' +
-        '<label for="stop-ed-place-search">Search Google Maps (online only)</label>' +
-        `<input id="stop-ed-place-search" type="search" class="text-input" autocomplete="off" maxlength="120" placeholder="Type a place name to autofill location &amp; hours…" value="${escapeHtml(this.searchQuery)}" />` +
+        '<label for="stop-ed-place-search">Search places (Mappls · online only)</label>' +
+        `<input id="stop-ed-place-search" type="search" class="text-input" autocomplete="off" maxlength="45" placeholder="Type a place name to autofill location…" value="${escapeHtml(this.searchQuery)}" />` +
         (this.searchStatus ? `<p class="exp-stop-hint">${escapeHtml(this.searchStatus)}</p>` : '') +
         listHtml +
       '</div>';
@@ -549,7 +539,6 @@ export class StopEditorViewController {
           action: 'autocomplete',
           query,
           regionHint,
-          sessionToken: this.sessionToken,
         }),
         signal: ctrl.signal,
       });
@@ -584,56 +573,14 @@ export class StopEditorViewController {
     }
   }
 
-  private async fetchPlaceDetails(placeId: string): Promise<void> {
-    this.searchStatus = 'Loading place & opening hours…';
+  private applyPickedSuggestion(suggestion: PlaceSuggestion): void {
+    this.syncFields();
+    this.title = suggestion.title;
+    this.mapQuery = suggestion.mapQuery || suggestion.title;
+    this.searchQuery = '';
     this.searchSuggestions = [];
-    this.renderSearchSection();
-    try {
-      const token = await this.opts.getIdToken();
-      const resp = await fetch('/api/places', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          action: 'details',
-          placeId,
-          sessionToken: this.sessionToken,
-        }),
-      });
-      const data = (await resp.json()) as {
-        place?: {
-          title?: string;
-          mapQuery?: string;
-          openingHours?: { openMin: number; closeMin: number; closedDays: number[] } | null;
-        };
-        error?: string;
-      };
-      this.sessionToken = makeSessionToken(); // Rotate session after completed lookup
-      if (!resp.ok || !data.place) {
-        this.searchStatus = data.error || 'Could not load place details.';
-        this.renderSearchSection();
-        return;
-      }
-      this.syncFields();
-      if (data.place.title) this.title = data.place.title;
-      if (data.place.mapQuery) this.mapQuery = data.place.mapQuery;
-      if (data.place.openingHours) {
-        this.hasOpenHours = true;
-        this.openTime = fromMinutesTo12h(data.place.openingHours.openMin);
-        this.closeTime = fromMinutesTo12h(data.place.openingHours.closeMin);
-        this.closedDays = new Set(data.place.openingHours.closedDays || []);
-      }
-      this.searchQuery = '';
-      this.searchStatus = data.place.openingHours
-        ? 'Location & opening hours filled.'
-        : 'Location filled (no opening hours listed).';
-      this.render();
-    } catch {
-      this.searchStatus = 'Could not load place details.';
-      this.renderSearchSection();
-    }
+    this.searchStatus = 'Location filled — set timings & opening hours manually if needed.';
+    this.render();
   }
 
   private wireEvents(): void {
@@ -662,8 +609,9 @@ export class StopEditorViewController {
         return;
       }
       if (action === 'pick-place') {
-        const pid = btn.getAttribute('data-place-id') || '';
-        if (pid) void this.fetchPlaceDetails(pid);
+        const idx = Number(btn.getAttribute('data-place-idx'));
+        const picked = Number.isInteger(idx) ? this.searchSuggestions[idx] : undefined;
+        if (picked) this.applyPickedSuggestion(picked);
         return;
       }
       if (action === 'save') {
