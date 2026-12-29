@@ -1,4 +1,5 @@
 import { formatINR } from '../core/format.ts';
+import { getCarryOverRangeLabel, parseTimeRange } from './stopSchedule.ts';
 import type { TripDay, TripLeg, TripStop } from './tripModel.ts';
 
 export const SLOT_ORDER = ['Morning', 'Afternoon', 'Evening', 'Night'] as const;
@@ -8,10 +9,68 @@ export interface SlotGroup {
   items: Array<{ stop: TripStop; index: number }>;
 }
 
+export interface ChronologicalStopItem {
+  stop: TripStop;
+  index: number;
+  startMin: number | null;
+  endsNextDay: boolean;
+}
+
+export interface CarryOverStopItem {
+  stop: TripStop;
+  fromDay: number;
+  label: string;
+}
+
+/**
+ * Sorts a day's stops purely chronologically by start time (12:00 AM -> 11:59 PM),
+ * preserving original order for ties, and placing `Flexible` stops at the bottom.
+ */
+export function sortStopsChronologically(stops: TripStop[]): ChronologicalStopItem[] {
+  return stops
+    .map((stop, index) => {
+      const parsed = parseTimeRange(stop.time || '');
+      return {
+        stop,
+        index,
+        startMin: parsed ? parsed.startMin : null,
+        endsNextDay: Boolean(parsed?.endsNextDay),
+      };
+    })
+    .sort((a, b) => {
+      const aFlex = a.startMin === null;
+      const bFlex = b.startMin === null;
+      if (aFlex !== bFlex) return aFlex ? 1 : -1;
+      if (a.startMin !== null && b.startMin !== null && a.startMin !== b.startMin) {
+        return a.startMin - b.startMin;
+      }
+      return a.index - b.index;
+    });
+}
+
+/**
+ * Collects stops from the previous day (`dayNum - 1`) that carry past 12:00 AM
+ * so Day N can display linked read-only carry-over cards at the top without duplicating data.
+ */
+export function getCarryOverStopsForDay(
+  dayNum: number,
+  getDayStops: (d: number) => TripStop[]
+): CarryOverStopItem[] {
+  if (dayNum <= 1) return [];
+  const prevStops = getDayStops(dayNum - 1);
+  const items: CarryOverStopItem[] = [];
+  for (const stop of prevStops) {
+    const label = getCarryOverRangeLabel(stop.time || '');
+    if (label) {
+      items.push({ stop, fromDay: dayNum - 1, label });
+    }
+  }
+  return items;
+}
+
 /**
  * Groups a day's stops into canonical time-of-day sections (Morning, Afternoon,
- * Evening, Night) while preserving each stop's original index in the day array
- * so reorder controls remain accurate.
+ * Evening, Night) while preserving each stop's original index in the day array.
  */
 export function groupStopsBySlot(stops: TripStop[]): SlotGroup[] {
   const buckets = new Map<string, Array<{ stop: TripStop; index: number }>>();

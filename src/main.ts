@@ -23,8 +23,9 @@ import {
 import {
   computeDayCompletion,
   formatStopCostDisplay,
+  getCarryOverStopsForDay,
   getLegTransitionLabel,
-  groupStopsBySlot,
+  sortStopsChronologically,
 } from './shared/itineraryView.ts';
 import {
   checkStopAgainstOpenHours,
@@ -159,7 +160,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let currentMapScope = 'all';
   let activePdfBlobUrl: string | null = null;
   let openStopIds = new Set<string>();
-  let addingStopDay: number | null = null;
   let weatherCache: Record<string, EnrichedWeatherSnapshot> = {};
   let pendingReceiptFile: File | null = null;
   let pendingWalletScan: {
@@ -218,7 +218,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     settlementsMap = {};
     openStopIds.clear();
     undoStack = [];
-    addingStopDay = null;
     pendingDeleteTripId = '';
     pendingDeleteCloudCode = '';
     pendingRemoveMemberUid = '';
@@ -901,7 +900,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     mapViewActive = false;
     currentMapScope = 'all';
     openStopIds.clear();
-    addingStopDay = null;
     pendingDeleteTripId = '';
     pendingOfflineImportBundle = null;
     historyFilter = 'all';
@@ -1448,7 +1446,16 @@ import { TripWizardController } from './ui/tripWizard.ts';
           `${s.title} ${s.desc} ${(s.highlights || []).join(' ')} ${d.region}`.toLowerCase().includes(q)
         );
       }
-      if (q && !stops.length) continue;
+
+      const carryOverItems = getCarryOverStopsForDay(d.day, getStopsForDay).filter(({ stop }) => {
+        if (progress!.activeFilter !== 'all' && !(stop.tags || []).includes(progress!.activeFilter)) return false;
+        if (q) {
+          const hay = `${stop.title} ${stop.desc} ${(stop.highlights || []).join(' ')} ${progress!.stopNotes[stop.id] || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (q && !stops.length && !carryOverItems.length) continue;
 
       const dayStopsAll = getStopsForDay(d.day);
       const dayDone = dayStopsAll.filter((s) => progress!.checkedStops[s.id]).length;
@@ -1457,20 +1464,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
         .filter((ex) => ex.day === d.day)
         .reduce((sum, ex) => sum + (ex.amount || 0), 0);
 
-      const slotGroups = groupStopsBySlot(stops);
-      const stopsHtml = slotGroups
-        .map((grp) => {
-          const rows = grp.items
-            .map(({ stop, index }) => renderStopRow(stop, d.day, index, stops.length))
-            .join('');
-          return (
-            '<section class="slot-group">' +
-              `<h3 class="slot-group-heading">${escapeHtml(grp.slot)}</h3>` +
-              `<div class="slot-timeline">${rows}</div>` +
-            '</section>'
-          );
-        })
+      const sortedStops = sortStopsChronologically(stops);
+      const carryOverHtml = carryOverItems
+        .map(({ stop, fromDay, label }) => renderCarryOverStopRow(stop, fromDay, label))
         .join('');
+      const stopsHtml = sortedStops
+        .map(({ stop, endsNextDay }) => renderStopRow(stop, d.day, endsNextDay))
+        .join('');
+      const allRowsHtml = carryOverHtml + stopsHtml;
 
       const navFooterHtml =
         singleView && (prevDay || nextDay)
@@ -1501,8 +1502,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
             '</div>' +
             `<button type="button" class="btn btn-sm no-print" data-app-action="toggle-add-stop" data-day="${d.day}">+ Stop</button>` +
           '</div>' +
-          (addingStopDay === d.day ? renderAddStopForm(d.day) : '') +
-          `<div class="stops-flow">${stopsHtml || '<p class="map-list-empty">No stops planned for this day yet. Tap <strong>+ Stop</strong> to add one.</p>'}</div>` +
+          `<div class="stops-flow">${allRowsHtml || '<p class="map-list-empty">No stops planned for this day yet. Tap <strong>+ Stop</strong> to add one.</p>'}</div>` +
           navFooterHtml +
         '</article>';
     }
@@ -1515,7 +1515,36 @@ import { TripWizardController } from './ui/tripWizard.ts';
       '</div>';
   }
 
-  function renderStopRow(st: TripStop, dayNum: number, idx: number, total: number): string {
+  function renderCarryOverStopRow(st: TripStop, fromDay: number, rangeLabel: string): string {
+    const checked = Boolean(progress?.checkedStops[st.id]);
+    const skipped = Boolean(progress?.skippedStops[st.id]);
+    const mapQuery = st.maps?.[0]?.query || st.mapQuery || st.title;
+    const navUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
+    return (
+      '<div class="stop-timeline-item">' +
+        `<div class="stop-row is-carryover${checked ? ' is-done' : ''}${skipped ? ' is-skipped' : ''}" data-stop-id="${escapeHtml(st.id)}">` +
+          '<div class="stop-row-summary">' +
+            `<button type="button" class="stop-check-btn${checked ? ' is-checked' : ''}" data-app-action="toggle-stop" data-stop-id="${escapeHtml(st.id)}" aria-pressed="${checked ? 'true' : 'false'}" aria-label="Mark ${escapeHtml(st.title)} visited"></button>` +
+            `<button type="button" class="stop-summary-main" data-app-action="edit-stop" data-day="${fromDay}" data-stop-id="${escapeHtml(st.id)}">` +
+              `<span class="stop-summary-title">${escapeHtml(st.title)}</span>` +
+              '<span class="stop-meta-row">' +
+                `<span class="stop-summary-time tabular">${escapeHtml(rangeLabel)}</span>` +
+                `<span class="stop-carryover-pill">From Day ${fromDay}</span>` +
+              '</span>' +
+            '</button>' +
+            '<div class="stop-summary-right">' +
+              `<a class="stop-map-pin" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(st.title)} in Google Maps" title="Open in Google Maps">` +
+                '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' +
+              '</a>' +
+              `<button type="button" class="btn btn-sm btn-ghost no-print" data-app-action="edit-stop" data-day="${fromDay}" data-stop-id="${escapeHtml(st.id)}">Edit</button>` +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderStopRow(st: TripStop, dayNum: number, endsNextDay = false): string {
     const checked = Boolean(progress?.checkedStops[st.id]);
     const skipped = Boolean(progress?.skippedStops[st.id]);
     const expanded = openStopIds.has(st.id);
@@ -1523,7 +1552,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const cost = formatStopCostDisplay(st.est || 0, logged);
     const displayTime = formatTimeRangeDisplay(st.time);
     const dayDate = activeTrip?.days.find((d) => d.day === dayNum)?.date;
-    const hoursWarn = !skipped ? checkStopAgainstOpenHours(displayTime, extractOpenHoursFromHighlights(st.highlights), dayDate) : null;
+    const hoursWarn = !skipped ? checkStopAgainstOpenHours(st.time, extractOpenHoursFromHighlights(st.highlights), dayDate) : null;
     const mapQuery = st.maps?.[0]?.query || st.mapQuery || st.title;
     const navUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
     const note = progress?.stopNotes[st.id] || '';
@@ -1532,68 +1561,70 @@ import { TripWizardController } from './ui/tripWizard.ts';
         ? `<div class="stop-transit-connector" aria-label="Next transit"><span class="stop-transit-arrow" aria-hidden="true">↳</span>${escapeHtml(st.transitAfter)}</div>`
         : '';
 
+    const metaParts: string[] = [
+      `<span class="stop-summary-time tabular">${escapeHtml(displayTime)}</span>`,
+    ];
+    if (cost.text) {
+      metaParts.push('<span class="stop-meta-dot" aria-hidden="true">·</span>');
+      metaParts.push(
+        `<span class="stop-summary-cost tabular is-${cost.kind}" title="${cost.kind === 'actual' ? 'Logged spend' : 'Estimated cost'}">${escapeHtml(cost.text)}</span>`
+      );
+    }
+    if (endsNextDay) {
+      metaParts.push('<span class="stop-carryover-pill">→ Next day</span>');
+    }
+    if (hoursWarn) {
+      metaParts.push(`<span class="stop-hours-badge" title="${escapeHtml(hoursWarn.message)}">Outside hours</span>`);
+    }
+
     return (
       '<div class="stop-timeline-item">' +
         `<div class="stop-row${checked ? ' is-done' : ''}${skipped ? ' is-skipped' : ''}${expanded ? ' is-expanded' : ''}" data-stop-id="${escapeHtml(st.id)}">` +
           '<div class="stop-row-summary">' +
             `<button type="button" class="stop-check-btn${checked ? ' is-checked' : ''}" data-app-action="toggle-stop" data-stop-id="${escapeHtml(st.id)}" aria-pressed="${checked ? 'true' : 'false'}" aria-label="Mark ${escapeHtml(st.title)} visited"></button>` +
             `<button type="button" class="stop-summary-main" data-app-action="toggle-stop-expand" data-stop-id="${escapeHtml(st.id)}" aria-expanded="${expanded ? 'true' : 'false'}">` +
-              `<span class="stop-summary-time tabular">${escapeHtml(displayTime)}</span>` +
-              `<span class="stop-summary-title">${escapeHtml(st.title)}${hoursWarn ? ` <span class="stop-hours-badge" title="${escapeHtml(hoursWarn.message)}">Outside hours</span>` : ''}</span>` +
-              '<svg class="stop-disclosure-chevron no-print" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+              `<span class="stop-summary-title">${escapeHtml(st.title)}</span>` +
+              `<span class="stop-meta-row">${metaParts.join('')}</span>` +
             '</button>' +
-            (cost.text
-              ? `<span class="stop-summary-cost tabular is-${cost.kind}" title="${cost.kind === 'actual' ? 'Logged spend' : 'Estimated cost'}">${escapeHtml(cost.text)}</span>`
-              : '') +
-            `<a class="stop-map-pin" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(st.title)} in Google Maps" title="Open in Google Maps">` +
-              '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' +
-            '</a>' +
+            '<div class="stop-summary-right">' +
+              `<a class="stop-map-pin" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(st.title)} in Google Maps" title="Open in Google Maps">` +
+                '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' +
+              '</a>' +
+              `<button type="button" class="stop-chevron-btn no-print" data-app-action="toggle-stop-expand" data-stop-id="${escapeHtml(st.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Collapse' : 'Expand'} ${escapeHtml(st.title)}">` +
+                '<svg class="stop-disclosure-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+              '</button>' +
+            '</div>' +
           '</div>' +
           (expanded
             ? '<div class="stop-row-detail">' +
-                (hoursWarn ? `<p class="hours-warning-banner" role="alert">⚠ ${escapeHtml(hoursWarn.message)}</p>` : '') +
-                (st.desc ? `<p class="stop-detail-desc">${escapeHtml(st.desc)}</p>` : '') +
-                (st.estNote ? `<p class="stop-detail-desc" style="color:var(--subtle);">Estimate note: ${escapeHtml(st.estNote)}</p>` : '') +
-                (st.highlights?.length
-                  ? `<ul class="stop-detail-highlights">${st.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
-                  : '') +
-                '<div class="stop-note-wrap">' +
-                  `<input type="text" class="text-input stop-note-input" data-stop-note-id="${escapeHtml(st.id)}" value="${escapeHtml(note)}" placeholder="Add a shared note for this stop…" maxlength="300" />` +
-                '</div>' +
-                '<div class="stop-detail-actions">' +
-                  `<button type="button" class="btn btn-sm btn-teal" data-app-action="log-stop-spend" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">Log Spend</button>` +
-                  `<button type="button" class="btn btn-sm btn-ghost" data-app-action="edit-stop" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">Edit</button>` +
-                  (idx > 0 ? `<button type="button" class="btn btn-sm" data-app-action="move-stop" data-day="${dayNum}" data-stop-id="${escapeHtml(st.id)}" data-dir="-1">↑</button>` : '') +
-                  (idx < total - 1 ? `<button type="button" class="btn btn-sm" data-app-action="move-stop" data-day="${dayNum}" data-stop-id="${escapeHtml(st.id)}" data-dir="1">↓</button>` : '') +
-                  `<button type="button" class="btn btn-sm" data-app-action="skip-stop" data-stop-id="${escapeHtml(st.id)}">${skipped ? 'Restore' : 'Skip'}</button>` +
-                  (st.isCustom
-                    ? `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="delete-custom-stop" data-stop-id="${escapeHtml(st.id)}">Remove</button>`
+                '<div class="stop-detail-body">' +
+                  (hoursWarn ? `<p class="hours-warning-banner" role="alert">⚠ ${escapeHtml(hoursWarn.message)}</p>` : '') +
+                  (st.desc ? `<p class="stop-detail-desc">${escapeHtml(st.desc)}</p>` : '') +
+                  (st.estNote ? `<p class="stop-detail-desc" style="color:var(--subtle);">Estimate note: ${escapeHtml(st.estNote)}</p>` : '') +
+                  (st.highlights?.length
+                    ? `<ul class="stop-detail-highlights">${st.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
                     : '') +
+                  '<div class="stop-note-wrap">' +
+                    `<input type="text" class="text-input stop-note-input" data-stop-note-id="${escapeHtml(st.id)}" value="${escapeHtml(note)}" placeholder="Add a shared note for this stop…" maxlength="300" />` +
+                  '</div>' +
+                '</div>' +
+                '<div class="stop-detail-actions no-print">' +
+                  '<div class="stop-detail-actions-group">' +
+                    `<button type="button" class="btn btn-sm btn-primary" data-app-action="log-stop-spend" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">Log Spend</button>` +
+                    `<button type="button" class="btn btn-sm" data-app-action="edit-stop" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">Edit</button>` +
+                  '</div>' +
+                  '<div class="stop-detail-actions-group">' +
+                    `<button type="button" class="btn btn-sm btn-ghost" data-app-action="skip-stop" data-stop-id="${escapeHtml(st.id)}">${skipped ? 'Restore' : 'Skip'}</button>` +
+                    (st.isCustom
+                      ? `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="delete-custom-stop" data-stop-id="${escapeHtml(st.id)}">Remove</button>`
+                      : '') +
+                  '</div>' +
                 '</div>' +
               '</div>'
             : '') +
         '</div>' +
         transitConnector +
       '</div>'
-    );
-  }
-
-  function renderAddStopForm(dayNum: number): string {
-    return (
-      `<form class="add-stop-inline-form" data-add-stop-form data-day="${dayNum}" novalidate>` +
-        '<div class="wizard-grid-2">' +
-          '<input name="title" type="text" class="text-input span-2" placeholder="Place or activity name" required maxlength="120" />' +
-          '<select name="slot" class="form-select"><option>Morning</option><option selected>Afternoon</option><option>Evening</option><option>Night</option></select>' +
-          '<input name="time" type="text" class="text-input" placeholder="e.g., 14:00 – 16:00" maxlength="32" />' +
-          '<input name="est" type="number" min="0" step="50" class="text-input tabular" placeholder="Est. cost ₹ (optional)" />' +
-          '<input name="desc" type="text" class="text-input" placeholder="Brief note (optional)" maxlength="240" />' +
-        '</div>' +
-        '<p class="wizard-field-error is-hidden" id="add-stop-error" role="alert"></p>' +
-        '<div class="add-stop-actions mt-sm">' +
-          '<button type="button" class="btn btn-sm" data-app-action="cancel-add-stop">Cancel</button>' +
-          '<button type="submit" class="btn btn-sm btn-teal">Save Stop</button>' +
-        '</div>' +
-      '</form>'
     );
   }
 
@@ -3584,11 +3615,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (st) stopEditorView.openEdit(st, day);
       return;
     }
-    if (action === 'cancel-add-stop') {
-      addingStopDay = null;
-      renderItinerary();
-      return;
-    }
     if (action === 'skip-stop' && progress) {
       const sid = btn.getAttribute('data-stop-id') || '';
       if (sid) {
@@ -3597,21 +3623,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
         persistProgress();
         renderItinerary();
         renderBudgetTab();
-      }
-      return;
-    }
-    if (action === 'move-stop' && progress) {
-      const dayNum = Number(btn.getAttribute('data-day')) || 1;
-      const sid = btn.getAttribute('data-stop-id') || '';
-      const dir = Number(btn.getAttribute('data-dir')) || 0;
-      const list = getStopsForDay(dayNum).map((s) => s.id);
-      const idx = list.indexOf(sid);
-      const targetIdx = idx + dir;
-      if (idx >= 0 && targetIdx >= 0 && targetIdx < list.length) {
-        [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
-        progress.stopOrder[String(dayNum)] = list;
-        persistProgress();
-        renderItinerary();
       }
       return;
     }
@@ -4612,44 +4623,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (inp) inp.value = '';
       persistProgress();
       renderPhaseChecklist();
-      return;
-    }
-    if (form.hasAttribute('data-add-stop-form') && progress && activeTrip) {
-      e.preventDefault();
-      const dayNum = Number(form.getAttribute('data-day')) || 1;
-      const fd = new FormData(form);
-      const title = String(fd.get('title') || '').trim();
-      const errEl = document.getElementById('add-stop-error');
-      const titleInp = form.querySelector<HTMLInputElement>('input[name="title"]');
-      if (!title) {
-        if (errEl) {
-          errEl.textContent = 'Enter a place or activity name.';
-          errEl.classList.remove('is-hidden');
-        }
-        titleInp?.classList.add('is-invalid');
-        titleInp?.focus();
-        return;
-      }
-      const dayObj = activeTrip.days.find((d) => d.day === dayNum);
-      const newStop: TripStop = {
-        id: makeSafeId('cs'),
-        day: dayNum,
-        legId: dayObj?.legId,
-        slot: String(fd.get('slot') || 'Afternoon') as TripStop['slot'],
-        time: String(fd.get('time') || 'Flexible').trim(),
-        title,
-        desc: String(fd.get('desc') || '').trim(),
-        highlights: [],
-        maps: [{ label: 'Open in Maps', query: title }],
-        est: Math.max(0, Math.round(Number(fd.get('est') || 0))),
-        tags: ['cafes'],
-        isCustom: true,
-      };
-      progress.customStops.push(newStop);
-      addingStopDay = null;
-      persistProgress();
-      renderItinerary();
-      showToast('Stop added.');
       return;
     }
     if (form.hasAttribute('data-cloud-invite-email-form')) {

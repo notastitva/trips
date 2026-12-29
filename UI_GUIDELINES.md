@@ -10,7 +10,7 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 | --- | --- | --- | --- | --- | --- |
 | `.btn` *(default `md`)* | `44px` | `0 16px` | `10px` (`--radius-md`) | `14px / 600` | Hero CTAs, full-width actions, primary modal confirm |
 | `.btn-sm` | `34px` | `0 12px` | `8px` (`--radius-sm`) | `13px / 600` | Card header actions, row actions (`Edit`, `Undo`), inline forms (`Add`, `Send`), modal `Close` |
-| `.btn-icon` | `32×32px` | `0` | `8px` (`--radius-sm`) | icon `15px` | Icon-only controls (`×` delete, `↑`/`↓` reorder, `Maps` pin, `⋯` options). **Always** include `aria-label`. |
+| `.btn-icon` | `32×32px` | `0` | `8px` (`--radius-sm`) | icon `15px` | Icon-only controls (`×` delete, `Maps` pin, `⋯` options). **Always** include `aria-label`. |
 
 - Do **not** invent custom per-feature button heights or radii (e.g., no one-off `padding: 12px 22px` or `4px 10px` overrides).
 

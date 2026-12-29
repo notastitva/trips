@@ -3,16 +3,18 @@ import { describe, it } from 'node:test';
 import {
   computeDayCompletion,
   formatStopCostDisplay,
+  getCarryOverStopsForDay,
   getLegTransitionLabel,
   groupStopsBySlot,
+  sortStopsChronologically,
 } from '../src/shared/itineraryView.ts';
 import type { TripDay, TripLeg, TripStop } from '../src/shared/tripModel.ts';
 
-function makeStop(id: string, slot: TripStop['slot'], title: string): TripStop {
+function makeStop(id: string, slot: TripStop['slot'], title: string, time = '10:00'): TripStop {
   return {
     id,
     slot,
-    time: '10:00',
+    time,
     title,
     desc: '',
     highlights: [],
@@ -58,6 +60,34 @@ describe('itineraryView helpers (Phase 2 timeline)', () => {
     );
     assert.equal(groups[1]?.items[0]?.index, 0);
     assert.equal(groups[2]?.items[0]?.index, 2);
+  });
+
+  it('sorts stops chronologically (AM -> PM, Flexible last) and collects past-midnight carry-overs', () => {
+    const day1: TripStop[] = [
+      makeStop('flex', 'Afternoon', 'Walk around bazaar', 'Flexible'),
+      makeStop('eve', 'Evening', 'Sunset Fort', '5:30 PM – 7:00 PM'),
+      makeStop('late', 'Night', 'Live Music & Dinner', '10:30 PM – 2:00 AM (+1)'),
+      makeStop('startOnly', 'Night', 'Overnight Drive', '11:30 PM (+1)'),
+      makeStop('am', 'Morning', 'Breakfast', '8:30 AM'),
+    ];
+    const sorted = sortStopsChronologically(day1);
+    assert.deepEqual(
+      sorted.map((x) => x.stop.id),
+      ['am', 'eve', 'late', 'startOnly', 'flex']
+    );
+    assert.equal(sorted[2].endsNextDay, true);
+    assert.equal(sorted[3].endsNextDay, true);
+    assert.equal(sorted[0].endsNextDay, false);
+
+    assert.equal(getCarryOverStopsForDay(1, () => day1).length, 0);
+    const carryOvers = getCarryOverStopsForDay(2, (d) => (d === 1 ? day1 : []));
+    assert.deepEqual(
+      carryOvers.map((c) => ({ id: c.stop.id, fromDay: c.fromDay, label: c.label })),
+      [
+        { id: 'late', fromDay: 1, label: '12:00 AM – 2:00 AM' },
+        { id: 'startOnly', fromDay: 1, label: 'After 12:00 AM' },
+      ]
+    );
   });
 
   it('detects leg/region transitions between consecutive days', () => {

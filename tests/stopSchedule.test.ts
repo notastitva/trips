@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   checkStopAgainstOpenHours,
+  computeDurationLabel,
   convertGoogleOpeningHours,
   extractOpenHoursFromHighlights,
   formatTime12h,
+  formatTimeRange12h,
   formatTimeRangeDisplay,
+  getCarryOverRangeLabel,
+  inferSlotFromMinutes,
   parseGoogleMapsUrl,
   parseOpenHoursText,
   parseTimeRange,
@@ -31,10 +35,47 @@ describe('stopSchedule (12h AM/PM, opening hours, Maps URLs)', () => {
     assert.equal(parseTimeToken('9:30 AM'), 570);
     assert.equal(parseTimeToken('3pm'), 900);
     assert.equal(parseTimeToken('14:00'), 840);
-    assert.deepEqual(parseTimeRange('3-6 PM'), { startMin: 900, endMin: 1080 });
+    assert.deepEqual(parseTimeRange('3-6 PM'), { startMin: 900, endMin: 1080, endsNextDay: false });
     assert.equal(formatTimeRangeDisplay('14:00 – 16:00'), '2:00 PM – 4:00 PM');
     assert.equal(formatTimeRangeDisplay('09:30'), '9:30 AM');
     assert.equal(formatTimeRangeDisplay('Flexible'), 'Flexible');
+  });
+
+  it('handles past-midnight (+1) carry-over, auto-detection, duration, and silent slot inference', () => {
+    assert.equal(formatTimeRange12h(1350, 120, true), '10:30 PM – 2:00 AM (+1)');
+    assert.equal(formatTimeRange12h(1350, null, true), '10:30 PM (+1)');
+    assert.ok(formatTimeRange12h(1350, 120, true).length <= 36);
+
+    assert.deepEqual(parseTimeRange('10:30 PM – 2:00 AM (+1)'), {
+      startMin: 1350,
+      endMin: 120,
+      endsNextDay: true,
+    });
+    assert.deepEqual(parseTimeRange('10:30 PM – 1:30 AM'), {
+      startMin: 1350,
+      endMin: 90,
+      endsNextDay: true,
+    });
+    assert.deepEqual(parseTimeRange('11:00 PM (+1)'), {
+      startMin: 1380,
+      endMin: null,
+      endsNextDay: true,
+    });
+    assert.equal(formatTimeRangeDisplay('10:30 PM – 2:00 AM (+1)'), '10:30 PM – 2:00 AM');
+    assert.equal(formatTimeRangeDisplay('11:00 PM (+1)'), '11:00 PM');
+    assert.equal(getCarryOverRangeLabel('10:30 PM – 2:00 AM (+1)'), '12:00 AM – 2:00 AM');
+    assert.equal(getCarryOverRangeLabel('11:00 PM (+1)'), 'After 12:00 AM');
+    assert.equal(getCarryOverRangeLabel('1:00 PM – 3:30 PM'), null);
+
+    assert.equal(computeDurationLabel(780, 930, false), '2h 30m');
+    assert.equal(computeDurationLabel(1350, 120, true), '3h 30m');
+    assert.equal(computeDurationLabel(1350, null, true), '');
+
+    assert.equal(inferSlotFromMinutes(540), 'Morning');
+    assert.equal(inferSlotFromMinutes(840), 'Afternoon');
+    assert.equal(inferSlotFromMinutes(1080), 'Evening');
+    assert.equal(inferSlotFromMinutes(1350), 'Night');
+    assert.equal(inferSlotFromMinutes(null, 'Morning'), 'Morning');
   });
 
   it('warns when stop time is outside opening hours, ends past close, or lands on a closed weekday', () => {

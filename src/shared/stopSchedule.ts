@@ -14,6 +14,7 @@ export interface Time12h {
 export interface ParsedTimeRange {
   startMin: number; // 0..1439
   endMin: number | null; // 0..1439
+  endsNextDay: boolean;
 }
 
 export interface OpenHoursSpec {
@@ -29,6 +30,8 @@ export interface HoursWarning {
 }
 
 export const OPEN_HOURS_PREFIX = 'Hours: ';
+export const NEXT_DAY_MARKER = ' (+1)';
+const NEXT_DAY_SUFFIX_RE = /\s*\(\s*\+1(?:\s*day)?\s*\)\s*$/i;
 export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -54,9 +57,57 @@ export function formatTime12h(totalMin: number): string {
   return `${hour12}:${String(minute).padStart(2, '0')} ${meridiem}`;
 }
 
-export function formatTimeRange12h(startMin: number, endMin: number | null): string {
-  if (endMin === null || !Number.isFinite(endMin)) return formatTime12h(startMin);
-  return `${formatTime12h(startMin)} – ${formatTime12h(endMin)}`;
+export function formatTimeRange12h(startMin: number, endMin: number | null, endsNextDay = false): string {
+  const autoNext = endMin !== null && Number.isFinite(endMin) && endMin < startMin;
+  const suffix = endsNextDay || autoNext ? NEXT_DAY_MARKER : '';
+  if (endMin === null || !Number.isFinite(endMin)) return `${formatTime12h(startMin)}${suffix}`;
+  return `${formatTime12h(startMin)} – ${formatTime12h(endMin)}${suffix}`;
+}
+
+/**
+ * Derives the legacy Firestore `slot` field silently from a stop's start time
+ * so the UI never needs redundant Morning/Afternoon/Evening/Night pickers.
+ */
+export function inferSlotFromMinutes(
+  startMin: number | null,
+  fallback: 'Morning' | 'Afternoon' | 'Evening' | 'Night' = 'Afternoon'
+): 'Morning' | 'Afternoon' | 'Evening' | 'Night' {
+  if (startMin === null || !Number.isFinite(startMin)) return fallback;
+  const norm = ((Math.round(startMin) % 1440) + 1440) % 1440;
+  if (norm >= 300 && norm < 720) return 'Morning'; // 5:00 AM – 11:59 AM
+  if (norm >= 720 && norm < 1020) return 'Afternoon'; // 12:00 PM – 4:59 PM
+  if (norm >= 1020 && norm < 1260) return 'Evening'; // 5:00 PM – 8:59 PM
+  return 'Night'; // 9:00 PM – 4:59 AM
+}
+
+/**
+ * Formats duration between start and end times (e.g., "2h 30m", "3h", "45m").
+ */
+export function computeDurationLabel(
+  startMin: number,
+  endMin: number | null,
+  endsNextDay = false
+): string {
+  if (endMin === null || !Number.isFinite(endMin)) return '';
+  let diff = endMin - startMin;
+  if (endsNextDay || diff < 0) diff += 1440;
+  if (diff <= 0) return '';
+  const hrs = Math.floor(diff / 60);
+  const mins = diff % 60;
+  if (hrs > 0 && mins > 0) return `${hrs}h ${mins}m`;
+  if (hrs > 0) return `${hrs}h`;
+  return `${mins}m`;
+}
+
+/**
+ * Returns the next-day carry-over window label if a stop crosses 12:00 AM.
+ */
+export function getCarryOverRangeLabel(timeStr: string): string | null {
+  const parsed = parseTimeRange(timeStr);
+  if (!parsed?.endsNextDay) return null;
+  if (parsed.endMin === null) return 'After 12:00 AM';
+  if (parsed.endMin === 0) return 'Until 12:00 AM';
+  return `12:00 AM – ${formatTime12h(parsed.endMin)}`;
 }
 
 /**
@@ -81,14 +132,21 @@ export function parseTimeToken(raw: string): number | null {
 }
 
 /**
- * Parses a range like "14:00 – 16:00", "3:00 PM - 6:00 PM", "3-6 PM", or "9:30 AM".
+ * Parses a range like "14:00 – 16:00", "3:00 PM - 6:00 PM", "3-6 PM", "9:30 AM",
+ * or past-midnight carry-over strings like "10:30 PM – 2:00 AM (+1)" / "10:30 PM (+1)".
  */
 export function parseTimeRange(raw: string): ParsedTimeRange | null {
-  const text = String(raw || '').trim();
+  let text = String(raw || '').trim();
   if (!text) return null;
 
+  let endsNextDay = false;
+  if (NEXT_DAY_SUFFIX_RE.test(text)) {
+    endsNextDay = true;
+    text = text.replace(NEXT_DAY_SUFFIX_RE, '').trim();
+  }
+
   const single = parseTimeToken(text);
-  if (single !== null) return { startMin: single, endMin: null };
+  if (single !== null) return { startMin: single, endMin: null, endsNextDay };
 
   const parts = text.split(/\s*(?:–|—|-|\bto\b)\s*/i);
   if (parts.length !== 2) return null;
@@ -106,19 +164,22 @@ export function parseTimeRange(raw: string): ParsedTimeRange | null {
   }
 
   if (startMin === null || endMin === null) return null;
-  return { startMin, endMin };
+  if (endMin < startMin) endsNextDay = true;
+  return { startMin, endMin, endsNextDay };
 }
 
 /**
  * Displays any stored stop time (including legacy 24-hour "14:00 – 16:00") in 12-hour AM/PM.
- * Preserves non-clock labels such as "Flexible" or "Morning".
+ * Strips raw `(+1)` markers so the UI can show a clean `→ Next day` badge instead.
+ * Preserves non-clock labels such as "Flexible".
  */
 export function formatTimeRangeDisplay(raw: string): string {
   const clean = String(raw || '').trim();
   if (!clean) return 'Flexible';
   const parsed = parseTimeRange(clean);
   if (!parsed) return clean;
-  return formatTimeRange12h(parsed.startMin, parsed.endMin);
+  if (parsed.endMin === null) return formatTime12h(parsed.startMin);
+  return `${formatTime12h(parsed.startMin)} – ${formatTime12h(parsed.endMin)}`;
 }
 
 /**

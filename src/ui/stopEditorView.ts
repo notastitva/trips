@@ -2,9 +2,12 @@ import { closeManagedModal, openManagedModal } from '../shared/modalFocus.ts';
 import {
   WEEKDAY_SHORT,
   checkStopAgainstOpenHours,
+  computeDurationLabel,
   extractOpenHoursFromHighlights,
+  formatTime12h,
   formatTimeRange12h,
   fromMinutesTo12h,
+  inferSlotFromMinutes,
   parseGoogleMapsUrl,
   parseTimeRange,
   toMinutes12h,
@@ -82,11 +85,12 @@ export class StopEditorViewController {
   private targetDay = 1;
 
   private title = '';
-  private slot: StopSlot = 'Afternoon';
+  private fallbackSlot: StopSlot = 'Afternoon';
   private isFlexibleTime = false;
   private startTime: TimeDraft = { hour12: 3, minute: 0, meridiem: 'PM' };
   private hasEndTime = true;
   private endTime: TimeDraft = { hour12: 5, minute: 0, meridiem: 'PM' };
+  private endsNextDay = false;
   private est = 0;
   private estNote = '';
   private desc = '';
@@ -95,6 +99,7 @@ export class StopEditorViewController {
   private openTime: TimeDraft = { hour12: 9, minute: 0, meridiem: 'AM' };
   private closeTime: TimeDraft = { hour12: 6, minute: 0, meridiem: 'PM' };
   private closedDays = new Set<number>();
+  private moreDetailsOpen = false;
   private titleErr = '';
 
   // Online-only Mappls Autosuggest availability + ephemeral search state
@@ -120,11 +125,12 @@ export class StopEditorViewController {
     this.origDay = dayNum;
     this.targetDay = dayNum;
     this.title = '';
-    this.slot = 'Afternoon';
+    this.fallbackSlot = 'Afternoon';
     this.isFlexibleTime = false;
     this.startTime = { hour12: 2, minute: 0, meridiem: 'PM' };
     this.hasEndTime = true;
     this.endTime = { hour12: 4, minute: 0, meridiem: 'PM' };
+    this.endsNextDay = false;
     this.est = 0;
     this.estNote = '';
     this.desc = '';
@@ -133,6 +139,7 @@ export class StopEditorViewController {
     this.openTime = { hour12: 9, minute: 0, meridiem: 'AM' };
     this.closeTime = { hour12: 6, minute: 0, meridiem: 'PM' };
     this.closedDays.clear();
+    this.moreDetailsOpen = false;
     this.titleErr = '';
     this.resetSearchState();
     this.render();
@@ -148,12 +155,13 @@ export class StopEditorViewController {
     this.origDay = dayNum;
     this.targetDay = dayNum;
     this.title = stop.title || '';
-    this.slot = (stop.slot || 'Afternoon') as StopSlot;
+    this.fallbackSlot = (stop.slot || 'Afternoon') as StopSlot;
 
     const parsedRange = parseTimeRange(stop.time || '');
     if (parsedRange) {
       this.isFlexibleTime = false;
       this.startTime = fromMinutesTo12h(parsedRange.startMin);
+      this.endsNextDay = Boolean(parsedRange.endsNextDay);
       if (parsedRange.endMin !== null) {
         this.hasEndTime = true;
         this.endTime = fromMinutesTo12h(parsedRange.endMin);
@@ -166,6 +174,7 @@ export class StopEditorViewController {
       this.startTime = { hour12: 2, minute: 0, meridiem: 'PM' };
       this.hasEndTime = false;
       this.endTime = { hour12: 4, minute: 0, meridiem: 'PM' };
+      this.endsNextDay = false;
     }
 
     this.est = Math.max(0, Math.round(Number(stop.est) || 0));
@@ -186,6 +195,7 @@ export class StopEditorViewController {
       this.closedDays.clear();
     }
 
+    this.moreDetailsOpen = Boolean(hours || this.desc || (this.mapQuery && this.mapQuery !== this.title));
     this.titleErr = '';
     this.resetSearchState();
     this.render();
@@ -239,7 +249,7 @@ export class StopEditorViewController {
     const endMin = this.hasEndTime
       ? toMinutes12h(this.endTime.hour12, this.endTime.minute, this.endTime.meridiem)
       : null;
-    return formatTimeRange12h(startMin, endMin);
+    return formatTimeRange12h(startMin, endMin, this.endsNextDay);
   }
 
   private getCurrentOpenHoursSpec() {
@@ -250,6 +260,42 @@ export class StopEditorViewController {
       closedDays: Array.from(this.closedDays).sort((a, b) => a - b),
       raw: '',
     };
+  }
+
+  private renderTimingPreview(): void {
+    const el = document.getElementById('stop-ed-timing-preview');
+    if (!el) return;
+    if (this.isFlexibleTime) {
+      el.textContent = `Flexible timing · shown at the bottom of Day ${this.targetDay}`;
+      el.classList.remove('is-overnight');
+      return;
+    }
+    const startMin = toMinutes12h(this.startTime.hour12, this.startTime.minute, this.startTime.meridiem);
+    const endMin = this.hasEndTime
+      ? toMinutes12h(this.endTime.hour12, this.endTime.minute, this.endTime.meridiem)
+      : null;
+    const dur = computeDurationLabel(startMin, endMin, this.endsNextDay);
+    const startLabel = formatTime12h(startMin);
+    const trip = this.opts.getTrip();
+    const hasNextDay = Boolean(trip?.days.some((d) => d.day === this.targetDay + 1));
+
+    if (this.endsNextDay) {
+      const nextLabel = hasNextDay ? `Day ${this.targetDay + 1}` : 'next day';
+      if (endMin !== null) {
+        el.textContent = `Day ${this.targetDay} · ${startLabel} → ${nextLabel} · ${formatTime12h(endMin)}${dur ? ` (${dur})` : ''}`;
+      } else {
+        el.textContent = `Day ${this.targetDay} · ${startLabel} → continues past 12:00 AM on ${nextLabel}`;
+      }
+      el.classList.add('is-overnight');
+      return;
+    }
+
+    el.classList.remove('is-overnight');
+    if (endMin !== null) {
+      el.textContent = `Day ${this.targetDay} · ${startLabel} – ${formatTime12h(endMin)}${dur ? ` (${dur})` : ''}`;
+    } else {
+      el.textContent = `Starts Day ${this.targetDay} at ${startLabel}`;
+    }
   }
 
   private renderWarningBanner(): void {
@@ -342,9 +388,6 @@ export class StopEditorViewController {
           `<option value="${d.day}"${this.targetDay === d.day ? ' selected' : ''}>Day ${d.day} · ${escapeHtml(d.shortDate)} (${escapeHtml(d.region)})</option>`
       )
       .join('');
-    const slotOpts = (['Morning', 'Afternoon', 'Evening', 'Night'] as StopSlot[])
-      .map((s) => `<option value="${s}"${this.slot === s ? ' selected' : ''}>${s}</option>`)
-      .join('');
 
     const closedChips = WEEKDAY_SHORT.map(
       (lbl, idx) =>
@@ -365,22 +408,18 @@ export class StopEditorViewController {
           '<div id="stop-ed-suggest-wrap" class="stop-suggest-wrap is-hidden"></div>' +
           (this.titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.titleErr)}</p>` : '') +
         '</div>' +
-        '<div class="form-field">' +
+        '<div class="form-field span-2">' +
           '<label for="stop-ed-day">Day</label>' +
           `<select id="stop-ed-day" class="form-select">${dayOpts}</select>` +
         '</div>' +
-        '<div class="form-field">' +
-          '<label for="stop-ed-slot">Time of Day</label>' +
-          `<select id="stop-ed-slot" class="form-select">${slotOpts}</select>` +
-        '</div>' +
       '</div>' +
 
-      '<div class="exp-section-box mt-md">' +
+      '<div class="exp-section-box mt-md stop-timing-box">' +
         '<div class="wizard-subhead">' +
           '<span>Timing (12-hr AM/PM)</span>' +
           `<label class="ui-check"><input id="stop-ed-flexible" type="checkbox"${this.isFlexibleTime ? ' checked' : ''} /><span>Flexible</span></label>` +
         '</div>' +
-        '<div class="wizard-grid-2 mt-xs">' +
+        '<div class="stop-time-grid mt-xs">' +
           '<div class="form-field">' +
             '<label for="stop-ed-start-hr">Start Time</label>' +
             buildTimeSelects('stop-ed-start', this.startTime, this.isFlexibleTime) +
@@ -390,6 +429,11 @@ export class StopEditorViewController {
             buildTimeSelects('stop-ed-end', this.endTime, this.isFlexibleTime || !this.hasEndTime) +
           '</div>' +
         '</div>' +
+        `<label class="ui-check stop-next-day-check mt-sm${this.isFlexibleTime ? ' is-disabled' : ''}">` +
+          `<input id="stop-ed-next-day" type="checkbox"${this.endsNextDay && !this.isFlexibleTime ? ' checked' : ''}${this.isFlexibleTime ? ' disabled' : ''} />` +
+          '<span>Continues past 12 AM (carries over to next day)</span>' +
+        '</label>' +
+        '<p class="stop-timing-preview mt-xs" id="stop-ed-timing-preview"></p>' +
       '</div>' +
 
       '<div class="wizard-grid-2 mt-md">' +
@@ -401,38 +445,43 @@ export class StopEditorViewController {
           '<label for="stop-ed-est-note">Estimate Note</label>' +
           `<input id="stop-ed-est-note" type="text" class="text-input" maxlength="160" placeholder="e.g., Entry + guide" value="${escapeHtml(this.estNote)}" />` +
         '</div>' +
-        '<div class="form-field span-2">' +
-          '<label for="stop-ed-map">Google Maps Search Query or Link</label>' +
-          `<input id="stop-ed-map" type="text" class="text-input" maxlength="200" placeholder="Place name or paste a Google Maps URL" value="${escapeHtml(this.mapQuery)}" />` +
-        '</div>' +
-        '<div class="form-field span-2">' +
-          '<label for="stop-ed-desc">Notes / Description (optional)</label>' +
-          `<input id="stop-ed-desc" type="text" class="text-input" maxlength="360" placeholder="Brief reminder or what not to miss" value="${escapeHtml(this.desc)}" />` +
-        '</div>' +
       '</div>' +
 
-      '<div class="exp-section-box mt-md">' +
-        '<div class="wizard-subhead">' +
-          '<span>Opening Hours (optional)</span>' +
-          `<label class="ui-check"><input id="stop-ed-has-hours" type="checkbox"${this.hasOpenHours ? ' checked' : ''} /><span>Warn if outside</span></label>` +
-        '</div>' +
-        (this.hasOpenHours
-          ? '<div class="wizard-grid-2 mt-xs">' +
-              '<div class="form-field">' +
-                '<label for="stop-ed-open-hr">Opens</label>' +
-                buildTimeSelects('stop-ed-open', this.openTime, false) +
-              '</div>' +
-              '<div class="form-field">' +
-                '<label for="stop-ed-close-hr">Closes</label>' +
-                buildTimeSelects('stop-ed-close', this.closeTime, false) +
-              '</div>' +
+      `<details class="stop-more-details mt-md" id="stop-ed-more-details"${this.moreDetailsOpen ? ' open' : ''}>` +
+        '<summary class="stop-more-summary">More details <span class="stop-more-hint">Maps link, notes &amp; opening hours</span></summary>' +
+        '<div class="stop-more-body">' +
+          '<div class="form-field">' +
+            '<label for="stop-ed-map">Google Maps Search Query or Link</label>' +
+            `<input id="stop-ed-map" type="text" class="text-input" maxlength="200" placeholder="Place name or paste a Google Maps URL" value="${escapeHtml(this.mapQuery)}" />` +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label for="stop-ed-desc">Notes / Description (optional)</label>' +
+            `<input id="stop-ed-desc" type="text" class="text-input" maxlength="360" placeholder="Brief reminder or what not to miss" value="${escapeHtml(this.desc)}" />` +
+          '</div>' +
+          '<div class="exp-section-box">' +
+            '<div class="wizard-subhead">' +
+              '<span>Opening Hours (optional)</span>' +
+              `<label class="ui-check"><input id="stop-ed-has-hours" type="checkbox"${this.hasOpenHours ? ' checked' : ''} /><span>Warn if outside</span></label>` +
             '</div>' +
-            '<div class="form-field mt-sm">' +
-              '<label>Usually closed on</label>' +
-              `<div class="closed-days-row">${closedChips}</div>` +
-            '</div>'
-          : '<p class="exp-stop-hint mt-xs">Enable to get a warning if your chosen time falls outside venue hours.</p>') +
-      '</div>' +
+            (this.hasOpenHours
+              ? '<div class="stop-time-grid mt-xs">' +
+                  '<div class="form-field">' +
+                    '<label for="stop-ed-open-hr">Opens</label>' +
+                    buildTimeSelects('stop-ed-open', this.openTime, false) +
+                  '</div>' +
+                  '<div class="form-field">' +
+                    '<label for="stop-ed-close-hr">Closes</label>' +
+                    buildTimeSelects('stop-ed-close', this.closeTime, false) +
+                  '</div>' +
+                '</div>' +
+                '<div class="form-field mt-sm">' +
+                  '<label>Usually closed on</label>' +
+                  `<div class="closed-days-row">${closedChips}</div>` +
+                '</div>'
+              : '<p class="exp-stop-hint mt-xs">Enable to get a warning if your chosen time falls outside venue hours.</p>') +
+          '</div>' +
+        '</div>' +
+      '</details>' +
 
       '<div class="hours-warning-banner mt-sm is-hidden" id="stop-ed-hours-warning" role="alert"></div>' +
 
@@ -447,6 +496,7 @@ export class StopEditorViewController {
       '</div>';
 
     this.renderSearchSection();
+    this.renderTimingPreview();
     this.renderWarningBanner();
   }
 
@@ -464,19 +514,19 @@ export class StopEditorViewController {
   private syncFields(): void {
     const titleEl = document.getElementById('stop-ed-title') as HTMLInputElement | null;
     const dayEl = document.getElementById('stop-ed-day') as HTMLSelectElement | null;
-    const slotEl = document.getElementById('stop-ed-slot') as HTMLSelectElement | null;
     const estEl = document.getElementById('stop-ed-est') as HTMLInputElement | null;
     const estNoteEl = document.getElementById('stop-ed-est-note') as HTMLInputElement | null;
     const mapEl = document.getElementById('stop-ed-map') as HTMLInputElement | null;
     const descEl = document.getElementById('stop-ed-desc') as HTMLInputElement | null;
+    const moreEl = document.getElementById('stop-ed-more-details') as HTMLDetailsElement | null;
 
     if (titleEl) this.title = titleEl.value.trim();
     if (dayEl) this.targetDay = Number(dayEl.value) || this.targetDay;
-    if (slotEl) this.slot = slotEl.value as StopSlot;
     if (estEl) this.est = Math.max(0, Math.round(Number(estEl.value) || 0));
     if (estNoteEl) this.estNote = estNoteEl.value.trim();
     if (mapEl) this.mapQuery = mapEl.value.trim();
     if (descEl) this.desc = descEl.value.trim();
+    if (moreEl) this.moreDetailsOpen = moreEl.open;
 
     this.startTime = this.readTimeSelects('stop-ed-start', this.startTime);
     this.endTime = this.readTimeSelects('stop-ed-end', this.endTime);
@@ -673,6 +723,10 @@ export class StopEditorViewController {
         const hoursSpec = this.getCurrentOpenHoursSpec();
         const baseHighlights = this.origStop?.highlights || [];
         const highlights = upsertOpenHoursInHighlights(baseHighlights, hoursSpec);
+        const startMin = this.isFlexibleTime
+          ? null
+          : toMinutes12h(this.startTime.hour12, this.startTime.minute, this.startTime.meridiem);
+        const derivedSlot = inferSlotFromMinutes(startMin, this.fallbackSlot);
         const stop: TripStop = {
           ...(this.origStop || {
             id: makeSafeId('cs'),
@@ -681,7 +735,7 @@ export class StopEditorViewController {
           }),
           day: this.targetDay,
           legId: dayObj?.legId || this.origStop?.legId,
-          slot: this.slot,
+          slot: derivedSlot,
           time: this.getCurrentTimeString(),
           title: this.title,
           desc: this.desc,
@@ -707,23 +761,51 @@ export class StopEditorViewController {
       if (target.id === 'stop-ed-flexible') {
         this.syncFields();
         this.isFlexibleTime = (target as HTMLInputElement).checked;
+        if (this.isFlexibleTime) this.endsNextDay = false;
         this.render();
         return;
       }
       if (target.id === 'stop-ed-has-end') {
         this.syncFields();
         this.hasEndTime = (target as HTMLInputElement).checked;
+        if (this.hasEndTime && !this.isFlexibleTime) {
+          const s = toMinutes12h(this.startTime.hour12, this.startTime.minute, this.startTime.meridiem);
+          const en = toMinutes12h(this.endTime.hour12, this.endTime.minute, this.endTime.meridiem);
+          if (en < s) this.endsNextDay = true;
+        }
         this.render();
+        return;
+      }
+      if (target.id === 'stop-ed-next-day') {
+        this.syncFields();
+        this.endsNextDay = (target as HTMLInputElement).checked;
+        this.renderTimingPreview();
+        this.renderWarningBanner();
         return;
       }
       if (target.id === 'stop-ed-has-hours') {
         this.syncFields();
         this.hasOpenHours = (target as HTMLInputElement).checked;
+        this.moreDetailsOpen = true;
         this.render();
         return;
       }
       if (target.id === 'stop-ed-day' || target.id.startsWith('stop-ed-start-') || target.id.startsWith('stop-ed-end-') || target.id.startsWith('stop-ed-open-') || target.id.startsWith('stop-ed-close-')) {
         this.syncFields();
+        if (
+          this.hasEndTime &&
+          !this.isFlexibleTime &&
+          (target.id.startsWith('stop-ed-start-') || target.id.startsWith('stop-ed-end-'))
+        ) {
+          const s = toMinutes12h(this.startTime.hour12, this.startTime.minute, this.startTime.meridiem);
+          const en = toMinutes12h(this.endTime.hour12, this.endTime.minute, this.endTime.meridiem);
+          if (en < s && !this.endsNextDay) {
+            this.endsNextDay = true;
+            const ndEl = document.getElementById('stop-ed-next-day') as HTMLInputElement | null;
+            if (ndEl) ndEl.checked = true;
+          }
+        }
+        this.renderTimingPreview();
         this.renderWarningBanner();
       }
     });
