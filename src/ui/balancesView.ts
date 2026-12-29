@@ -2,7 +2,6 @@ import {
   computeSimplifiedSettlements,
   computeTravelerBalances,
   describeExpenseSplit,
-  formatBalancesShareText,
   resolveExpensePayers,
   validateExpenseSplit,
 } from '../shared/splits.ts';
@@ -14,7 +13,7 @@ import {
   type TripDefinition,
 } from '../shared/tripModel.ts';
 import { closeManagedModal, openManagedModal } from '../shared/modalFocus.ts';
-import { copyToClipboard, escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
+import { escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
 
 export interface BalancesViewOptions {
   getTrip: () => TripDefinition | null;
@@ -24,6 +23,7 @@ export interface BalancesViewOptions {
   getMemberName?: (uid: string) => string;
   getPendingInviteCount?: () => number;
   isExpenseQueued?: (id: string) => boolean;
+  getJustSavedExpenseId?: () => string;
   openManageMembers?: () => void;
   saveExpense: (exp: ExpenseEntry) => void;
   deleteExpense: (id: string) => void;
@@ -147,7 +147,6 @@ export class BalancesViewController {
           '<h2 class="section-title">Who Paid What</h2>' +
           `<p class="section-subtitle">${trip.travelers.length} travelers · ${expenses.length} expense${expenses.length === 1 ? '' : 's'} · Total ${escapeHtml(formatINR(totalSpend))}</p>` +
         '</div>' +
-        '<button type="button" class="btn btn-sm" data-bal-action="share-balances">Share Summary</button>' +
       '</div>' +
       `<div class="balance-person-list">${peopleHtml}</div>` +
       '<div class="settle-section">' +
@@ -174,6 +173,7 @@ export class BalancesViewController {
     }
 
     const modeLabels = new Map(trip.paymentBuckets.map((b) => [b.id, b.label]));
+    const justSavedId = this.opts.getJustSavedExpenseId?.() || '';
 
     root.innerHTML =
       '<div class="expense-feed">' +
@@ -188,8 +188,9 @@ export class BalancesViewController {
           const attrText = actorName ? ` · ${isEdited ? 'Edited' : 'Added'} by ${actorName}` : '';
           const isQueued = Boolean(this.opts.isExpenseQueued?.(exp.id));
           const syncPill = isQueued ? ' <span class="invite-status-pill is-pending">Pending sync</span>' : '';
+          const savedClass = justSavedId && exp.id === justSavedId ? ' is-just-saved' : '';
           return (
-            '<div class="expense-feed-row">' +
+            `<div class="expense-feed-row${savedClass}">` +
               '<div class="expense-feed-main">' +
                 `<div class="expense-feed-title">${escapeHtml(exp.title)}${syncPill}</div>` +
                 `<div class="expense-feed-meta">${escapeHtml(dayLabel)} · ${escapeHtml(modeLabel)} · ${escapeHtml(splitDesc)}${escapeHtml(attrText)}</div>` +
@@ -538,19 +539,6 @@ export class BalancesViewController {
         if (action === 'toggle-settled-history') {
           this.settledDrawerOpen = !this.settledDrawerOpen;
           this.renderBalancesCard();
-          return;
-        }
-        if (action === 'share-balances') {
-          const trip = this.opts.getTrip();
-          if (!trip) return;
-          const expenses = this.opts.getExpenses();
-          const balances = computeTravelerBalances(expenses, this.opts.getSettlements(), trip.travelers);
-          const suggested = computeSimplifiedSettlements(balances);
-          const total = expenses.reduce((s, ex) => s + (ex.amount || 0), 0);
-          const text = formatBalancesShareText(trip.title, balances, suggested, total);
-          void copyToClipboard(text).then((ok) => {
-            this.opts.showToast(ok ? 'Copied Who Paid What summary!' : 'Could not copy summary.');
-          });
           return;
         }
         if (action === 'edit-expense') {

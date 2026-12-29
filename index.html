@@ -145,9 +145,9 @@
                 <span class="tools-menu-left"><span>Install App</span></span>
                 <span class="tools-menu-right">Offline</span>
               </button>
-              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-print-modal">
-                <span class="tools-menu-left"><span>Print / Save PDF</span></span>
-                <span class="tools-menu-right">PDF</span>
+              <button type="button" class="tools-menu-item" role="menuitem" data-app-action="open-share-export">
+                <span class="tools-menu-left"><span>Share &amp; Export…</span></span>
+                <span class="tools-menu-right">All</span>
               </button>
               <button type="button" class="tools-menu-item" role="menuitem" data-app-action="copy-diagnostics">
                 <span class="tools-menu-left"><span>Copy Diagnostic Log</span></span>
@@ -281,8 +281,6 @@
             </div>
             <div class="wallet-top-actions no-print">
               <button type="button" class="btn btn-sm btn-teal" data-app-action="adapt-trip">Adapt Bookings</button>
-              <button type="button" class="btn btn-sm" data-app-action="share-trip-summary">Share</button>
-              <button type="button" class="btn btn-sm" data-app-action="open-calendar-modal">Calendar</button>
             </div>
           </div>
           <div class="table-scroll">
@@ -398,7 +396,10 @@
         <article class="section-card budget-hero-card">
           <div class="budget-hero-top">
             <div>
-              <span class="kpi-label">Logged Spend</span>
+              <div class="budget-kpi-head-row">
+                <span class="kpi-label">Logged Spend</span>
+                <span class="budget-sync-pill is-hidden no-print" id="budget-sync-pill" role="status" aria-live="polite"></span>
+              </div>
               <div class="budget-hero-num tabular">
                 <span id="kpi-actual">₹0</span>
                 <span class="budget-hero-of">of <span id="hero-cap-display">₹50,000</span></span>
@@ -448,6 +449,12 @@
               <input type="file" id="ai-receipt-input" accept="image/jpeg,image/png,image/webp" class="sr-only" />
               <button type="submit" class="btn btn-sm btn-teal">Add</button>
             </div>
+            <div class="quick-split-pills" role="group" aria-label="Quick open split mode">
+              <span class="quick-split-label">Split as:</span>
+              <button type="button" class="quick-split-pill" data-app-action="open-expense-modal" data-split-mode="equal">Equal</button>
+              <button type="button" class="quick-split-pill" data-app-action="open-expense-modal" data-split-mode="exact">Unequal ₹</button>
+              <button type="button" class="quick-split-pill" data-app-action="open-expense-modal" data-split-mode="shares">Shares</button>
+            </div>
             <div class="ai-file-meta" id="ai-receipt-meta">
               <span id="ai-receipt-name"></span>
             </div>
@@ -491,10 +498,10 @@
           </div>
         </article>
 
-        <!-- All Expenses & Export -->
+        <!-- All Expenses -->
         <article class="section-card">
           <button type="button" class="protocol-toggle-btn no-print" data-app-action="toggle-accordion" data-target="all-expenses-body" aria-expanded="true" aria-controls="all-expenses-body">
-            <span>All Expenses &amp; Export</span>
+            <span>All Expenses</span>
             <svg class="protocol-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
@@ -502,10 +509,6 @@
           <div class="collapsible-grid is-open" id="all-expenses-body" aria-hidden="false">
             <div class="collapsible-inner">
               <div class="accordion-pad">
-                <div class="rollup-head-actions no-print" style="margin-bottom:12px;">
-                  <button type="button" class="btn btn-sm" data-app-action="export-csv">Export CSV</button>
-                  <button type="button" class="btn btn-sm" data-app-action="copy-summary">Copy Summary</button>
-                </div>
                 <div id="expenses-list-root"></div>
               </div>
             </div>
@@ -687,32 +690,12 @@
           </div>
 
           <div class="card group-card mt-md">
-            <p class="cloud-code-label m-0">Share Offline Updates (AirDrop / Quick Share)</p>
-            <p class="cloud-helper-note m-0 mt-xs">No signal? Export your queued updates as a <code>.tpg-updates.json</code> file and send it to the trip owner. Duplicate ops are safely skipped when everyone reconnects.</p>
-            <div class="backup-json-row mt-sm">
-              <button type="button" class="btn btn-sm btn-teal" id="btn-export-offline-updates" data-app-action="export-offline-updates">Export Offline Updates</button>
-              <label class="btn btn-sm" for="offline-updates-import-input">Import Collaborator Updates</label>
-              <input type="file" id="offline-updates-import-input" accept="application/json,.json" class="sr-only" />
-            </div>
-            <p class="cloud-invite-error is-hidden mt-xs" id="offline-import-error" role="alert"></p>
-
-            <div class="offline-import-preview is-hidden mt-sm" id="offline-import-preview">
-              <p class="cloud-code-label m-0">Review Before Importing</p>
-              <p class="cloud-helper-note m-0 mt-xs" id="offline-import-preview-meta"></p>
-              <ul class="offline-preview-list" id="offline-import-preview-list"></ul>
-              <div class="backup-json-row mt-xs">
-                <button type="button" class="btn btn-sm btn-teal" data-app-action="confirm-offline-import">Apply Updates</button>
-                <button type="button" class="btn btn-sm" data-app-action="cancel-offline-import">Cancel</button>
+            <div class="cloud-code-row">
+              <div>
+                <p class="cloud-code-label m-0">Share Updates &amp; Backups</p>
+                <p class="cloud-helper-note m-0 mt-xs">Export queued offline changes, import a collaborator's file, or download a full backup.</p>
               </div>
-            </div>
-          </div>
-
-          <div class="card group-card mt-md">
-            <p class="cloud-code-label m-0">Full Trip Backup File</p>
-            <div class="backup-json-row mt-xs">
-              <button type="button" class="btn btn-sm" id="btn-export-json-backup" data-app-action="export-json-backup">Download Backup (.json)</button>
-              <label class="btn btn-sm" for="json-backup-input">Restore (.json)</label>
-              <input type="file" id="json-backup-input" accept="application/json,.json" class="sr-only" />
+              <button type="button" class="btn btn-sm" data-app-action="open-share-export">Share &amp; Export…</button>
             </div>
           </div>
         </div>
@@ -855,6 +838,94 @@
       <div class="add-stop-actions mt-md" style="justify-content:flex-end;">
         <button type="button" class="btn btn-sm" data-app-action="close-print-modal">Cancel</button>
         <button type="button" class="btn btn-sm btn-primary" data-app-action="run-keepsake-print">Print / Save PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Share & Export Sheet -->
+  <div class="ios-install-backdrop no-print" id="share-export-modal" role="dialog" aria-modal="true" aria-labelledby="share-export-title" aria-hidden="true">
+    <div class="ios-install-sheet upgrade-modal-sheet share-export-sheet">
+      <div class="sheet-grab-handle" aria-hidden="true"></div>
+      <div class="upgrade-modal-head">
+        <div>
+          <h2 class="ios-install-title m-0" id="share-export-title">Share &amp; Export</h2>
+          <p class="ios-install-desc m-0" id="share-export-subtitle">One place to share summaries, export files, and manage backups.</p>
+        </div>
+        <button type="button" class="btn btn-sm" data-app-action="close-share-export">Close</button>
+      </div>
+
+      <div class="share-export-group">
+        <p class="share-export-label">Share with People</p>
+        <div class="share-export-list">
+          <button type="button" class="share-export-item" id="btn-share-trip-summary" data-app-action="share-trip-summary">
+            <span class="share-export-item-text">
+              <span class="share-export-item-title">Copy Trip Summary</span>
+              <span class="share-export-item-sub">Route, dates &amp; booking references</span>
+            </span>
+            <span class="share-export-tag">Copy</span>
+          </button>
+          <button type="button" class="share-export-item" id="btn-share-balances" data-app-action="share-balances">
+            <span class="share-export-item-text">
+              <span class="share-export-item-title">Copy Who Paid What</span>
+              <span class="share-export-item-sub">Balances &amp; simplified settle-up plan</span>
+            </span>
+            <span class="share-export-tag">Copy</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="share-export-group">
+        <p class="share-export-label">Export Files</p>
+        <div class="share-export-list">
+          <button type="button" class="share-export-item" id="btn-share-calendar" data-app-action="open-calendar-modal">
+            <span class="share-export-item-text">
+              <span class="share-export-item-title">Add to Calendar (.ics)</span>
+              <span class="share-export-item-sub">Google Calendar links or full .ics file</span>
+            </span>
+            <span class="share-export-tag">.ics</span>
+          </button>
+          <button type="button" class="share-export-item" id="btn-share-print" data-app-action="open-print-modal">
+            <span class="share-export-item-text">
+              <span class="share-export-item-title">Print / Save PDF</span>
+              <span class="share-export-item-sub">Pocket cheat sheet or full keepsake</span>
+            </span>
+            <span class="share-export-tag">PDF</span>
+          </button>
+          <button type="button" class="share-export-item" id="btn-share-csv" data-app-action="export-csv">
+            <span class="share-export-item-text">
+              <span class="share-export-item-title">Expenses Spreadsheet</span>
+              <span class="share-export-item-sub">Download all logged expenses as CSV</span>
+            </span>
+            <span class="share-export-tag">CSV</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="share-export-group">
+        <p class="share-export-label">Offline &amp; Full Backup</p>
+        <p class="cloud-helper-note m-0 mb-xs">No signal? Share your queued changes via AirDrop / Quick Share, or save a full trip backup file.</p>
+        <div class="backup-json-row">
+          <button type="button" class="btn btn-sm btn-teal" id="btn-export-offline-updates" data-app-action="export-offline-updates">Export Offline Updates</button>
+          <label class="btn btn-sm" for="offline-updates-import-input">Import Updates</label>
+          <input type="file" id="offline-updates-import-input" accept="application/json,.json" class="sr-only" />
+        </div>
+        <p class="cloud-invite-error is-hidden mt-xs" id="offline-import-error" role="alert"></p>
+
+        <div class="offline-import-preview is-hidden mt-sm" id="offline-import-preview">
+          <p class="cloud-code-label m-0">Review Before Importing</p>
+          <p class="cloud-helper-note m-0 mt-xs" id="offline-import-preview-meta"></p>
+          <ul class="offline-preview-list" id="offline-import-preview-list"></ul>
+          <div class="backup-json-row mt-xs">
+            <button type="button" class="btn btn-sm btn-teal" data-app-action="confirm-offline-import">Apply Updates</button>
+            <button type="button" class="btn btn-sm" data-app-action="cancel-offline-import">Cancel</button>
+          </div>
+        </div>
+
+        <div class="backup-json-row mt-sm">
+          <button type="button" class="btn btn-sm" id="btn-export-json-backup" data-app-action="export-json-backup">Download Backup (.json)</button>
+          <label class="btn btn-sm" for="json-backup-input">Restore (.json)</label>
+          <input type="file" id="json-backup-input" accept="application/json,.json" class="sr-only" />
+        </div>
       </div>
     </div>
   </div>

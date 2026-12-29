@@ -127,6 +127,8 @@ import {
   type OutboxOp,
 } from './shared/syncOutbox.ts';
 import {
+  buildTripLabelLookup,
+  describeProgressActivity,
   makeActivityEventId,
   sanitizeActivityEventDoc,
   scrubActivityText,
@@ -286,6 +288,7 @@ export interface CloudSyncStatus {
   pendingChangeRequestCount: number;
   pendingSyncCount: number;
   outboxOps: OutboxOp[];
+  failedOutboxOpIds: string[];
   hasPendingInviteLink: boolean;
   pendingInviteKind: '' | 'email';
   pendingInviteCode: string;
@@ -358,6 +361,7 @@ export class GroupCloudSync {
   private knownExpenseDocs = new Map<string, Record<string, unknown>>();
   private knownSettlementIds = new Set<string>();
   private knownSettlementDocs = new Map<string, Record<string, unknown>>();
+  private failedOutboxOpIds = new Set<string>();
   private hasSubcollectionPlan = false;
   private applyingRemote = false;
   private pendingInvite: PendingInvitePayload | null = null;
@@ -380,6 +384,7 @@ export class GroupCloudSync {
     this.knownExpenseDocs.clear();
     this.knownSettlementIds.clear();
     this.knownSettlementDocs.clear();
+    this.failedOutboxOpIds.clear();
     this.hasSubcollectionPlan = false;
   }
 
@@ -621,6 +626,7 @@ export class GroupCloudSync {
       pendingChangeRequestCount,
       pendingSyncCount: outboxOps.length,
       outboxOps,
+      failedOutboxOpIds: Array.from(this.failedOutboxOpIds),
       hasPendingInviteLink: Boolean(this.pendingInvite?.tripCode),
       pendingInviteKind: this.pendingInvite ? 'email' : '',
       pendingInviteCode: this.pendingInvite?.tripCode || '',
@@ -2134,9 +2140,13 @@ export class GroupCloudSync {
         'plan',
         'plan_updated',
         `Updated trip plan "${splitPlan.core.title}"`,
-        entryDiff.upserts.length || stopDiff.upserts.length
-          ? `${entryDiff.upserts.length + stopDiff.upserts.length} updated`
-          : ''
+        stopDiff.upserts.length && entryDiff.upserts.length
+          ? 'Itinerary & bookings updated'
+          : stopDiff.upserts.length
+            ? 'Itinerary stops updated'
+            : entryDiff.upserts.length
+              ? 'Trip details & bookings updated'
+              : ''
       );
     } catch (err) {
       this.lastPlanDigest = '';
@@ -2212,12 +2222,16 @@ export class GroupCloudSync {
     });
     if (!clean) return;
     const baseValue = this.knownSettlementDocs.get(clean.id) || null;
+    const plan = this.cb.getLocalPlan();
+    const fromName = plan?.travelers.find((t) => t.id === clean.fromTravelerId)?.name || '';
+    const toName = plan?.travelers.find((t) => t.id === clean.toTravelerId)?.name || '';
+    const pairLabel = fromName && toName ? ` ${fromName} → ${toName}` : '';
     const op: OutboxOp = {
       opId: makeOutboxOpId(),
       opType: 'upsert',
       targetCollection: 'settlements',
       targetDocId: clean.id,
-      summary: `${baseValue ? 'Edit' : 'Record'} settlement (₹${clean.amount})`,
+      summary: `${baseValue ? 'Updated' : 'Recorded'}${pairLabel} settlement (₹${clean.amount.toLocaleString('en-IN')})`,
       baseValue,
       proposedValue: { ...clean } as unknown as Record<string, unknown>,
       authorUid: this.user.uid,
@@ -3230,11 +3244,13 @@ export class GroupCloudSync {
       const ops = loadOutbox(this.outboxStorage, uid, code);
       for (const op of ops) {
         if (hasAppliedOpId(this.outboxStorage, code, op.opId)) {
+          this.failedOutboxOpIds.delete(op.opId);
           dequeueOutboxOp(this.outboxStorage, uid, code, op.opId);
           continue;
         }
         const outcome = await this.processSingleOutboxOp(op, { offlineMode: false });
         if (outcome === 'merged' || outcome === 'skipped') {
+          this.failedOutboxOpIds.delete(op.opId);
           recordAppliedOpId(this.outboxStorage, code, op.opId);
           dequeueOutboxOp(this.outboxStorage, uid, code, op.opId);
           if (outcome === 'merged') {
@@ -3253,6 +3269,7 @@ export class GroupCloudSync {
             void this.logActivity(code, cat, `${op.opType}_${op.targetCollection.replace('/', '_')}`, op.summary);
           }
         } else if (outcome === 'conflict_queued') {
+          this.failedOutboxOpIds.delete(op.opId);
           recordAppliedOpId(this.outboxStorage, code, op.opId);
           dequeueOutboxOp(this.outboxStorage, uid, code, op.opId);
           queuedForReview += 1;
@@ -3264,7 +3281,10 @@ export class GroupCloudSync {
             op.targetCollection
           );
         } else if (outcome === 'failed') {
+          this.failedOutboxOpIds.add(op.opId);
           failedCount += 1;
+        } else {
+          this.failedOutboxOpIds.delete(op.opId);
         }
       }
       const remaining = loadOutbox(this.outboxStorage, uid, code).length;
@@ -3291,6 +3311,25 @@ export class GroupCloudSync {
     } finally {
       this.flushingOutbox = false;
     }
+  }
+
+  public removeOutboxOp(opId: string): boolean {
+    if (!this.user || !this.activeTripCode || !opId) return false;
+    const uid = this.user.uid;
+    const code = this.activeTripCode;
+    const before = loadOutbox(this.outboxStorage, uid, code);
+    if (!before.some((o) => o.opId === opId)) return false;
+    dequeueOutboxOp(this.outboxStorage, uid, code, opId);
+    this.failedOutboxOpIds.delete(opId);
+    const remaining = loadOutbox(this.outboxStorage, uid, code).length;
+    const hasFailedLeft = Array.from(this.failedOutboxOpIds).length > 0;
+    this.emit(
+      hasFailedLeft ? 'error' : remaining > 0 ? 'offline' : 'synced',
+      remaining > 0
+        ? `${remaining} change${remaining === 1 ? '' : 's'} waiting to sync.`
+        : `Live synced · ${this.memberUids.length || 1} ${(this.memberUids.length || 1) === 1 ? 'person' : 'people'} connected`
+    );
+    return true;
   }
 
   public async acceptChangeRequest(reqId: string, resolutionNote = ''): Promise<{ ok: boolean; error?: string }> {
@@ -3595,16 +3634,50 @@ export class GroupCloudSync {
       });
     }
 
+    const localPlan = this.cb.getLocalPlan();
+    const labelLookup = buildTripLabelLookup(localPlan, {
+      customStops: [
+        ...(Array.isArray((raw as { customStops?: unknown }).customStops)
+          ? ((raw as { customStops: TripProgress['customStops'] }).customStops)
+          : []),
+        ...Object.values(this.lastCustomStops).map((cs) => ({
+          id: cs.id,
+          day: cs.day,
+          slot: cs.slot,
+          time: cs.time,
+          title: cs.title,
+          desc: cs.desc,
+          highlights: cs.highlights,
+          tags: cs.tags,
+          maps: [],
+          est: cs.est,
+          estNote: cs.estNote,
+          transitAfter: cs.transitAfter,
+        })),
+      ],
+      customPacking: [
+        ...(Array.isArray((raw as { customPacking?: unknown }).customPacking)
+          ? ((raw as { customPacking: TripProgress['customPacking'] }).customPacking)
+          : []),
+        ...Object.values(this.lastCustomPacking).map((cp) => ({
+          id: cp.id,
+          text: cp.text,
+          phase: cp.phase,
+        })),
+      ],
+    });
+
     const pushDiff = <T extends Record<string, unknown>>(
       sub: SyncTargetCollection,
       prev: Record<string, T>,
-      next: Record<string, T>,
-      labelFor: (id: string, val: T | undefined) => string
+      next: Record<string, T>
     ) => {
       const { upserts, deletes } = diffRecordMap(prev, next);
       for (const [id, val] of upserts) {
+        const opKind: 'add' | 'update' = prev[id] ? 'update' : 'add';
+        const natural = describeProgressActivity(sub, val, prev[id], labelLookup, opKind);
         if (isOffline) {
-          queueOp(sub, id, 'upsert', prev[id] ? { ...prev[id] } : null, { ...val }, labelFor(id, val));
+          queueOp(sub, id, 'upsert', prev[id] ? { ...prev[id] } : null, { ...val }, natural);
         } else {
           ops.push((b) =>
             b.set(doc(db, 'trips', code, sub, id), {
@@ -3616,20 +3689,21 @@ export class GroupCloudSync {
           if (onlineActivitySummaries.length < 3) {
             onlineActivitySummaries.push({
               action: `${prev[id] ? 'updated' : 'added'}_${sub}`,
-              summary: `${prev[id] ? 'Updated' : 'Added'} ${labelFor(id, val)}`,
+              summary: natural,
             });
           }
         }
       }
       for (const id of deletes) {
+        const natural = describeProgressActivity(sub, undefined, prev[id], labelLookup, 'remove');
         if (isOffline) {
-          queueOp(sub, id, 'delete', prev[id] ? { ...prev[id] } : null, null, labelFor(id, prev[id]));
+          queueOp(sub, id, 'delete', prev[id] ? { ...prev[id] } : null, null, natural);
         } else {
           ops.push((b) => b.delete(doc(db, 'trips', code, sub, id)));
           if (onlineActivitySummaries.length < 3) {
             onlineActivitySummaries.push({
               action: `removed_${sub}`,
-              summary: `Removed ${labelFor(id, prev[id])}`,
+              summary: natural,
             });
           }
         }
@@ -3639,45 +3713,27 @@ export class GroupCloudSync {
     pushDiff(
       'stopNotes',
       this.lastStopNotes as unknown as Record<string, Record<string, unknown>>,
-      split.stopNotes as unknown as Record<string, Record<string, unknown>>,
-      (id, val) => `stop note${val?.stopId ? ` (${String(val.stopId)})` : ` (${id})`}`
+      split.stopNotes as unknown as Record<string, Record<string, unknown>>
     );
     pushDiff(
       'wallet',
       this.lastWallet as unknown as Record<string, Record<string, unknown>>,
-      split.wallet as unknown as Record<string, Record<string, unknown>>,
-      (id, val) => `booking ref${val?.fieldKey ? ` (${String(val.fieldKey)})` : ` (${id})`}`
+      split.wallet as unknown as Record<string, Record<string, unknown>>
     );
     pushDiff(
       'customStops',
       this.lastCustomStops as unknown as Record<string, Record<string, unknown>>,
-      split.customStops as unknown as Record<string, Record<string, unknown>>,
-      (_id, val) => `custom stop "${String(val?.title || 'Stop')}"`
+      split.customStops as unknown as Record<string, Record<string, unknown>>
     );
     pushDiff(
       'customPacking',
       this.lastCustomPacking as unknown as Record<string, Record<string, unknown>>,
-      split.customPacking as unknown as Record<string, Record<string, unknown>>,
-      (_id, val) => `packing item "${String(val?.text || val?.label || 'Item')}"`
+      split.customPacking as unknown as Record<string, Record<string, unknown>>
     );
     pushDiff(
       'progressFlags',
       this.lastProgressFlags as unknown as Record<string, Record<string, unknown>>,
-      split.flags as unknown as Record<string, Record<string, unknown>>,
-      (_id, val) => {
-        const k = String(val?.kind || val?.flagKind || 'update');
-        const label =
-          k === 'checked_stop'
-            ? 'stop check'
-            : k === 'skipped_stop'
-              ? 'stop skip'
-              : k === 'stop_order'
-                ? 'stop order'
-                : k === 'checked_packing'
-                  ? 'packing check'
-                  : k.replace(/_/g, ' ');
-        return `${label}${val?.key ? ` (${String(val.key)})` : ''}`;
-      }
+      split.flags as unknown as Record<string, Record<string, unknown>>
     );
 
     if (!ops.length && !queuedOutboxOps.length) {
