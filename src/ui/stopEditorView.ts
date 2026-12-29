@@ -69,7 +69,6 @@ export class StopEditorViewController {
   private endMin = 16 * 60; // 4:00 PM
   private endsNextDay = false;
   private est = 0;
-  private estNote = '';
   private desc = '';
   private mapQuery = '';
   private moreDetailsOpen = false;
@@ -105,7 +104,6 @@ export class StopEditorViewController {
     this.endMin = 16 * 60;
     this.endsNextDay = false;
     this.est = 0;
-    this.estNote = '';
     this.desc = '';
     this.mapQuery = '';
     this.moreDetailsOpen = false;
@@ -147,10 +145,17 @@ export class StopEditorViewController {
     }
 
     this.est = Math.max(0, Math.round(Number(stop.est) || 0));
-    this.estNote = stop.estNote || '';
-    this.desc = stop.desc || '';
+    const baseDesc = (stop.desc || '').trim();
+    const legacyEstNote = (stop.estNote || '').trim();
+    if (legacyEstNote && !baseDesc) {
+      this.desc = legacyEstNote;
+    } else if (legacyEstNote && !baseDesc.includes(legacyEstNote)) {
+      this.desc = `${baseDesc} — ${legacyEstNote}`;
+    } else {
+      this.desc = baseDesc;
+    }
     this.mapQuery = stop.maps?.[0]?.query || stop.mapQuery || '';
-    this.moreDetailsOpen = Boolean(this.desc || (this.mapQuery && this.mapQuery !== this.title));
+    this.moreDetailsOpen = Boolean(this.mapQuery && this.mapQuery !== this.title);
     this.titleErr = '';
     this.resetSearchState();
     this.render();
@@ -335,15 +340,15 @@ export class StopEditorViewController {
         '<div class="exp-section-box stop-timing-box">' +
           '<div class="wizard-subhead">' +
             '<span>Time</span>' +
-            `<label class="ui-check"><input id="stop-ed-flexible" type="checkbox"${this.isFlexibleTime ? ' checked' : ''} /><span>Flexible</span></label>` +
+            `<label class="ui-check ui-check-inline"><input id="stop-ed-flexible" type="checkbox"${this.isFlexibleTime ? ' checked' : ''} /><span>Flexible</span></label>` +
           '</div>' +
           '<div class="stop-native-time-grid mt-xs">' +
             '<div class="form-field">' +
-              '<label for="stop-ed-start-time">Start</label>' +
+              '<div class="stop-time-field-label"><label for="stop-ed-start-time">Start</label></div>' +
               `<input id="stop-ed-start-time" type="time" class="text-input stop-time-input tabular" value="${startVal}"${this.isFlexibleTime ? ' disabled' : ''} />` +
             '</div>' +
             '<div class="form-field">' +
-              `<label for="stop-ed-end-time" class="stop-end-label"><span>End</span><label class="ui-check ui-check-inline"><input id="stop-ed-has-end" type="checkbox"${this.hasEndTime && !this.isFlexibleTime ? ' checked' : ''}${this.isFlexibleTime ? ' disabled' : ''} /><span>Set</span></label></label>` +
+              `<div class="stop-time-field-label"><label for="stop-ed-end-time">End</label><label class="ui-check ui-check-inline"><input id="stop-ed-has-end" type="checkbox"${this.hasEndTime && !this.isFlexibleTime ? ' checked' : ''}${this.isFlexibleTime ? ' disabled' : ''} /><span>Set</span></label></div>` +
               `<input id="stop-ed-end-time" type="time" class="text-input stop-time-input tabular" value="${endVal}"${this.isFlexibleTime || !this.hasEndTime ? ' disabled' : ''} />` +
             '</div>' +
           '</div>' +
@@ -354,27 +359,22 @@ export class StopEditorViewController {
           '<p class="stop-timing-preview mt-xs" id="stop-ed-timing-preview"></p>' +
         '</div>' +
 
-        '<div class="wizard-grid-2">' +
-          '<div class="form-field">' +
-            '<label for="stop-ed-est">Estimated Cost (₹)</label>' +
-            `<input id="stop-ed-est" type="number" min="0" step="10" class="text-input tabular" placeholder="0" value="${this.est > 0 ? this.est : ''}" />` +
-          '</div>' +
-          '<div class="form-field">' +
-            '<label for="stop-ed-est-note">Estimate Note</label>' +
-            `<input id="stop-ed-est-note" type="text" class="text-input" maxlength="160" placeholder="e.g., Entry + guide" value="${escapeHtml(this.estNote)}" />` +
-          '</div>' +
+        '<div class="form-field">' +
+          '<label for="stop-ed-est">Estimated Cost (₹)</label>' +
+          `<input id="stop-ed-est" type="number" min="0" step="10" class="text-input tabular" placeholder="0" value="${this.est > 0 ? this.est : ''}" />` +
+        '</div>' +
+
+        '<div class="form-field">' +
+          '<label for="stop-ed-desc">Note (optional)</label>' +
+          `<input id="stop-ed-desc" type="text" class="text-input" maxlength="360" placeholder="e.g., Entry ticket, reminder, or what not to miss" value="${escapeHtml(this.desc)}" />` +
         '</div>' +
 
         `<details class="stop-more-details" id="stop-ed-more-details"${this.moreDetailsOpen ? ' open' : ''}>` +
-          '<summary class="stop-more-summary">More details <span class="stop-more-hint">Maps link &amp; notes</span></summary>' +
+          '<summary class="stop-more-summary">More details <span class="stop-more-hint">Maps link</span></summary>' +
           '<div class="stop-more-body">' +
             '<div class="form-field">' +
               '<label for="stop-ed-map">Google Maps Search Query or Link</label>' +
               `<input id="stop-ed-map" type="text" class="text-input" maxlength="200" placeholder="Place name or paste a Google Maps URL" value="${escapeHtml(this.mapQuery)}" />` +
-            '</div>' +
-            '<div class="form-field">' +
-              '<label for="stop-ed-desc">Notes / Description (optional)</label>' +
-              `<input id="stop-ed-desc" type="text" class="text-input" maxlength="360" placeholder="Brief reminder or what not to miss" value="${escapeHtml(this.desc)}" />` +
             '</div>' +
           '</div>' +
         '</details>' +
@@ -400,7 +400,6 @@ export class StopEditorViewController {
     const startEl = document.getElementById('stop-ed-start-time') as HTMLInputElement | null;
     const endEl = document.getElementById('stop-ed-end-time') as HTMLInputElement | null;
     const estEl = document.getElementById('stop-ed-est') as HTMLInputElement | null;
-    const estNoteEl = document.getElementById('stop-ed-est-note') as HTMLInputElement | null;
     const mapEl = document.getElementById('stop-ed-map') as HTMLInputElement | null;
     const descEl = document.getElementById('stop-ed-desc') as HTMLInputElement | null;
     const moreEl = document.getElementById('stop-ed-more-details') as HTMLDetailsElement | null;
@@ -410,7 +409,6 @@ export class StopEditorViewController {
     if (startEl && startEl.value) this.startMin = hhmmToMinutes(startEl.value, this.startMin);
     if (endEl && endEl.value) this.endMin = hhmmToMinutes(endEl.value, this.endMin);
     if (estEl) this.est = Math.max(0, Math.round(Number(estEl.value) || 0));
-    if (estNoteEl) this.estNote = estNoteEl.value.trim();
     if (mapEl) this.mapQuery = mapEl.value.trim();
     if (descEl) this.desc = descEl.value.trim();
     if (moreEl) this.moreDetailsOpen = moreEl.open;
@@ -609,7 +607,7 @@ export class StopEditorViewController {
           maps: [{ label: 'Open in Maps', query: cleanQuery }],
           mapQuery: cleanQuery,
           est: this.est,
-          estNote: this.estNote || undefined,
+          estNote: undefined,
         };
         this.close();
         this.opts.saveStop({

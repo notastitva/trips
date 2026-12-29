@@ -7928,12 +7928,6 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   background: var(--surface);
 }
 
-.stop-row.is-carryover {
-  border-style: dashed;
-  border-color: var(--teal-border);
-  background: var(--teal-soft);
-}
-
 .stop-row.is-done {
   background: var(--done-bg);
   opacity: 0.8;
@@ -10008,6 +10002,18 @@ html[data-theme="dark"] .invite-email-warn {
 /* ---------- Canonical UI Guidelines System (UI_GUIDELINES.md) ---------- */
 
 /* 1. Standard 18x18 Checkbox (all non-timeline checkboxes) */
+.ui-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.25;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
 .ui-check input[type="checkbox"],
 .check-row input[type="checkbox"],
 .print-opt-row input[type="checkbox"],
@@ -10023,7 +10029,7 @@ html[data-theme="dark"] .invite-email-warn {
   height: 18px;
   min-width: 18px;
   min-height: 18px;
-  margin: 1px 0 0;
+  margin: 0;
   padding: 0;
   border-radius: 5px;
   border: 1.75px solid var(--border-strong);
@@ -11151,16 +11157,17 @@ html[data-theme="dark"] .invite-email-warn {
   cursor: not-allowed;
 }
 
-.stop-end-label {
+.stop-time-field-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 20px;
 }
 
 .ui-check-inline {
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
