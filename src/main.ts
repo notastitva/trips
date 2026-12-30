@@ -2933,9 +2933,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
 
     if (userLabel) {
-      userLabel.textContent = status?.displayName
-        ? `Signed in as ${status.displayName}${status.email ? ` (${status.email})` : ''}`
-        : 'Signed in';
+      if (status?.displayName) {
+        userLabel.innerHTML =
+          `<span class="cloud-user-name">${escapeHtml(status.displayName)}</span>` +
+          (status.email ? `<span class="cloud-user-email">${escapeHtml(status.email)}</span>` : '');
+      } else {
+        userLabel.textContent = status?.email || 'Signed in';
+      }
     }
     if (statusText && status) {
       statusText.textContent = status.message;
@@ -2962,8 +2966,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
         const bound = isCloudBoundToActiveTrip();
         activeTripCtx.textContent =
           bound && status?.tripCode
-            ? `${activeTrip.title} · Sync code ${status.tripCode}`
-            : `${activeTrip.title} · Local only (not synced live yet)`;
+            ? `${activeTrip.title} · Live sync`
+            : `${activeTrip.title} · Local only`;
         activeTripCtx.classList.remove('is-hidden');
       } else {
         activeTripCtx.textContent = '';
@@ -3135,12 +3139,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (groupChips) {
         if (suggestions.length && canManageInvites) {
           groupChips.innerHTML =
-            '<span class="wizard-muted-note" style="font-size:12px;">Suggested:</span>' +
+            '<span class="invite-suggestions-label">Suggested</span>' +
             suggestions
               .slice(0, 5)
               .map(
                 (em) =>
-                  `<button type="button" class="btn btn-sm" data-app-action="use-suggested-invite-email" data-email="${escapeHtml(em)}">+ ${escapeHtml(em)}</button>`
+                  `<button type="button" class="invite-suggestion-chip" data-app-action="use-suggested-invite-email" data-email="${escapeHtml(em)}">+ ${escapeHtml(em)}</button>`
               )
               .join('');
           groupChips.classList.remove('is-hidden');

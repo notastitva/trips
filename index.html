@@ -918,19 +918,19 @@
 
               <div class="cloud-code-box is-hidden" id="cloud-code-box">
                 <div class="cloud-code-row">
-                  <div>
+                  <div class="cloud-code-info">
                     <div class="cloud-code-label">Private Trip Code</div>
                     <div class="cloud-code-val tabular" id="cloud-trip-code-display">—</div>
                   </div>
                   <div class="cloud-code-actions">
-                    <button type="button" class="btn btn-sm btn-ghost" data-app-action="cloud-copy-code">Copy Code</button>
+                    <button type="button" class="btn btn-sm" data-app-action="cloud-copy-code">Copy Code</button>
                     <button type="button" class="btn btn-sm" data-app-action="cloud-copy-invite">Copy Link</button>
                   </div>
                 </div>
               </div>
 
               <div class="cloud-invites-section is-hidden" id="cloud-invites-section">
-                <p class="cloud-code-label">Manage Trip Members (Email-Only)</p>
+                <p class="cloud-code-label">Invite by Google Email</p>
 
                 <form class="cloud-invite-form" id="cloud-invite-email-form" data-cloud-invite-email-form novalidate>
                   <label for="cloud-invite-email-input" class="sr-only">Google email address</label>
@@ -940,9 +940,9 @@
                   <input type="text" id="cloud-invite-email-label" class="text-input invite-label-input" placeholder="Label (optional)" maxlength="40" autocomplete="off" />
                   <button type="submit" class="btn btn-sm btn-primary" id="btn-cloud-invite-email">Send Invite</button>
                 </form>
-                <div id="group-suggested-emails-chips" class="wizard-chip-row mt-xs is-hidden"></div>
+                <div id="group-suggested-emails-chips" class="invite-suggestions-row mt-xs is-hidden"></div>
 
-                <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Must match the email they use with Sign in with Google. Sends an in-app inbox request (plus email when configured); raw emails are hashed before saving.</p>
+                <p class="cloud-helper-note mt-xs" id="cloud-invite-hint">Must match their Google Sign-In email. Raw emails are hashed for privacy.</p>
                 <p class="cloud-invite-error is-hidden" id="cloud-invite-error" role="alert"></p>
 
                 <div id="cloud-invites-list" class="member-list mt-sm"></div>
