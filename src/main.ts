@@ -93,6 +93,7 @@ import {
 } from './shared/docVault.ts';
 import { closeManagedModal, openManagedModal, syncTablistRoving, wireRovingTablist } from './shared/modalFocus.ts';
 import { wireSheetSwipeDismiss } from './shared/sheetSwipe.ts';
+import { initSheetScrollHints } from './shared/scrollHint.ts';
 import { renderRouteDirectoryHtml, type DirectoryStopItem } from './shared/routeDirectory.ts';
 import { renderDailySpendChartSvg } from './shared/spendChart.ts';
 import {
@@ -4889,6 +4890,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       { backdropEl: backdrop }
     );
   });
+  initSheetScrollHints();
 
   renderAll();
   void refreshVaultList();

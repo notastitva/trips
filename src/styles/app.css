@@ -11376,8 +11376,178 @@ html[data-theme="dark"] .invite-email-warn {
 }
 
 @media print {
-  .stop-hours-badge {
+  .stop-hours-badge,
+  .sheet-scroll-cue {
     display: none !important;
   }
 }
+
+/* ---------- Popup Scrollability Affordance Hints (Shadows + More Cue) ---------- */
+.ios-install-sheet,
+.tools-popover {
+  container-type: scroll-state;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.ios-install-sheet::-webkit-scrollbar,
+.tools-popover::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ios-install-sheet::-webkit-scrollbar-thumb,
+.tools-popover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+.ios-install-sheet::before,
+.ios-install-sheet::after,
+.tools-popover::before,
+.tools-popover::after {
+  content: "";
+  display: block;
+  position: sticky;
+  left: 0;
+  right: 0;
+  block-size: 16px;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.ios-install-sheet::before,
+.tools-popover::before {
+  top: 0;
+  margin-block-end: -16px;
+  background: radial-gradient(farthest-side at 50% 0, rgba(28, 25, 23, 0.14), transparent);
+}
+
+.ios-install-sheet::after,
+.tools-popover::after {
+  bottom: 0;
+  margin-block-start: -16px;
+  background: radial-gradient(farthest-side at 50% 100%, rgba(28, 25, 23, 0.16), transparent);
+}
+
+html[data-theme="dark"] .ios-install-sheet::before,
+html[data-theme="dark"] .tools-popover::before {
+  background: radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.42), transparent);
+}
+
+html[data-theme="dark"] .ios-install-sheet::after,
+html[data-theme="dark"] .tools-popover::after {
+  background: radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.46), transparent);
+}
+
+@container scroll-state(scrollable: block-start) {
+  .ios-install-sheet::before,
+  .tools-popover::before {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(scrollable: block-end) {
+  .ios-install-sheet::after,
+  .tools-popover::after {
+    opacity: 1;
+  }
+}
+
+@supports not (container-type: scroll-state) {
+  .ios-install-sheet::before,
+  .ios-install-sheet::after,
+  .tools-popover::before,
+  .tools-popover::after {
+    animation: tpg-show-scroll-shadow linear both;
+    animation-timeline: scroll();
+  }
+
+  .ios-install-sheet::before,
+  .tools-popover::before {
+    animation-range: 0 2rem;
+  }
+
+  .ios-install-sheet::after,
+  .tools-popover::after {
+    animation-direction: reverse;
+    animation-range: calc(100% - 2rem) 100%;
+  }
+}
+
+@keyframes tpg-show-scroll-shadow {
+  to {
+    opacity: 1;
+  }
+}
+
+.ios-install-sheet.more-start::before,
+.tools-popover.more-start::before,
+.ios-install-sheet.more-end::after,
+.tools-popover.more-end::after {
+  opacity: 1;
+}
+
+.sheet-scroll-cue {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow: 0 4px 16px rgba(28, 25, 23, 0.16);
+  transform: translate(-50%, 6px);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.18s ease, transform 0.18s ease, border-color 0.15s ease;
+}
+
+.sheet-scroll-cue.is-visible {
+  opacity: 0.96;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+.sheet-scroll-cue:hover {
+  border-color: var(--teal);
+  color: var(--teal-dark);
+}
+
+.sheet-scroll-cue:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring), 0 4px 16px rgba(28, 25, 23, 0.16);
+}
+
+.sheet-scroll-cue svg {
+  color: var(--teal-dark);
+  animation: tpg-cue-bounce 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-scroll-cue svg {
+    animation: none;
+  }
+}
+
+@keyframes tpg-cue-bounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(2px);
+  }
+}
+
 
