@@ -3610,11 +3610,44 @@ import { TripWizardController } from './ui/tripWizard.ts';
       } else if (tab === 'budget') {
         balancesView.openExpenseEditor();
       } else if (tab === 'group') {
-        openGroupTab('members');
+        switchGroupSubTab('members');
+        const invitesSec = document.getElementById('cloud-invites-section');
+        const signedOutPane = document.getElementById('cloud-signed-out-pane');
+        const publishBtn = document.getElementById('btn-cloud-publish') as HTMLButtonElement | null;
         const input = document.getElementById('cloud-invite-email-input') as HTMLInputElement | null;
-        if (input) {
-          input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          window.setTimeout(() => input.focus(), 180);
+        const pulseHighlight = (el: HTMLElement | null) => {
+          if (!el) return;
+          el.classList.remove('is-fab-focused');
+          void el.offsetWidth;
+          el.classList.add('is-fab-focused');
+          window.setTimeout(() => el.classList.remove('is-fab-focused'), 1100);
+        };
+        if (invitesSec && !invitesSec.classList.contains('is-hidden') && input) {
+          input.focus({ preventScroll: true });
+          window.requestAnimationFrame(() => {
+            input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+          pulseHighlight(invitesSec);
+        } else if (signedOutPane && !signedOutPane.classList.contains('is-hidden')) {
+          const signInBtn = document.getElementById('btn-cloud-sign-in') as HTMLButtonElement | null;
+          signInBtn?.focus({ preventScroll: true });
+          window.requestAnimationFrame(() => {
+            (signInBtn || signedOutPane).scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+          showToast('Sign in with Google to invite members');
+        } else if (publishBtn && !publishBtn.classList.contains('is-hidden')) {
+          publishBtn.focus({ preventScroll: true });
+          window.requestAnimationFrame(() => {
+            publishBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+          pulseHighlight(publishBtn);
+          showToast('Share this trip live first to invite members');
+        } else {
+          const membersList = document.getElementById('cloud-members-list');
+          window.requestAnimationFrame(() => {
+            membersList?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+          showToast('Only the trip owner can send invites');
         }
       }
       return;

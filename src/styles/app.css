@@ -4530,6 +4530,23 @@ html[data-theme="dark"] .tools-popover {
   }
 }
 
+@keyframes fab-focus-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(13, 148, 136, 0.42);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(13, 148, 136, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(13, 148, 136, 0);
+  }
+}
+
+.is-fab-focused {
+  border-radius: var(--radius-md);
+  animation: fab-focus-pulse 0.9s ease-out 1;
+}
+
 /* Desktop-hidden sheet grab handles & mobile-only FAB */
 .sheet-grab-handle,
 .sheet-mobile-header,
