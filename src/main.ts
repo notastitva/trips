@@ -1172,11 +1172,20 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     const greetingTitle = document.getElementById('welcome-greeting-title');
     const signedText = document.getElementById('welcome-signed-in-text');
+    const welcomeAvatar = document.getElementById('welcome-user-avatar');
     if (isSignedIn) {
-      const firstName = (latestCloudStatus?.displayName || '').trim().split(/\s+/)[0] || '';
+      const fullName = (latestCloudStatus?.displayName || '').trim();
+      const firstName = fullName.split(/\s+/)[0] || '';
       if (greetingTitle) greetingTitle.textContent = firstName ? `Welcome back, ${firstName}` : 'Welcome back';
       if (signedText) {
-        signedText.textContent = latestCloudStatus?.email || latestCloudStatus?.displayName || 'Verified Google Account';
+        signedText.textContent = latestCloudStatus?.email || fullName || 'Verified Google Account';
+      }
+      if (welcomeAvatar) {
+        const parts = (fullName || latestCloudStatus?.email || 'T').split(/[\s.@_-]+/).filter(Boolean);
+        welcomeAvatar.textContent =
+          parts.length >= 2
+            ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+            : (parts[0]?.slice(0, 2) || 'T').toUpperCase();
       }
     } else if (signedText) {
       signedText.textContent = '';
@@ -1184,6 +1193,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     const welcomeTripsSec = document.getElementById('welcome-trips-section');
     const welcomeTripsList = document.getElementById('welcome-trips-list');
+    let hasAnyKnownTrip = Boolean(activeTrip);
     if (welcomeTripsSec && welcomeTripsList) {
       if (isSignedIn) {
         const localTrips = getVisibleTrips();
@@ -1192,6 +1202,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           cloudTripSummariesUid === latestCloudStatus?.uid
             ? cloudTripSummaries.filter((c) => !cachedCodes.has(c.code))
             : [];
+        hasAnyKnownTrip = hasAnyKnownTrip || localTrips.length > 0 || recoverableCloud.length > 0;
         const localHtml = localTrips
           .slice(0, 6)
           .map(
@@ -1269,13 +1280,28 @@ import { TripWizardController } from './ui/tripWizard.ts';
       backWelcomeBtn.classList.toggle('is-hidden', Boolean(activeTrip));
     }
 
+    const siteHeader = document.querySelector('.site-header');
+    if (siteHeader) siteHeader.classList.toggle('is-no-trip', !activeTrip);
+    const headerTitleBtn = document.querySelector('.header-title-btn');
+    if (headerTitleBtn) {
+      headerTitleBtn.classList.toggle('is-no-trips', !activeTrip && !hasAnyKnownTrip);
+      if (!activeTrip && !hasAnyKnownTrip) {
+        headerTitleBtn.setAttribute('aria-disabled', 'true');
+      } else {
+        headerTitleBtn.removeAttribute('aria-disabled');
+      }
+    }
+
     const cloudBtn = document.getElementById('btn-cloud-sync');
-    if (cloudBtn) cloudBtn.classList.toggle('is-trip-open', Boolean(activeTrip));
+    if (cloudBtn) {
+      cloudBtn.classList.toggle('is-trip-open', Boolean(activeTrip));
+      cloudBtn.classList.toggle('is-hidden', !activeTrip && !groupPanelOpenWithoutTrip);
+    }
 
     if (!activeTrip) {
       document.title = 'Trip Pocket Guide';
       if (titleEl) titleEl.textContent = 'Trip Pocket Guide';
-      if (dateEl) dateEl.textContent = 'Collaborative, offline-first planner';
+      if (dateEl) dateEl.textContent = '';
       if (countdownEl) countdownEl.textContent = '';
       if (switcherLabel) switcherLabel.textContent = 'Trips';
       if (groupPanelOpenWithoutTrip) {

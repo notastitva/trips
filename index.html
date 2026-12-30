@@ -252,12 +252,11 @@
       <!-- State B: Signed In (No Active Trip Yet) -->
       <div id="welcome-signed-in-view" class="welcome-dashboard is-hidden">
         <div class="welcome-dash-head">
-          <div>
-            <p class="welcome-dash-eyebrow m-0">Your Travel Hub</p>
+          <div class="welcome-user-avatar" id="welcome-user-avatar" aria-hidden="true">T</div>
+          <div class="welcome-dash-identity">
             <h2 class="welcome-dash-title m-0" id="welcome-greeting-title">Welcome back</h2>
             <p class="welcome-dash-sub m-0" id="welcome-signed-in-text"></p>
           </div>
-          <button type="button" class="btn btn-sm btn-ghost" data-app-action="cloud-sign-out">Sign Out</button>
         </div>
 
         <div class="welcome-section-card is-hidden" id="welcome-incoming-box">
@@ -275,39 +274,50 @@
           <div id="welcome-trips-list" class="welcome-trips-grid mt-xs"></div>
         </div>
 
-        <div class="welcome-action-grid">
-          <button type="button" class="welcome-action-card is-primary" id="welcome-plan-cta" data-app-action="open-wizard">
-            <span class="welcome-action-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
+        <button type="button" class="btn btn-primary welcome-primary-cta" id="welcome-plan-cta" data-app-action="open-wizard">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Plan New Trip</span>
+        </button>
+
+        <div class="welcome-alt-group">
+          <p class="welcome-section-title welcome-alt-heading m-0">Other ways to start</p>
+          <div class="welcome-alt-card">
+            <button type="button" class="welcome-alt-row" data-app-action="open-wizard-text">
+              <span class="welcome-action-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="8" y1="13" x2="16" y2="13"></line>
+                  <line x1="8" y1="17" x2="13" y2="17"></line>
+                </svg>
+              </span>
+              <span class="welcome-alt-text">
+                <strong>Paste Itinerary Text</strong>
+                <span>Turn a rough message or Day 1–N draft into a guide.</span>
+              </span>
+              <svg class="welcome-alt-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
               </svg>
-            </span>
-            <strong>Plan New Trip</strong>
-            <span>Upload tickets or add bookings step by step.</span>
-          </button>
-          <button type="button" class="welcome-action-card" data-app-action="open-wizard-text">
-            <span class="welcome-action-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                <polyline points="14 2 14 8 20 8"></polyline>
-                <line x1="8" y1="13" x2="16" y2="13"></line>
-                <line x1="8" y1="17" x2="13" y2="17"></line>
+            </button>
+            <button type="button" class="welcome-alt-row" data-app-action="open-sync-sheet">
+              <span class="welcome-action-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                </svg>
+              </span>
+              <span class="welcome-alt-text">
+                <strong>Join with Invite Code</strong>
+                <span>Enter a code or open an invite link from your group.</span>
+              </span>
+              <svg class="welcome-alt-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
               </svg>
-            </span>
-            <strong>Paste Itinerary Text</strong>
-            <span>Turn any rough message or Day 1–N draft into a guide.</span>
-          </button>
-          <button type="button" class="welcome-action-card" data-app-action="open-sync-sheet">
-            <span class="welcome-action-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-              </svg>
-            </span>
-            <strong>Join with Invite Code</strong>
-            <span>Enter a code or open an invite link from your group.</span>
-          </button>
+            </button>
+          </div>
         </div>
       </div>
     </section>
