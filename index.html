@@ -869,7 +869,12 @@
           <h2 class="ios-install-title m-0" id="trip-switcher-title">Your Trips</h2>
           <p class="ios-install-desc m-0">Switch trips, accept invites, recover synced trips, or plan something new.</p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-trip-switcher">Close</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-trip-switcher" aria-label="Close your trips" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div class="cloud-invites-section is-hidden mb-sm" id="switcher-incoming-section">
         <p class="cloud-code-label m-0 mb-xs">Invitations for You</p>
@@ -896,7 +901,12 @@
           <h2 class="ios-install-title m-0" id="trip-wizard-title">Plan a New Trip</h2>
           <p class="ios-install-desc m-0">Sign in with Google, add bookings or paste text, and confirm each required step.</p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-wizard" aria-label="Close trip planner">Close</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-wizard" aria-label="Close trip planner" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div id="trip-wizard-body"></div>
     </div>
@@ -911,6 +921,12 @@
           <h2 class="ios-install-title m-0" id="expense-editor-title">Expense &amp; Split</h2>
           <p class="ios-install-desc m-0">Choose single/multiple payers, unequal shares, or exclude yourself.</p>
         </div>
+        <button type="button" class="btn btn-icon btn-ghost" data-exp-action="close" aria-label="Close expense editor" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div id="expense-editor-body"></div>
     </div>
@@ -925,6 +941,12 @@
           <h2 class="ios-install-title m-0" id="stop-editor-title">Edit Stop</h2>
           <p class="ios-install-desc m-0" id="stop-editor-subtitle">Pick a place, set its time, and add an optional estimate.</p>
         </div>
+        <button type="button" class="btn btn-icon btn-ghost" data-stop-ed-action="close" aria-label="Close stop editor" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div id="stop-editor-body"></div>
     </div>
@@ -939,7 +961,12 @@
           <h2 class="ios-install-title m-0" id="calendar-export-title">Add to Calendar</h2>
           <p class="ios-install-desc m-0">Export bookings &amp; deadlines to Apple, Google, or Outlook Calendar.</p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-calendar-modal">Close</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-calendar-modal" aria-label="Close calendar export" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div class="cal-preview-list" id="cal-preview-list"></div>
       <div class="cal-modal-actions mt-md">
@@ -958,7 +985,12 @@
           <h2 class="ios-install-title m-0" id="print-keepsake-title">Print / Save PDF</h2>
           <p class="ios-install-desc m-0">Print your full plan or a compact 1-page passport cheat sheet.</p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-print-modal">Close</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-print-modal" aria-label="Close print options" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <label class="print-opt-row">
         <input type="checkbox" id="print-opt-cheatsheet" />
@@ -983,7 +1015,12 @@
           <h2 class="ios-install-title m-0" id="share-export-title">Share &amp; Export</h2>
           <p class="ios-install-desc m-0" id="share-export-subtitle">One place to share summaries, export files, and manage backups.</p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-share-export">Close</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-share-export" aria-label="Close share and export" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
 
       <div class="share-export-group">
@@ -1071,7 +1108,12 @@
           <h2 class="ios-install-title m-0" id="reset-data-title">Reset Current Trip</h2>
           <p class="ios-install-desc m-0">Choose what to clear (you can Undo right after).</p>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-reset-modal">Close</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-reset-modal" aria-label="Close reset dialog" title="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div class="print-opt-list">
         <label class="print-opt-row"><input type="checkbox" id="reset-opt-checks" /><span><span class="print-opt-title">Visited Stops &amp; Checklists</span></span></label>
@@ -1094,7 +1136,12 @@
         <h2 class="ios-install-title m-0" id="vault-viewer-title">Document</h2>
         <div style="display:flex;gap:8px;align-items:center;">
           <a id="vault-viewer-download" class="btn btn-sm" href="#" download>Download</a>
-          <button type="button" class="btn btn-sm btn-ghost" data-app-action="close-vault-viewer">Close</button>
+          <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-vault-viewer" aria-label="Close document viewer" title="Close">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
         </div>
       </div>
       <div class="vault-viewer-body" id="vault-viewer-body"></div>
