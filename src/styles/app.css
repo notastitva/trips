@@ -9243,6 +9243,12 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.day-card-meta-row .day-region-tag {
+  margin-right: auto;
+  margin-bottom: 0;
 }
 
 .day-progress-pill {
