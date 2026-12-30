@@ -346,6 +346,8 @@ export interface TripSummaryMeta {
   id: string;
   title: string;
   dateLabel: string;
+  startDate?: string;
+  endDate?: string;
   legsLabel: string;
   totalDays: number;
   travelerCount: number;

@@ -65,6 +65,8 @@ export function buildSummaryMeta(trip: TripDefinition, cloudCode?: string, owner
     id: trip.id,
     title: trip.title,
     dateLabel: trip.dateLabel,
+    ...(trip.startDate ? { startDate: trip.startDate } : {}),
+    ...(trip.endDate ? { endDate: trip.endDate } : {}),
     legsLabel: trip.legs.map((l) => l.name).join(' → '),
     totalDays: trip.totalDays,
     travelerCount: activeCount,

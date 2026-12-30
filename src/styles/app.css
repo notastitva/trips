@@ -10583,9 +10583,9 @@ html[data-theme="dark"] .invite-email-warn {
   flex-shrink: 0;
 }
 
-/* ---------- Redesigned Dual-State Landing Page ---------- */
+/* ---------- Redesigned Dual-State Home Landing Page ---------- */
 .welcome-hub {
-  margin: 12px 0 32px;
+  margin: 12px 0 36px;
 }
 
 .welcome-landing-card {
@@ -10593,19 +10593,105 @@ html[data-theme="dark"] .invite-email-warn {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 40px 24px 36px;
-  border-radius: 20px;
+  padding: 24px 24px 32px;
+  border-radius: 22px;
   border: 1px solid var(--border);
   background:
     radial-gradient(ellipse at top, rgba(13, 148, 136, 0.08), transparent 62%),
     var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
+}
+
+.welcome-scene {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  margin-bottom: 20px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface-warm);
+}
+
+.welcome-scene-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 420 / 176;
+}
+
+.welcome-float-chip {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 4px 14px rgba(28, 25, 23, 0.1);
+  white-space: nowrap;
+}
+
+html[data-theme="dark"] .welcome-float-chip {
+  background: rgba(31, 28, 25, 0.88);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.welcome-float-chip svg {
+  color: var(--teal-dark);
+  flex-shrink: 0;
+}
+
+.welcome-float-chip.is-left {
+  top: 12px;
+  left: 12px;
+}
+
+.welcome-float-chip.is-right {
+  bottom: 12px;
+  right: 12px;
+}
+
+.welcome-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--teal);
+  flex-shrink: 0;
 }
 
 @media (max-width: 560px) {
   .welcome-landing-card {
-    padding: 28px 18px 24px;
-    border-radius: 16px;
+    padding: 16px 16px 22px;
+    border-radius: 18px;
+  }
+
+  .welcome-scene {
+    margin-bottom: 16px;
+    border-radius: 14px;
+  }
+
+  .welcome-float-chip {
+    padding: 5px 8px;
+    font-size: 10.5px;
+    gap: 4px;
+  }
+
+  .welcome-float-chip.is-left {
+    top: 8px;
+    left: 8px;
+  }
+
+  .welcome-float-chip.is-right {
+    bottom: 8px;
+    right: 8px;
   }
 }
 
@@ -10616,7 +10702,7 @@ html[data-theme="dark"] .invite-email-warn {
   gap: 10px;
   width: 100%;
   max-width: 360px;
-  margin-top: 22px;
+  margin-top: 20px;
 }
 
 .welcome-google-btn {
@@ -10628,7 +10714,7 @@ html[data-theme="dark"] .invite-email-warn {
 
 .welcome-trust-note {
   margin: 2px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--muted);
 }
@@ -10636,27 +10722,27 @@ html[data-theme="dark"] .invite-email-warn {
 .welcome-pillar-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  margin-top: 30px;
+  margin-top: 26px;
   text-align: left;
-}
-
-@media (max-width: 680px) {
-  .welcome-pillar-grid {
-    grid-template-columns: 1fr;
-    margin-top: 24px;
-  }
 }
 
 .welcome-pillar-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 16px;
+  gap: 8px;
+  padding: 14px 15px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--surface-warm);
+}
+
+.welcome-pillar-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
 .welcome-pillar-icon {
@@ -10668,25 +10754,46 @@ html[data-theme="dark"] .invite-email-warn {
   border-radius: 10px;
   background: var(--teal-soft);
   color: var(--teal-dark);
-  margin-bottom: 2px;
+  flex-shrink: 0;
+}
+
+.welcome-pillar-icon.is-amber {
+  background: var(--amber-soft);
+  color: var(--amber-dark);
 }
 
 .welcome-pillar-card strong {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--ink);
+  line-height: 1.25;
 }
 
-.welcome-pillar-card span:last-child {
-  font-size: 13px;
-  line-height: 1.45;
+.welcome-pillar-copy span {
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--muted);
 }
 
-/* State B: Signed-In Travel Hub */
+@media (max-width: 680px) {
+  .welcome-pillar-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 22px;
+  }
+
+  .welcome-pillar-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 13px;
+  }
+}
+
+/* State B: Signed-In Home Hub */
 .welcome-dashboard {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .site-header.is-no-trip .header-meta-row {
@@ -10703,41 +10810,66 @@ html[data-theme="dark"] .invite-email-warn {
 }
 
 .welcome-dash-head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 16px 18px;
-  border-radius: var(--radius-lg);
+  padding: 18px 18px;
+  border-radius: 18px;
   border: 1px solid var(--border);
   background:
-    radial-gradient(ellipse at top right, rgba(13, 148, 136, 0.08), transparent 60%),
+    radial-gradient(ellipse at top right, rgba(13, 148, 136, 0.08), transparent 62%),
     var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.welcome-dash-motif {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 210px;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.9;
 }
 
 .welcome-user-avatar {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   border-radius: 999px;
+  overflow: hidden;
   background: var(--teal-soft);
-  border: 1px solid var(--teal-border);
+  border: 1.5px solid var(--teal-border);
   color: var(--teal-dark);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.02em;
   flex-shrink: 0;
 }
 
+.welcome-user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .welcome-dash-identity {
+  position: relative;
+  z-index: 1;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 .welcome-dash-title {
   font-family: var(--font-serif);
-  font-size: clamp(1.25rem, 2.5vw, 1.65rem);
+  font-size: clamp(1.25rem, 2.5vw, 1.6rem);
   font-weight: 700;
   color: var(--ink);
   letter-spacing: -0.02em;
@@ -10745,17 +10877,36 @@ html[data-theme="dark"] .invite-email-warn {
 }
 
 .welcome-dash-sub {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
+.welcome-desktop-new-btn {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+@media (max-width: 768px) {
+  .welcome-desktop-new-btn {
+    display: none;
+  }
+
+  .welcome-dash-motif {
+    width: 170px;
+    opacity: 0.85;
+  }
+}
+
 .welcome-section-card {
   padding: 16px 18px;
-  border-radius: var(--radius-lg);
+  border-radius: 18px;
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .welcome-section-head {
@@ -10763,6 +10914,13 @@ html[data-theme="dark"] .invite-email-warn {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 2px;
+}
+
+.welcome-section-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .welcome-section-title {
@@ -10773,68 +10931,194 @@ html[data-theme="dark"] .invite-email-warn {
   color: var(--muted);
 }
 
+.welcome-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .welcome-trips-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .welcome-trips-grid {
     grid-template-columns: 1fr;
   }
 }
 
-.welcome-trip-tile {
+.welcome-trip-card {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 12px;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px 10px 10px;
+  border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--surface-warm);
-  transition: border-color 0.15s ease;
-}
-
-.welcome-trip-tile:hover {
-  border-color: var(--teal);
-}
-
-.welcome-trip-tile-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
+  color: var(--ink);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
 }
 
-.welcome-trip-tile-title {
+.welcome-trip-card:hover {
+  border-color: var(--teal);
+  background: var(--surface);
+}
+
+.welcome-trip-card:active {
+  transform: scale(0.985);
+}
+
+.welcome-trip-card:focus-visible {
+  outline: none;
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.welcome-trip-card.is-past {
+  background: var(--surface);
+  opacity: 0.9;
+}
+
+.welcome-trip-card.is-past .welcome-trip-art svg {
+  filter: saturate(0.55);
+  opacity: 0.82;
+}
+
+.welcome-trip-art {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.welcome-trip-art svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.welcome-trip-days {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: rgba(28, 25, 23, 0.72);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-trip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.welcome-trip-kicker {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  font-size: 14.5px;
+  gap: 5px;
+  margin-bottom: 1px;
+}
+
+.welcome-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.welcome-status-pill.is-live {
+  background: var(--teal);
+  color: var(--on-teal);
+}
+
+.welcome-status-pill.is-soon {
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+  border: 1px solid var(--teal-border);
+}
+
+.welcome-status-pill.is-past {
+  background: var(--surface-soft);
+  color: var(--subtle);
+}
+
+.welcome-trip-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-trip-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 18px 14px 12px;
+  gap: 4px;
+}
+
+.welcome-empty-svg {
+  width: 170px;
+  height: auto;
+  margin-bottom: 4px;
+}
+
+.welcome-empty-title {
+  font-size: 15px;
   font-weight: 700;
   color: var(--ink);
 }
 
-.welcome-trip-tile-meta {
-  margin-top: 2px;
-  font-size: 12.5px;
+.welcome-empty-copy {
+  margin: 0;
+  max-width: 280px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--muted);
-}
-
-.welcome-primary-cta {
-  width: 100%;
-  min-height: 48px;
-  font-size: 15px;
-  font-weight: 700;
-  gap: 8px;
-  border-radius: 12px;
 }
 
 .welcome-alt-group {
@@ -10850,10 +11134,11 @@ html[data-theme="dark"] .invite-email-warn {
 .welcome-alt-card {
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: 18px;
   border: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow-card);
 }
 
 .welcome-alt-row {
@@ -10924,6 +11209,12 @@ html[data-theme="dark"] .invite-email-warn {
 .welcome-alt-chevron {
   color: var(--subtle);
   flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .mobile-home-nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .trip-switcher-cloud-confirm {

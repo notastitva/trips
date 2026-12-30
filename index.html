@@ -198,14 +198,67 @@
       <button type="button" class="btn btn-sm btn-primary" data-app-action="open-conflicts">Review Changes</button>
     </div>
 
-    <!-- Redesigned Landing Page (distinct Before Sign-In & After Sign-In states when no trip is active) -->
+    <!-- Redesigned Dual-State Home Landing Page -->
     <section id="empty-trip-welcome" class="welcome-hub is-hidden" aria-label="Welcome to Trip Pocket Guide">
       <!-- State A: Signed Out -->
       <div id="welcome-signed-out-view" class="welcome-landing-card">
-        <div class="welcome-hero-badge">Private · Offline-First · Group Sync</div>
+        <div class="welcome-scene" aria-hidden="true">
+          <svg class="welcome-scene-svg" viewBox="0 0 420 176" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="ws-sky" x1="0" y1="0" x2="0" y2="176" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="var(--teal)" stop-opacity="0.16" />
+                <stop offset="100%" stop-color="var(--amber)" stop-opacity="0.06" />
+              </linearGradient>
+              <radialGradient id="ws-sun" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(316 54) rotate(90) scale(52)">
+                <stop offset="0%" stop-color="var(--amber)" stop-opacity="0.52" />
+                <stop offset="100%" stop-color="var(--amber)" stop-opacity="0" />
+              </radialGradient>
+            </defs>
+            <rect width="420" height="176" rx="16" fill="url(#ws-sky)" />
+            <circle cx="316" cy="54" r="52" fill="url(#ws-sun)" />
+            <circle cx="316" cy="54" r="19" fill="var(--amber)" fill-opacity="0.72" />
+            <!-- Distant soft clouds -->
+            <path d="M58 46c0-7 6-12 13-12 5 0 9 3 11 7 2-1 4-2 6-2 6 0 11 4 11 10H58z" fill="var(--surface)" fill-opacity="0.65" />
+            <path d="M188 30c0-5 4-9 10-9 4 0 7 2 8 5 1-1 3-1 4-1 5 0 8 3 8 7h-30z" fill="var(--surface)" fill-opacity="0.5" />
+            <!-- Layered hills / ridge silhouettes -->
+            <path d="M0 128 Q68 82 142 114 T286 106 T420 122 V176 H0 Z" fill="var(--teal)" fill-opacity="0.16" />
+            <path d="M0 144 Q88 106 168 134 T332 124 L420 138 V176 H0 Z" fill="var(--teal)" fill-opacity="0.24" />
+            <path d="M0 158 Q112 136 226 154 T420 148 V176 H0 Z" fill="var(--surface-warm)" fill-opacity="0.88" />
+            <!-- Dotted curved travel route -->
+            <path d="M74 128 C126 52, 232 48, 304 108" stroke="var(--teal-dark)" stroke-width="2" stroke-dasharray="4 5" stroke-linecap="round" opacity="0.8" />
+            <!-- Tiny plane along the arc -->
+            <g transform="translate(186 58) rotate(-8)">
+              <path d="M0 4 L14 0 L10 5 L12 10 L7 7 L3 10 L4 5 Z" fill="var(--teal-dark)" />
+            </g>
+            <!-- Start & Destination Pins -->
+            <g transform="translate(74 128)">
+              <circle r="10" fill="var(--surface)" stroke="var(--teal-dark)" stroke-width="2" />
+              <circle r="3.5" fill="var(--teal)" />
+            </g>
+            <g transform="translate(304 108)">
+              <path d="M0 -18 C-7 -18 -12 -13 -12 -6 C-12 2 0 12 0 12 C0 12 12 2 12 -6 C12 -13 7 -18 0 -18 Z" fill="var(--teal)" stroke="var(--surface)" stroke-width="2" />
+              <circle cx="0" cy="-6" r="4" fill="var(--on-teal)" />
+            </g>
+            <!-- Subtle compass ticks bottom left -->
+            <circle cx="36" cy="148" r="13" stroke="var(--border-strong)" stroke-width="1.2" opacity="0.7" />
+            <path d="M36 139 L39 148 L36 157 L33 148 Z" fill="var(--amber)" fill-opacity="0.65" />
+          </svg>
+          <div class="welcome-float-chip is-left">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"></path>
+            </svg>
+            <span>DEL → JPR · 10:15 AM</span>
+          </div>
+          <div class="welcome-float-chip is-right">
+            <span class="welcome-chip-dot"></span>
+            <span>₹1,840 · Split 4 ways</span>
+          </div>
+        </div>
+
+        <div class="welcome-hero-badge">Offline-First · Private Group Sync</div>
         <h2 class="welcome-hero-title">Every trip,<br />calm and pocket-ready.</h2>
         <p class="welcome-hero-desc">
-          Turn tickets or rough notes into a day-by-day pocket guide with live weather, offline access, and effortless ₹ splits.
+          Turn tickets or rough notes into a day-by-day pocket guide with live weather, offline access, and fair ₹ splits.
         </p>
         <div class="welcome-primary-cta-wrap">
           <button type="button" class="btn btn-primary welcome-google-btn" id="btn-welcome-sign-in" data-app-action="cloud-sign-in">
@@ -228,19 +281,23 @@
                 <line x1="8" y1="17" x2="13" y2="17"></line>
               </svg>
             </span>
-            <strong>Tickets or Text</strong>
-            <span>Drop PDFs, add bookings, or paste a Day 1–N plan in seconds.</span>
+            <div class="welcome-pillar-copy">
+              <strong>Tickets or Text</strong>
+              <span>Drop PDFs, add bookings, or paste a Day 1–N plan in seconds.</span>
+            </div>
           </div>
           <div class="welcome-pillar-card">
-            <span class="welcome-pillar-icon" aria-hidden="true">
+            <span class="welcome-pillar-icon is-amber" aria-hidden="true">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
                 <line x1="12" y1="20" x2="12.01" y2="20"></line>
               </svg>
             </span>
-            <strong>Works Offline</strong>
-            <span>Plans, PNRs, and notes stay on your phone and auto-sync online.</span>
+            <div class="welcome-pillar-copy">
+              <strong>Works Offline</strong>
+              <span>Plans, PNRs, and notes stay on your phone and auto-sync online.</span>
+            </div>
           </div>
           <div class="welcome-pillar-card">
             <span class="welcome-pillar-icon" aria-hidden="true">
@@ -251,20 +308,35 @@
                 <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
               </svg>
             </span>
-            <strong>Fair ₹ Splits</strong>
-            <span>Track who paid what, unequal splits, and simple settlements.</span>
+            <div class="welcome-pillar-copy">
+              <strong>Fair ₹ Splits</strong>
+              <span>Track who paid what, unequal splits, and simple settlements.</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- State B: Signed In (No Active Trip Yet) -->
+      <!-- State B: Signed In (Home Hub with Upcoming & Past Trips) -->
       <div id="welcome-signed-in-view" class="welcome-dashboard is-hidden">
         <div class="welcome-dash-head">
+          <svg class="welcome-dash-motif" viewBox="0 0 220 120" fill="none" aria-hidden="true">
+            <circle cx="176" cy="30" r="34" fill="var(--amber)" fill-opacity="0.18" />
+            <path d="M36 118 Q106 54 168 86 T232 68 V120 H36 Z" fill="var(--teal)" fill-opacity="0.11" />
+            <path d="M58 92 C102 44, 152 38, 192 70" stroke="var(--teal)" stroke-width="1.6" stroke-dasharray="3 4" stroke-linecap="round" opacity="0.45" />
+            <circle cx="192" cy="70" r="4" fill="var(--teal)" fill-opacity="0.55" />
+          </svg>
           <div class="welcome-user-avatar" id="welcome-user-avatar" aria-hidden="true">T</div>
           <div class="welcome-dash-identity">
             <h2 class="welcome-dash-title m-0" id="welcome-greeting-title">Welcome back</h2>
             <p class="welcome-dash-sub m-0" id="welcome-signed-in-text"></p>
           </div>
+          <button type="button" class="btn btn-primary welcome-desktop-new-btn" id="welcome-plan-cta" data-app-action="open-wizard">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>New Trip</span>
+          </button>
         </div>
 
         <div class="welcome-section-card is-hidden" id="welcome-incoming-box">
@@ -274,24 +346,45 @@
           <div id="welcome-incoming-list" class="member-list mt-xs"></div>
         </div>
 
-        <div class="welcome-section-card is-hidden" id="welcome-trips-section">
+        <div class="welcome-section-card" id="welcome-upcoming-section">
           <div class="welcome-section-head">
-            <h3 class="welcome-section-title m-0">Your Trips</h3>
-            <button type="button" class="btn btn-sm btn-ghost" data-app-action="open-trip-switcher">Manage all</button>
+            <div class="welcome-section-label-group">
+              <h3 class="welcome-section-title m-0">Upcoming</h3>
+              <span class="welcome-count-pill is-hidden" id="welcome-upcoming-count">0</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost is-hidden" id="welcome-manage-all-btn" data-app-action="open-trip-switcher">Manage all</button>
           </div>
-          <div id="welcome-trips-list" class="welcome-trips-grid mt-xs"></div>
+          <div id="welcome-upcoming-list" class="welcome-trips-grid mt-xs"></div>
+          <div class="welcome-empty-state is-hidden" id="welcome-upcoming-empty">
+            <svg class="welcome-empty-svg" viewBox="0 0 180 104" fill="none" aria-hidden="true">
+              <ellipse cx="90" cy="88" rx="64" ry="8" fill="var(--teal)" fill-opacity="0.1" />
+              <!-- Folded pocket map -->
+              <path d="M28 30 L64 20 L108 32 L148 22 L152 74 L110 86 L66 74 L32 82 Z" fill="var(--surface-warm)" stroke="var(--border-strong)" stroke-width="1.5" stroke-linejoin="round" />
+              <line x1="64" y1="20" x2="66" y2="74" stroke="var(--border-strong)" stroke-width="1.2" />
+              <line x1="108" y1="32" x2="110" y2="86" stroke="var(--border-strong)" stroke-width="1.2" />
+              <!-- Dashed route across map -->
+              <path d="M46 60 C66 36, 94 64, 126 42" stroke="var(--teal)" stroke-width="2" stroke-dasharray="3.5 4" stroke-linecap="round" />
+              <circle cx="46" cy="60" r="4.5" fill="var(--surface)" stroke="var(--teal-dark)" stroke-width="2" />
+              <path d="M126 26 C120.5 26 116 30 116 35.5 C116 42 126 49 126 49 C126 49 136 42 136 35.5 C136 30 131.5 26 126 26 Z" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5" />
+              <circle cx="126" cy="35.5" r="3" fill="var(--surface)" />
+            </svg>
+            <strong class="welcome-empty-title">No upcoming trips yet</strong>
+            <p class="welcome-empty-copy">Tap <strong>+</strong> to plan from tickets, pasted notes, or a blank slate.</p>
+          </div>
         </div>
 
-        <button type="button" class="btn btn-primary welcome-primary-cta" id="welcome-plan-cta" data-app-action="open-wizard">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          <span>Plan New Trip</span>
-        </button>
+        <div class="welcome-section-card is-hidden" id="welcome-past-section">
+          <div class="welcome-section-head">
+            <div class="welcome-section-label-group">
+              <h3 class="welcome-section-title m-0">Past Trips</h3>
+              <span class="welcome-count-pill" id="welcome-past-count">0</span>
+            </div>
+          </div>
+          <div id="welcome-past-list" class="welcome-trips-grid mt-xs"></div>
+        </div>
 
         <div class="welcome-alt-group">
-          <p class="welcome-section-title welcome-alt-heading m-0">Other ways to start</p>
+          <p class="welcome-section-title welcome-alt-heading m-0">Quick start</p>
           <div class="welcome-alt-card">
             <button type="button" class="welcome-alt-row" data-app-action="open-wizard-text">
               <span class="welcome-action-icon" aria-hidden="true">
@@ -864,6 +957,41 @@
       </button>
     </nav>
     <button type="button" class="mobile-fab-btn" id="mobile-fab-btn" data-app-action="mobile-fab" aria-label="Add stop" title="Add stop">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Mobile Home Floating Pill Dock + New Trip FAB (signed in, no active trip) -->
+  <div class="mobile-dock-wrap mobile-home-dock no-print is-hidden" id="welcome-home-dock">
+    <nav class="mobile-bottom-nav mobile-home-nav" aria-label="Home quick actions">
+      <button type="button" class="mobile-tab-btn is-active" data-app-action="home-scroll-top" aria-current="page">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"></path>
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+        </svg>
+        <span class="mobile-tab-label">Home</span>
+      </button>
+      <button type="button" class="mobile-tab-btn" data-app-action="open-wizard-text">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="8" y1="13" x2="16" y2="13"></line>
+          <line x1="8" y1="17" x2="13" y2="17"></line>
+        </svg>
+        <span class="mobile-tab-label">Paste</span>
+      </button>
+      <button type="button" class="mobile-tab-btn" data-app-action="open-sync-sheet">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        </svg>
+        <span class="mobile-tab-label">Join</span>
+      </button>
+    </nav>
+    <button type="button" class="mobile-fab-btn" id="welcome-home-fab-btn" data-app-action="open-wizard" aria-label="Plan new trip" title="Plan new trip">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <line x1="12" y1="5" x2="12" y2="19"></line>
         <line x1="5" y1="12" x2="19" y2="12"></line>

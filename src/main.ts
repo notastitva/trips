@@ -28,6 +28,12 @@ import {
   sortStopsChronologically,
 } from './shared/itineraryView.ts';
 import { formatTimeRangeDisplay } from './shared/stopSchedule.ts';
+import {
+  classifyTripSchedule,
+  getLocalTodayIso,
+  getTripArtVariant,
+  type TripArtVariant,
+} from './shared/tripSchedule.ts';
 import { StopEditorViewController, type StopEditorSavePayload } from './ui/stopEditorView.ts';
 import {
   CURRENCY_SYMBOL,
@@ -1131,6 +1137,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const tabsEl = document.getElementById('main-tabs-nav');
     const mainEl = document.getElementById('main-content');
     const mobileDock = document.getElementById('mobile-dock-wrap');
+    const homeDock = document.getElementById('welcome-home-dock');
     const mobileNav = document.getElementById('mobile-bottom-nav');
     const exportJsonBtn = document.getElementById('btn-export-json-backup') as HTMLButtonElement | null;
 
@@ -1177,45 +1184,96 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const welcomeAvatar = document.getElementById('welcome-user-avatar');
     const headerAvatarMedia = document.getElementById('header-avatar-media');
     const headerAvatarDot = document.getElementById('header-avatar-dot');
+
+    const applyAvatarPhoto = (el: HTMLElement | null, photoUrl: string, initials: string) => {
+      if (!el) return;
+      const isSafePhoto = /^https:\/\//i.test(photoUrl) && (typeof navigator === 'undefined' || navigator.onLine !== false);
+      const curSrc = el.getAttribute('data-photo-url') || '';
+      if (isSafePhoto) {
+        if (curSrc !== photoUrl) {
+          el.setAttribute('data-photo-url', photoUrl);
+          el.innerHTML = '';
+          const img = document.createElement('img');
+          img.src = photoUrl;
+          img.alt = '';
+          img.referrerPolicy = 'no-referrer';
+          img.addEventListener('error', () => {
+            el.setAttribute('data-photo-url', 'fallback');
+            el.textContent = initials;
+          });
+          el.appendChild(img);
+        }
+      } else if (curSrc !== `initials:${initials}`) {
+        el.setAttribute('data-photo-url', `initials:${initials}`);
+        el.textContent = initials;
+      }
+    };
+
+    const getTimeGreeting = (firstName: string): string => {
+      const hr = new Date().getHours();
+      const base = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+      return firstName ? `${base}, ${firstName}` : base;
+    };
+
+    const renderTripArtSvg = (variant: TripArtVariant): string => {
+      if (variant === 'coast') {
+        return (
+          '<svg viewBox="0 0 56 56" fill="none" aria-hidden="true">' +
+            '<rect width="56" height="56" rx="12" fill="var(--teal)" fill-opacity="0.14"/>' +
+            '<circle cx="38" cy="18" r="8" fill="var(--amber)" fill-opacity="0.72"/>' +
+            '<path d="M0 36 Q14 29 28 36 T56 34 V56 H0 Z" fill="var(--teal)" fill-opacity="0.28"/>' +
+            '<path d="M0 44 Q14 39 28 44 T56 42 V56 H0 Z" fill="var(--teal)" fill-opacity="0.46"/>' +
+            '<path d="M18 33 L24 18 L28 33 Z" fill="var(--surface)" fill-opacity="0.9"/>' +
+          '</svg>'
+        );
+      }
+      if (variant === 'heritage') {
+        return (
+          '<svg viewBox="0 0 56 56" fill="none" aria-hidden="true">' +
+            '<rect width="56" height="56" rx="12" fill="var(--amber)" fill-opacity="0.15"/>' +
+            '<circle cx="17" cy="17" r="7" fill="var(--amber)" fill-opacity="0.6"/>' +
+            '<path d="M12 56 V36 C12 28 28 24 28 19 C28 24 44 28 44 36 V56 Z" fill="var(--amber)" fill-opacity="0.34"/>' +
+            '<path d="M23 56 V44 C23 40 33 40 33 44 V56 Z" fill="var(--surface)" fill-opacity="0.88"/>' +
+          '</svg>'
+        );
+      }
+      if (variant === 'city') {
+        return (
+          '<svg viewBox="0 0 56 56" fill="none" aria-hidden="true">' +
+            '<rect width="56" height="56" rx="12" fill="var(--teal)" fill-opacity="0.1"/>' +
+            '<circle cx="40" cy="15" r="5" fill="var(--amber)" fill-opacity="0.58"/>' +
+            '<rect x="8" y="30" width="12" height="26" rx="2" fill="var(--teal)" fill-opacity="0.26"/>' +
+            '<rect x="22" y="21" width="13" height="35" rx="2" fill="var(--teal-dark)" fill-opacity="0.36"/>' +
+            '<rect x="37" y="33" width="11" height="23" rx="2" fill="var(--teal)" fill-opacity="0.22"/>' +
+            '<rect x="26" y="27" width="2" height="2" rx="0.5" fill="var(--surface)" fill-opacity="0.85"/>' +
+            '<rect x="30" y="27" width="2" height="2" rx="0.5" fill="var(--surface)" fill-opacity="0.85"/>' +
+            '<rect x="26" y="33" width="2" height="2" rx="0.5" fill="var(--surface)" fill-opacity="0.85"/>' +
+          '</svg>'
+        );
+      }
+      return (
+        '<svg viewBox="0 0 56 56" fill="none" aria-hidden="true">' +
+          '<rect width="56" height="56" rx="12" fill="var(--teal)" fill-opacity="0.13"/>' +
+          '<circle cx="40" cy="16" r="7" fill="var(--amber)" fill-opacity="0.62"/>' +
+          '<path d="M0 44 L17 22 L32 39 L42 29 L56 45 V56 H0 Z" fill="var(--teal)" fill-opacity="0.28"/>' +
+          '<path d="M0 49 L22 31 L39 48 L56 41 V56 H0 Z" fill="var(--teal-dark)" fill-opacity="0.34"/>' +
+        '</svg>'
+      );
+    };
+
     let userInitials = 'T';
     if (isSignedIn) {
       const fullName = (latestCloudStatus?.displayName || '').trim();
       const firstName = fullName.split(/\s+/)[0] || '';
-      if (greetingTitle) greetingTitle.textContent = firstName ? `Welcome back, ${firstName}` : 'Welcome back';
-      if (signedText) {
-        signedText.textContent = latestCloudStatus?.email || fullName || 'Verified Google Account';
-      }
+      if (greetingTitle) greetingTitle.textContent = getTimeGreeting(firstName);
       const parts = (fullName || latestCloudStatus?.email || 'T').split(/[\s.@_-]+/).filter(Boolean);
       userInitials =
         parts.length >= 2
           ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
           : (parts[0]?.slice(0, 2) || 'T').toUpperCase();
-      if (welcomeAvatar) {
-        welcomeAvatar.textContent = userInitials;
-      }
-      if (headerAvatarMedia) {
-        const photoUrl = latestCloudStatus?.photoURL || '';
-        const isSafePhoto = /^https:\/\//i.test(photoUrl) && (typeof navigator === 'undefined' || navigator.onLine !== false);
-        const curSrc = headerAvatarMedia.getAttribute('data-photo-url') || '';
-        if (isSafePhoto) {
-          if (curSrc !== photoUrl) {
-            headerAvatarMedia.setAttribute('data-photo-url', photoUrl);
-            headerAvatarMedia.innerHTML = '';
-            const img = document.createElement('img');
-            img.src = photoUrl;
-            img.alt = '';
-            img.referrerPolicy = 'no-referrer';
-            img.addEventListener('error', () => {
-              headerAvatarMedia.setAttribute('data-photo-url', 'fallback');
-              headerAvatarMedia.textContent = userInitials;
-            });
-            headerAvatarMedia.appendChild(img);
-          }
-        } else if (curSrc !== `initials:${userInitials}`) {
-          headerAvatarMedia.setAttribute('data-photo-url', `initials:${userInitials}`);
-          headerAvatarMedia.textContent = userInitials;
-        }
-      }
+      const photoUrl = latestCloudStatus?.photoURL || '';
+      applyAvatarPhoto(welcomeAvatar, photoUrl, userInitials);
+      applyAvatarPhoto(headerAvatarMedia, photoUrl, userInitials);
     } else {
       if (signedText) signedText.textContent = '';
       if (headerAvatarMedia && headerAvatarMedia.getAttribute('data-photo-url') !== 'signed_out') {
@@ -1228,51 +1286,151 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
     }
 
-    const welcomeTripsSec = document.getElementById('welcome-trips-section');
-    const welcomeTripsList = document.getElementById('welcome-trips-list');
+    const upcomingListEl = document.getElementById('welcome-upcoming-list');
+    const upcomingCountEl = document.getElementById('welcome-upcoming-count');
+    const upcomingEmptyEl = document.getElementById('welcome-upcoming-empty');
+    const manageAllBtn = document.getElementById('welcome-manage-all-btn');
+    const pastSecEl = document.getElementById('welcome-past-section');
+    const pastListEl = document.getElementById('welcome-past-list');
+    const pastCountEl = document.getElementById('welcome-past-count');
     let hasAnyKnownTrip = Boolean(activeTrip);
-    if (welcomeTripsSec && welcomeTripsList) {
-      if (isSignedIn) {
-        const localTrips = getVisibleTrips();
-        const cachedCodes = new Set(localTrips.map((t) => t.cloudCode).filter(Boolean));
-        const recoverableCloud =
-          cloudTripSummariesUid === latestCloudStatus?.uid
-            ? cloudTripSummaries.filter((c) => !cachedCodes.has(c.code))
-            : [];
-        hasAnyKnownTrip = hasAnyKnownTrip || localTrips.length > 0 || recoverableCloud.length > 0;
-        const localHtml = localTrips
-          .slice(0, 6)
-          .map(
-            (t) =>
-              '<div class="welcome-trip-tile">' +
-                `<button type="button" class="welcome-trip-tile-main" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">` +
-                  `<div class="welcome-trip-tile-title"><span>${escapeHtml(t.title)}</span>${t.cloudCode ? '<span class="trip-sync-badge">Synced</span>' : ''}</div>` +
-                  `<div class="welcome-trip-tile-meta">${escapeHtml(t.dateLabel)} · ${t.totalDays}D</div>` +
-                '</button>' +
-                `<button type="button" class="btn btn-sm btn-primary" data-app-action="select-trip" data-trip-id="${escapeHtml(t.id)}">Open</button>` +
-              '</div>'
-          )
-          .join('');
-        const cloudHtml = recoverableCloud
-          .slice(0, 6)
-          .map(
-            (c) =>
-              '<div class="welcome-trip-tile">' +
-                `<button type="button" class="welcome-trip-tile-main" data-app-action="open-cloud-trip" data-code="${escapeHtml(c.code)}">` +
-                  `<div class="welcome-trip-tile-title"><span>${escapeHtml(c.title)}</span><span class="trip-sync-badge">Cloud</span></div>` +
-                  `<div class="welcome-trip-tile-meta">${escapeHtml(c.dateLabel || 'Synced Trip')} · ${c.totalDays}D</div>` +
-                '</button>' +
-                `<button type="button" class="btn btn-sm btn-primary" data-app-action="open-cloud-trip" data-code="${escapeHtml(c.code)}">Open</button>` +
-              '</div>'
-          )
-          .join('');
-        const combined = localHtml + cloudHtml;
-        welcomeTripsList.innerHTML = combined;
-        welcomeTripsSec.classList.toggle('is-hidden', !combined);
-      } else {
-        welcomeTripsList.innerHTML = '';
-        welcomeTripsSec.classList.add('is-hidden');
+
+    if (isSignedIn) {
+      const todayIso = getLocalTodayIso();
+      const localTrips = getVisibleTrips();
+      const cachedCodes = new Set(localTrips.map((t) => t.cloudCode).filter(Boolean));
+      const recoverableCloud =
+        cloudTripSummariesUid === latestCloudStatus?.uid
+          ? cloudTripSummaries.filter((c) => !cachedCodes.has(c.code))
+          : [];
+      hasAnyKnownTrip = hasAnyKnownTrip || localTrips.length > 0 || recoverableCloud.length > 0;
+
+      interface HomeTripCardItem {
+        action: 'select-trip' | 'open-cloud-trip';
+        attrName: 'data-trip-id' | 'data-code';
+        attrVal: string;
+        title: string;
+        meta: string;
+        days: number;
+        syncBadge: string;
+        schedule: ReturnType<typeof classifyTripSchedule>;
       }
+
+      const items: HomeTripCardItem[] = [];
+      for (const t of localTrips) {
+        let startDate = t.startDate || '';
+        let endDate = t.endDate || '';
+        if (!startDate) {
+          const cached = loadTripPlan(storage, t.id);
+          if (cached) {
+            startDate = cached.startDate || '';
+            endDate = cached.endDate || '';
+          }
+        }
+        const schedule = classifyTripSchedule(
+          { startDate, endDate, dateLabel: t.dateLabel, totalDays: t.totalDays },
+          todayIso
+        );
+        const routeHint = t.legsLabel && t.legsLabel !== t.title ? t.legsLabel : '';
+        items.push({
+          action: 'select-trip',
+          attrName: 'data-trip-id',
+          attrVal: t.id,
+          title: t.title,
+          meta: [t.dateLabel || 'Dates TBD', routeHint].filter(Boolean).join(' · '),
+          days: t.totalDays || 1,
+          syncBadge: t.cloudCode ? 'Synced' : '',
+          schedule,
+        });
+      }
+      for (const c of recoverableCloud) {
+        const schedule = classifyTripSchedule(
+          { dateLabel: c.dateLabel, totalDays: c.totalDays },
+          todayIso
+        );
+        items.push({
+          action: 'open-cloud-trip',
+          attrName: 'data-code',
+          attrVal: c.code,
+          title: c.title,
+          meta: [c.dateLabel || 'Synced Trip', c.legsSummary || ''].filter(Boolean).join(' · '),
+          days: c.totalDays || 1,
+          syncBadge: 'Cloud',
+          schedule,
+        });
+      }
+
+      const upcomingItems = items
+        .filter((it) => it.schedule.bucket !== 'past')
+        .sort((a, b) => a.schedule.sortKey - b.schedule.sortKey);
+      const pastItems = items
+        .filter((it) => it.schedule.bucket === 'past')
+        .sort((a, b) => a.schedule.sortKey - b.schedule.sortKey);
+
+      const renderHomeTripCard = (it: HomeTripCardItem, isPast: boolean): string => {
+        const art = getTripArtVariant(it.title);
+        const toneClass =
+          it.schedule.bucket === 'ongoing'
+            ? ' is-live'
+            : it.schedule.bucket === 'upcoming'
+              ? ' is-soon'
+              : isPast
+                ? ' is-past'
+                : '';
+        return (
+          `<button type="button" class="welcome-trip-card${isPast ? ' is-past' : ''}" data-app-action="${it.action}" ${it.attrName}="${escapeHtml(it.attrVal)}">` +
+            `<span class="welcome-trip-art">${renderTripArtSvg(art)}<span class="welcome-trip-days">${it.days}D</span></span>` +
+            '<span class="welcome-trip-body">' +
+              `<span class="welcome-trip-kicker">` +
+                `<span class="welcome-status-pill${toneClass}">${escapeHtml(it.schedule.badgeText)}</span>` +
+                (it.syncBadge ? `<span class="trip-sync-badge">${escapeHtml(it.syncBadge)}</span>` : '') +
+              '</span>' +
+              `<span class="welcome-trip-title">${escapeHtml(it.title)}</span>` +
+              `<span class="welcome-trip-meta">${escapeHtml(it.meta)}</span>` +
+            '</span>' +
+            '<svg class="welcome-alt-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+              '<polyline points="9 18 15 12 9 6"></polyline>' +
+            '</svg>' +
+          '</button>'
+        );
+      };
+
+      if (upcomingListEl) {
+        upcomingListEl.innerHTML = upcomingItems.slice(0, 8).map((it) => renderHomeTripCard(it, false)).join('');
+        upcomingListEl.classList.toggle('is-hidden', upcomingItems.length === 0);
+      }
+      if (upcomingCountEl) {
+        upcomingCountEl.textContent = String(upcomingItems.length);
+        upcomingCountEl.classList.toggle('is-hidden', upcomingItems.length === 0);
+      }
+      if (upcomingEmptyEl) {
+        upcomingEmptyEl.classList.toggle('is-hidden', upcomingItems.length > 0);
+      }
+      if (manageAllBtn) {
+        manageAllBtn.classList.toggle('is-hidden', items.length === 0);
+      }
+      if (pastSecEl && pastListEl) {
+        pastListEl.innerHTML = pastItems.slice(0, 8).map((it) => renderHomeTripCard(it, true)).join('');
+        pastSecEl.classList.toggle('is-hidden', pastItems.length === 0);
+      }
+      if (pastCountEl) {
+        pastCountEl.textContent = String(pastItems.length);
+      }
+      if (signedText) {
+        const parts: string[] = [];
+        if (upcomingItems.length > 0) parts.push(`${upcomingItems.length} upcoming`);
+        if (pastItems.length > 0) parts.push(`${pastItems.length} past`);
+        signedText.textContent = parts.length
+          ? parts.join(' · ')
+          : latestCloudStatus?.email || 'Your travel desk is ready';
+      }
+    } else {
+      if (upcomingListEl) upcomingListEl.innerHTML = '';
+      if (upcomingEmptyEl) upcomingEmptyEl.classList.add('is-hidden');
+      if (upcomingCountEl) upcomingCountEl.classList.add('is-hidden');
+      if (manageAllBtn) manageAllBtn.classList.add('is-hidden');
+      if (pastListEl) pastListEl.innerHTML = '';
+      if (pastSecEl) pastSecEl.classList.add('is-hidden');
     }
 
     const nowMs = Date.now();
@@ -1348,6 +1506,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         if (emptyEl) emptyEl.classList.add('is-hidden');
         if (tabsEl) tabsEl.classList.add('is-hidden');
         if (mobileDock) mobileDock.classList.add('is-hidden');
+        if (homeDock) homeDock.classList.add('is-hidden');
         if (mobileNav) mobileNav.classList.add('is-hidden');
         if (mainEl) mainEl.classList.remove('is-hidden');
         document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
@@ -1358,6 +1517,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         if (tabsEl) tabsEl.classList.add('is-hidden');
         if (mainEl) mainEl.classList.add('is-hidden');
         if (mobileDock) mobileDock.classList.add('is-hidden');
+        if (homeDock) homeDock.classList.toggle('is-hidden', !isSignedIn);
         if (mobileNav) mobileNav.classList.add('is-hidden');
       }
       renderHeaderWeather();
@@ -1372,6 +1532,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (tabsEl) tabsEl.classList.remove('is-hidden');
     if (mainEl) mainEl.classList.remove('is-hidden');
     if (mobileDock) mobileDock.classList.remove('is-hidden');
+    if (homeDock) homeDock.classList.add('is-hidden');
     if (mobileNav) mobileNav.classList.remove('is-hidden');
     syncMobileFab((progress?.activeTab || 'itinerary') as 'itinerary' | 'logistics' | 'budget' | 'group');
 
@@ -3407,6 +3568,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
       document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
     };
 
+    if (action === 'home-scroll-top') {
+      closeToolsMenu();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (action === 'open-wizard') {
       closeToolsMenu();
       closeManagedModal(document.getElementById('trip-switcher-modal'));
