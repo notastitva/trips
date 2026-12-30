@@ -1130,6 +1130,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const emptyEl = document.getElementById('empty-trip-welcome');
     const tabsEl = document.getElementById('main-tabs-nav');
     const mainEl = document.getElementById('main-content');
+    const mobileDock = document.getElementById('mobile-dock-wrap');
     const mobileNav = document.getElementById('mobile-bottom-nav');
     const exportJsonBtn = document.getElementById('btn-export-json-backup') as HTMLButtonElement | null;
 
@@ -1174,6 +1175,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const greetingTitle = document.getElementById('welcome-greeting-title');
     const signedText = document.getElementById('welcome-signed-in-text');
     const welcomeAvatar = document.getElementById('welcome-user-avatar');
+    const headerAvatarMedia = document.getElementById('header-avatar-media');
+    const headerAvatarDot = document.getElementById('header-avatar-dot');
+    let userInitials = 'T';
     if (isSignedIn) {
       const fullName = (latestCloudStatus?.displayName || '').trim();
       const firstName = fullName.split(/\s+/)[0] || '';
@@ -1181,15 +1185,47 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (signedText) {
         signedText.textContent = latestCloudStatus?.email || fullName || 'Verified Google Account';
       }
+      const parts = (fullName || latestCloudStatus?.email || 'T').split(/[\s.@_-]+/).filter(Boolean);
+      userInitials =
+        parts.length >= 2
+          ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+          : (parts[0]?.slice(0, 2) || 'T').toUpperCase();
       if (welcomeAvatar) {
-        const parts = (fullName || latestCloudStatus?.email || 'T').split(/[\s.@_-]+/).filter(Boolean);
-        welcomeAvatar.textContent =
-          parts.length >= 2
-            ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
-            : (parts[0]?.slice(0, 2) || 'T').toUpperCase();
+        welcomeAvatar.textContent = userInitials;
       }
-    } else if (signedText) {
-      signedText.textContent = '';
+      if (headerAvatarMedia) {
+        const photoUrl = latestCloudStatus?.photoURL || '';
+        const isSafePhoto = /^https:\/\//i.test(photoUrl) && (typeof navigator === 'undefined' || navigator.onLine !== false);
+        const curSrc = headerAvatarMedia.getAttribute('data-photo-url') || '';
+        if (isSafePhoto) {
+          if (curSrc !== photoUrl) {
+            headerAvatarMedia.setAttribute('data-photo-url', photoUrl);
+            headerAvatarMedia.innerHTML = '';
+            const img = document.createElement('img');
+            img.src = photoUrl;
+            img.alt = '';
+            img.referrerPolicy = 'no-referrer';
+            img.addEventListener('error', () => {
+              headerAvatarMedia.setAttribute('data-photo-url', 'fallback');
+              headerAvatarMedia.textContent = userInitials;
+            });
+            headerAvatarMedia.appendChild(img);
+          }
+        } else if (curSrc !== `initials:${userInitials}`) {
+          headerAvatarMedia.setAttribute('data-photo-url', `initials:${userInitials}`);
+          headerAvatarMedia.textContent = userInitials;
+        }
+      }
+    } else {
+      if (signedText) signedText.textContent = '';
+      if (headerAvatarMedia && headerAvatarMedia.getAttribute('data-photo-url') !== 'signed_out') {
+        headerAvatarMedia.setAttribute('data-photo-url', 'signed_out');
+        headerAvatarMedia.innerHTML =
+          '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>' +
+            '<circle cx="12" cy="7" r="4"></circle>' +
+          '</svg>';
+      }
     }
 
     const welcomeTripsSec = document.getElementById('welcome-trips-section');
@@ -1265,6 +1301,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
     const pendingConflictCount =
       isSignedIn && latestCloudStatus?.isOwner ? latestCloudStatus.pendingChangeRequestCount || 0 : 0;
+    if (headerAvatarDot) {
+      headerAvatarDot.classList.toggle('is-hidden', !(isSignedIn && (pendingIncoming.length > 0 || pendingConflictCount > 0)));
+    }
     const conflictsBanner = document.getElementById('global-conflicts-banner');
     const conflictsBannerText = document.getElementById('global-conflicts-banner-text');
     if (conflictsBanner && conflictsBannerText) {
@@ -1308,6 +1347,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (groupPanelOpenWithoutTrip) {
         if (emptyEl) emptyEl.classList.add('is-hidden');
         if (tabsEl) tabsEl.classList.add('is-hidden');
+        if (mobileDock) mobileDock.classList.add('is-hidden');
         if (mobileNav) mobileNav.classList.add('is-hidden');
         if (mainEl) mainEl.classList.remove('is-hidden');
         document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
@@ -1317,6 +1357,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         if (emptyEl) emptyEl.classList.remove('is-hidden');
         if (tabsEl) tabsEl.classList.add('is-hidden');
         if (mainEl) mainEl.classList.add('is-hidden');
+        if (mobileDock) mobileDock.classList.add('is-hidden');
         if (mobileNav) mobileNav.classList.add('is-hidden');
       }
       renderHeaderWeather();
@@ -1330,7 +1371,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (emptyEl) emptyEl.classList.add('is-hidden');
     if (tabsEl) tabsEl.classList.remove('is-hidden');
     if (mainEl) mainEl.classList.remove('is-hidden');
+    if (mobileDock) mobileDock.classList.remove('is-hidden');
     if (mobileNav) mobileNav.classList.remove('is-hidden');
+    syncMobileFab((progress?.activeTab || 'itinerary') as 'itinerary' | 'logistics' | 'budget' | 'group');
 
     if (countdownEl && isValidIsoDate(activeTrip.startDate)) {
       const today = new Date();
@@ -1347,6 +1390,20 @@ import { TripWizardController } from './ui/tripWizard.ts';
   }
 
   /* ---------- Tab Switching ---------- */
+  function syncMobileFab(tab: 'itinerary' | 'logistics' | 'budget' | 'group'): void {
+    const fab = document.getElementById('mobile-fab-btn');
+    if (!fab) return;
+    const meta: Record<'itinerary' | 'logistics' | 'budget' | 'group', string> = {
+      itinerary: 'Add stop',
+      logistics: 'Add or edit booking',
+      budget: 'Log expense',
+      group: 'Invite member',
+    };
+    const label = meta[tab];
+    fab.setAttribute('aria-label', label);
+    fab.setAttribute('title', label);
+  }
+
   function switchTab(tab: 'itinerary' | 'logistics' | 'budget' | 'group'): void {
     if (!progress) {
       if (tab === 'group') {
@@ -1380,6 +1437,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         void refreshQrDisplay();
       });
     }
+    syncMobileFab(tab);
     syncTablistRoving(document.getElementById('main-tabs-nav'));
     syncTablistRoving(document.getElementById('mobile-bottom-nav'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3540,6 +3598,25 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const searchEl = document.getElementById('itinerary-search-input') as HTMLInputElement | null;
       if (searchEl) searchEl.value = '';
       renderItinerary();
+      return;
+    }
+    if (action === 'mobile-fab' && activeTrip) {
+      const tab = progress?.activeTab || 'itinerary';
+      if (tab === 'itinerary') {
+        stopEditorView.openNew(Number(progress?.activeDay) || 1);
+      } else if (tab === 'logistics') {
+        void ensureCloudSync();
+        wizard.openAdapt(activeTrip);
+      } else if (tab === 'budget') {
+        balancesView.openExpenseEditor();
+      } else if (tab === 'group') {
+        openGroupTab('members');
+        const input = document.getElementById('cloud-invite-email-input') as HTMLInputElement | null;
+        if (input) {
+          input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          window.setTimeout(() => input.focus(), 180);
+        }
+      }
       return;
     }
     if (action === 'switch-tab') {
