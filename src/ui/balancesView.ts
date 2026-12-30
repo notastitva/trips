@@ -207,7 +207,7 @@ export class BalancesViewController {
 
     if (!allExpenses.length) {
       root.innerHTML =
-        '<p class="wallet-summary-empty m-0">No expenses logged yet. Use Quick Add above or tap + Log Expense to split with your group.</p>';
+        '<p class="wallet-summary-empty m-0">No expenses logged yet. Use Quick Add above or tap <strong>+</strong> to split with your group.</p>';
       return;
     }
 

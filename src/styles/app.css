@@ -7604,6 +7604,26 @@ html[data-theme="dark"] .welcome-hero {
   flex: 0 1 128px;
 }
 
+@media (max-width: 560px) {
+  .cloud-invite-form {
+    gap: 8px;
+  }
+
+  .cloud-invite-form .text-input {
+    flex: 1 1 100%;
+  }
+
+  .cloud-invite-form .invite-label-input {
+    flex: 1 1 0;
+  }
+
+  .cloud-invite-form .btn {
+    flex: 0 0 auto;
+    min-height: 42px;
+    padding-inline: 16px;
+  }
+}
+
 .cloud-invite-error {
   margin: 6px 0 0;
   font-size: 12.5px;
@@ -8123,6 +8143,18 @@ html[data-theme="dark"] .invite-status-pill.is-pending {
   margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .day-card-head {
+    display: block;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+  }
+
+  .day-card-head > div {
+    width: 100%;
+  }
 }
 
 .day-region-tag {
@@ -11896,6 +11928,21 @@ html[data-theme="dark"] .welcome-float-chip {
 .budget-hero-actions .btn {
   width: 100%;
   justify-content: center;
+}
+
+@media (max-width: 768px) {
+  .budget-hero-actions {
+    display: flex;
+    justify-content: center;
+    max-width: none;
+    margin-top: 4px;
+  }
+
+  .budget-hero-actions .btn {
+    width: auto;
+    min-width: 132px;
+    padding-inline: 18px;
+  }
 }
 
 .budget-subtab-panel {

@@ -1973,7 +1973,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       if (!sorted.length) {
         cardList.innerHTML =
           '<div class="booking-empty-state">' +
-            '<p class="wallet-summary-empty m-0">No bookings added yet. Add flights, trains, stays, or permits to build your ticket pass view.</p>' +
+            '<p class="wallet-summary-empty m-0">No bookings added yet. Tap <strong>+</strong> to add flights, trains, stays, or permits.</p>' +
             '<button type="button" class="btn btn-sm btn-teal mt-xs no-print hide-mobile-fab-dup" data-app-action="adapt-trip">+ Add Booking</button>' +
           '</div>';
       } else {
