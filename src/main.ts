@@ -1507,6 +1507,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
         if (tabsEl) tabsEl.classList.add('is-hidden');
         if (mobileDock) mobileDock.classList.add('is-hidden');
         if (homeDock) homeDock.classList.add('is-hidden');
+        homeDockWasVisible = false;
+        tripDockWasVisible = false;
         if (mobileNav) mobileNav.classList.add('is-hidden');
         if (mainEl) mainEl.classList.remove('is-hidden');
         document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
@@ -1518,6 +1520,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
         if (mainEl) mainEl.classList.add('is-hidden');
         if (mobileDock) mobileDock.classList.add('is-hidden');
         if (homeDock) homeDock.classList.toggle('is-hidden', !isSignedIn);
+        if (isSignedIn && !homeDockWasVisible) {
+          pulseExpandFab('welcome-home-fab-btn');
+        }
+        homeDockWasVisible = isSignedIn;
+        tripDockWasVisible = false;
         if (mobileNav) mobileNav.classList.add('is-hidden');
       }
       renderHeaderWeather();
@@ -1533,8 +1540,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (mainEl) mainEl.classList.remove('is-hidden');
     if (mobileDock) mobileDock.classList.remove('is-hidden');
     if (homeDock) homeDock.classList.add('is-hidden');
+    homeDockWasVisible = false;
     if (mobileNav) mobileNav.classList.remove('is-hidden');
-    syncMobileFab((progress?.activeTab || 'itinerary') as 'itinerary' | 'logistics' | 'budget' | 'group');
+    const shouldExpandTripFab = !tripDockWasVisible;
+    tripDockWasVisible = true;
+    syncMobileFab((progress?.activeTab || 'itinerary') as 'itinerary' | 'logistics' | 'budget' | 'group', {
+      expand: shouldExpandTripFab,
+    });
 
     if (countdownEl && isValidIsoDate(activeTrip.startDate)) {
       const today = new Date();
@@ -1551,18 +1563,71 @@ import { TripWizardController } from './ui/tripWizard.ts';
   }
 
   /* ---------- Tab Switching ---------- */
-  function syncMobileFab(tab: 'itinerary' | 'logistics' | 'budget' | 'group'): void {
-    const fab = document.getElementById('mobile-fab-btn');
+  let mobileFabCollapseTimer: number | null = null;
+  let homeFabCollapseTimer: number | null = null;
+  let lastMobileFabTab = '';
+  let homeDockWasVisible = false;
+  let tripDockWasVisible = false;
+
+  function collapseMobileFab(id: 'mobile-fab-btn' | 'welcome-home-fab-btn'): void {
+    document.getElementById(id)?.classList.remove('is-expanded');
+    if (id === 'mobile-fab-btn' && mobileFabCollapseTimer !== null) {
+      window.clearTimeout(mobileFabCollapseTimer);
+      mobileFabCollapseTimer = null;
+    }
+    if (id === 'welcome-home-fab-btn' && homeFabCollapseTimer !== null) {
+      window.clearTimeout(homeFabCollapseTimer);
+      homeFabCollapseTimer = null;
+    }
+  }
+
+  function pulseExpandFab(id: 'mobile-fab-btn' | 'welcome-home-fab-btn', durationMs = 2200): void {
+    const fab = document.getElementById(id);
     if (!fab) return;
-    const meta: Record<'itinerary' | 'logistics' | 'budget' | 'group', string> = {
-      itinerary: 'Add stop',
-      logistics: 'Add or edit booking',
-      budget: 'Log expense',
-      group: 'Invite member',
+    collapseMobileFab(id);
+    window.requestAnimationFrame(() => {
+      fab.classList.add('is-expanded');
+      const timer = window.setTimeout(() => {
+        fab.classList.remove('is-expanded');
+        if (id === 'mobile-fab-btn') mobileFabCollapseTimer = null;
+        else homeFabCollapseTimer = null;
+      }, durationMs);
+      if (id === 'mobile-fab-btn') mobileFabCollapseTimer = timer;
+      else homeFabCollapseTimer = timer;
+    });
+  }
+
+  function syncMobileFab(
+    tab: 'itinerary' | 'logistics' | 'budget' | 'group',
+    opts?: { expand?: boolean }
+  ): void {
+    const fab = document.getElementById('mobile-fab-btn');
+    const labelEl = document.getElementById('mobile-fab-label');
+    if (!fab) return;
+    const meta: Record<'itinerary' | 'logistics' | 'budget' | 'group', { aria: string; short: string }> = {
+      itinerary: { aria: 'Add stop', short: 'Stop' },
+      logistics: { aria: 'Add or edit booking', short: 'Booking' },
+      budget: { aria: 'Log expense', short: 'Expense' },
+      group: { aria: 'Invite member', short: 'Invite' },
     };
-    const label = meta[tab];
-    fab.setAttribute('aria-label', label);
-    fab.setAttribute('title', label);
+    const info = meta[tab];
+    fab.setAttribute('aria-label', info.aria);
+    fab.setAttribute('title', info.aria);
+    if (labelEl) labelEl.textContent = info.short;
+
+    const isTabEmpty = Boolean(
+      activeTrip &&
+        ((tab === 'itinerary' && getStopsForDay(Number(progress?.activeDay) || 1).length === 0) ||
+          (tab === 'logistics' && activeTrip.bookings.length === 0) ||
+          (tab === 'budget' && Object.keys(expensesMap).length === 0))
+    );
+    fab.classList.toggle('is-nudge', isTabEmpty);
+
+    const shouldExpand = Boolean(opts?.expand || (lastMobileFabTab && lastMobileFabTab !== tab));
+    lastMobileFabTab = tab;
+    if (shouldExpand) {
+      pulseExpandFab('mobile-fab-btn');
+    }
   }
 
   function switchTab(tab: 'itinerary' | 'logistics' | 'budget' | 'group'): void {
@@ -1598,7 +1663,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         void refreshQrDisplay();
       });
     }
-    syncMobileFab(tab);
+    syncMobileFab(tab, { expand: true });
     syncTablistRoving(document.getElementById('main-tabs-nav'));
     syncTablistRoving(document.getElementById('mobile-bottom-nav'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1769,9 +1834,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
               '</div>' +
               `<h2 class="day-card-title">${escapeHtml(d.title)}</h2>` +
             '</div>' +
-            `<button type="button" class="btn btn-sm no-print" data-app-action="toggle-add-stop" data-day="${d.day}">+ Stop</button>` +
+            `<button type="button" class="btn btn-sm no-print hide-mobile-fab-dup" data-app-action="toggle-add-stop" data-day="${d.day}">+ Stop</button>` +
           '</div>' +
-          `<div class="stops-flow">${allRowsHtml || '<p class="map-list-empty">No stops planned for this day yet. Tap <strong>+ Stop</strong> to add one.</p>'}</div>` +
+          `<div class="stops-flow">${allRowsHtml || '<p class="map-list-empty">No stops planned for this day yet. Tap <strong>+</strong> to add one.</p>'}</div>` +
           navFooterHtml +
         '</article>';
     }
@@ -1909,7 +1974,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         cardList.innerHTML =
           '<div class="booking-empty-state">' +
             '<p class="wallet-summary-empty m-0">No bookings added yet. Add flights, trains, stays, or permits to build your ticket pass view.</p>' +
-            '<button type="button" class="btn btn-sm btn-teal mt-xs no-print" data-app-action="adapt-trip">+ Add Booking</button>' +
+            '<button type="button" class="btn btn-sm btn-teal mt-xs no-print hide-mobile-fab-dup" data-app-action="adapt-trip">+ Add Booking</button>' +
           '</div>';
       } else {
         cardList.innerHTML = sorted
@@ -3574,6 +3639,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'open-wizard') {
+      collapseMobileFab('welcome-home-fab-btn');
       closeToolsMenu();
       closeManagedModal(document.getElementById('trip-switcher-modal'));
       void ensureCloudSync();
@@ -3767,6 +3833,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'mobile-fab' && activeTrip) {
+      collapseMobileFab('mobile-fab-btn');
       const tab = progress?.activeTab || 'itinerary';
       if (tab === 'itinerary') {
         stopEditorView.openNew(Number(progress?.activeDay) || 1);

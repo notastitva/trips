@@ -4484,12 +4484,15 @@ html[data-theme="dark"] .tools-popover {
     white-space: nowrap;
   }
 
+  .hide-mobile-fab-dup {
+    display: none !important;
+  }
+
   .mobile-fab-btn {
-    width: 54px;
     height: 54px;
     min-width: 54px;
     min-height: 54px;
-    padding: 0;
+    padding: 0 17px;
     border-radius: 999px;
     border: 0;
     background: var(--teal);
@@ -4501,7 +4504,46 @@ html[data-theme="dark"] .tools-popover {
     pointer-events: auto;
     cursor: pointer;
     box-shadow: 0 8px 24px rgba(13, 148, 136, 0.28), 0 2px 6px rgba(28, 25, 23, 0.14);
-    transition: transform 0.14s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    transition:
+      padding 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.14s ease,
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .mobile-fab-btn svg {
+    flex-shrink: 0;
+  }
+
+  .mobile-fab-label {
+    display: inline-block;
+    max-width: 0;
+    opacity: 0;
+    margin-left: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    transition:
+      max-width 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.2s ease,
+      margin-left 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mobile-fab-btn.is-expanded {
+    padding: 0 16px 0 14px;
+  }
+
+  .mobile-fab-btn.is-expanded .mobile-fab-label {
+    max-width: 88px;
+    opacity: 1;
+    margin-left: 6px;
+  }
+
+  .mobile-fab-btn.is-nudge {
+    animation: fab-focus-pulse 1.8s ease-out 2;
   }
 
   .mobile-fab-btn:hover {
@@ -4530,10 +4572,22 @@ html[data-theme="dark"] .tools-popover {
   }
 
   .mobile-fab-btn {
-    width: 50px;
     height: 50px;
     min-width: 50px;
     min-height: 50px;
+    padding: 0 15px;
+  }
+
+  .mobile-fab-btn.is-expanded {
+    padding: 0 12px 0 10px;
+  }
+
+  .mobile-fab-label {
+    font-size: 12px;
+  }
+
+  .mobile-fab-btn.is-expanded .mobile-fab-label {
+    margin-left: 5px;
   }
 }
 
@@ -4542,7 +4596,7 @@ html[data-theme="dark"] .tools-popover {
     box-shadow: 0 0 0 0 rgba(13, 148, 136, 0.42);
   }
   70% {
-    box-shadow: 0 0 0 8px rgba(13, 148, 136, 0);
+    box-shadow: 0 0 0 9px rgba(13, 148, 136, 0);
   }
   100% {
     box-shadow: 0 0 0 0 rgba(13, 148, 136, 0);
@@ -4552,6 +4606,14 @@ html[data-theme="dark"] .tools-popover {
 .is-fab-focused {
   border-radius: var(--radius-md);
   animation: fab-focus-pulse 0.9s ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-fab-btn,
+  .mobile-fab-label {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 /* Desktop-hidden sheet grab handles & mobile-only FAB */

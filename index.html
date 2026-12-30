@@ -789,7 +789,7 @@
             </div>
           </div>
           <div class="budget-hero-actions no-print">
-            <button type="button" class="btn btn-sm btn-primary" data-app-action="open-expense-modal">+ Log Expense</button>
+            <button type="button" class="btn btn-sm btn-primary hide-mobile-fab-dup" data-app-action="open-expense-modal">+ Log Expense</button>
             <button type="button" class="btn btn-sm" data-app-action="toggle-edit-cap">Edit Cap</button>
           </div>
           <div class="cap-edit-drawer collapsible-grid no-print" id="cap-edit-drawer" aria-hidden="true">
@@ -1113,10 +1113,11 @@
       </button>
     </nav>
     <button type="button" class="mobile-fab-btn" id="mobile-fab-btn" data-app-action="mobile-fab" aria-label="Add stop" title="Add stop">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <line x1="12" y1="5" x2="12" y2="19"></line>
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>
+      <span class="mobile-fab-label" id="mobile-fab-label" aria-hidden="true">Stop</span>
     </button>
   </div>
 
@@ -1148,10 +1149,11 @@
       </button>
     </nav>
     <button type="button" class="mobile-fab-btn" id="welcome-home-fab-btn" data-app-action="open-wizard" aria-label="Plan new trip" title="Plan new trip">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <line x1="12" y1="5" x2="12" y2="19"></line>
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>
+      <span class="mobile-fab-label" id="welcome-home-fab-label" aria-hidden="true">Trip</span>
     </button>
   </div>
 
