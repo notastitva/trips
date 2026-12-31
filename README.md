@@ -66,6 +66,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Optional | Enables ticket/permit scanning, receipt parsing, text-to-trip AI extraction, and AI itinerary generation via `POST /api/ai` |
 | `GEMINI_MODEL` | Optional | Overrides the default Gemini model (`gemini-4-hydrogen`) |
+| `GEMINI_USER_AGENT` | Optional | Adds a custom User-Agent value when calling the Gemini API |
 | `BREVO_API_KEY` | Optional | Enables automated invite emails via Brevo free tier (`POST /api/invite-email`; falls back to `mailto:` + Copy Link when unset) |
 | `INVITE_FROM_EMAIL` | Optional | Verified sender email address in Brevo (required when `BREVO_API_KEY` is set) |
 | `INVITE_FROM_NAME` | Optional | Sender display name for invite emails (default: `Trip Pocket Guide`) |
@@ -73,7 +74,10 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `ALLOWED_ORIGINS` | Optional (recommended in prod) | Comma-separated exact `Origin` allowlist enforced on `POST /api/ai`, `POST /api/invite-email`, and app reports to `POST /api/report` |
 | `VITE_SAME_ORIGIN_AUTH` | Optional | Set to `true` **after** adding `https://<your-domain>/__/auth/handler` to Google Cloud OAuth Authorized Redirect URIs to enable first-party same-origin `signInWithRedirect` via the `vercel.json` `/__/auth/` proxy |
 | `MAPPLS_API_KEY` | Optional | Enables online-only **Mappls (MapmyIndia) Autosuggest** place autocomplete via `POST /api/places` (free signup, no credit card; venue timings remain manual) |
-| `APP_URL` | Optional | Public URL where the app is hosted |
+| `FIREBASE_PROJECT_ID` / `VITE_FIREBASE_PROJECT_ID` | Optional | Overrides the Firebase project ID used by server endpoints (defaults to `delta-manifest-dv85f`) |
+| `FIREBASE_DATABASE_ID` / `VITE_FIREBASE_DATABASE_ID` | Optional | Overrides the named Firestore database ID used by server endpoints (defaults to `trip-pocket-guide-db`) |
+| `PORT` | Optional | Local Express port (defaults to `3000`) |
+| `DISABLE_HMR` | Optional | Set to `true` to disable Vite hot-module reload |
 
 ## Scripts
 
@@ -84,7 +88,7 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
 | `npm run lint:types` | TypeScript typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 139 unit tests (`tests/*.test.ts`, including `stopSchedule`, `placesApi`, `sheetSwipe`, `deviceSession`, `activityLog`, `itineraryView`, `spendChart`, `syncMerge`, `syncOutbox`, `accountIsolation`, `inviteEmail`, `firestoreSubcollections`, `authHelpers`, `invites`, `splits`, `telemetry`, `textItineraryParser`, and `wizardValidation`) |
+| `npm test` | Run 143 unit tests across 31 suites (`tests/*.test.ts`) |
 | `npm run test:rules` | Run 16 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout
@@ -109,6 +113,7 @@ api/
   ai.ts                  # Hardened POST /api/ai handler (5 allowed modes incl. text_to_trip, structured logs, metrics)
   health.ts              # Minimal { ok, aiConfigured } health probe
   invite-email.ts        # Hardened POST /api/invite-email Brevo sender (RS256 token check, origin allowlist, PII-free logs)
+  places.ts              # Authenticated Mappls Autosuggest proxy
   report.ts              # Hardened POST /api/report receiver for PII-scrubbed client errors & CSP violation reports
 src/
   firebaseCloud.ts       # Lazy-loaded Google Auth, invite/inbox sync, outbox, 3-way merge, changeRequests & tombstones
@@ -141,6 +146,24 @@ tests/                   # Unit tests (AI guards, auth helpers, core, features, 
 SECURITY.md              # Full security architecture, threat model & reporting policy
 security_spec.md         # Compact security invariants reference
 ```
+
+## API Endpoints
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/api/health` | `GET` | Reports service availability and whether Gemini is configured without exposing secrets |
+| `/api/ai` | `POST` | Runs allowlisted Gemini extraction/planning modes with size, origin, and rate limits |
+| `/api/places` | `POST` | Returns authenticated Mappls place suggestions when Mappls is configured |
+| `/api/invite-email` | `POST` | Sends verified-owner Brevo invite emails and falls back to local sharing when unconfigured |
+| `/api/report` | `POST` | Receives PII-scrubbed client and CSP reports with size, origin, and rate limits |
+
+## Troubleshooting
+
+- **Google sign-in is blocked:** confirm the Firebase project's authorized domains and browser API-key HTTP referrer restrictions include the local and deployed origins.
+- **Redirect sign-in does not resume:** add `https://<your-domain>/__/auth/handler` as an OAuth redirect URI, set `VITE_SAME_ORIGIN_AUTH=true`, and redeploy.
+- **Invite email is not sent:** configure `BREVO_API_KEY`, `INVITE_FROM_EMAIL`, and `ALLOWED_APP_ORIGINS` or `ALLOWED_ORIGINS`; a missing Brevo configuration intentionally falls back to `mailto:` and copy-link sharing.
+- **Place search is unavailable:** set `MAPPLS_API_KEY`. Without it, the endpoint returns `configured: false` and the UI remains available for manual locations.
+- **Tests or lint fail after a clean checkout:** run `npm ci`, use Node 22.x, then run `npm run lint`, `npm test`, `npm run test:rules`, and `npm run build`.
 
 ## License
 

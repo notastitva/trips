@@ -130,10 +130,10 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 ## 6. Independent Audit Status & Known Trade-Offs
 
 - **Latest Independent Audit:** `firebase-rules-auditor` scored **`4/5`** (zero Critical, Major, or Moderate findings; deployed live to `cloud.firestore/trip-pocket-guide-db` as ruleset `c1b5dc88-c4e1-49ce-ac97-92461940801e`).
-- **Hardening Highlights Verified Live:** Safe `.get()` token checks on `email_verified`/`email`, trimmed non-blank string validators (`isBoundedStr`), unique `tripIds`/`memberUids`, exact 3/4/6/8-digit hex `memberProfiles.color`, ISO-date & digits-only `defaultCashBuffer`/`cashBuffer` regexes, atomic `createTripSpace()` creator-init batch via `existsAfter`/`getAfter`, post-removal invite receipt cutoffs (both email & phone invites), immutable `kind` on `planEntries`/`progressFlags`, `updatedAt >= createdAt` on `meta/plan` and `expenses`, bounded listener `limit()` caps, and cold-cache `getDoc` guards on `pushPlan`/`pushExpense`/`pushSettlement`/`createEmailInvite`.
+- **Hardening Highlights Verified Live:** Safe `.get()` token checks on `email_verified`/`email`, trimmed non-blank string validators (`isBoundedStr`), unique `tripIds`/`memberUids`, exact 3/4/6/8-digit hex `memberProfiles.color`, ISO-date & digits-only `defaultCashBuffer`/`cashBuffer` regexes, atomic `createTripSpace()` creator-init batch via `existsAfter`/`getAfter`, post-removal invite receipt cutoffs for email invitations, immutable `kind` on `planEntries`/`progressFlags`, `updatedAt >= createdAt` on `meta/plan` and `expenses`, bounded listener `limit()` caps, and cold-cache `getDoc` guards on `pushPlan`/`pushExpense`/`pushSettlement`/`createEmailInvite`.
 - **Live Cloud Hardening Applied:** Firebase Authentication authorized domains updated for all `trips` Vercel production domains; Firebase browser API key restricted by HTTP referrer; Vercel `ALLOWED_ORIGINS` set and verified live (`403` on unauthorized/missing origin).
 - **Residual Trade-Offs (Intentional Free-Tier Choices):**
-  - **Contact-number bearer links:** Without paid SMS OTP, a `#invite=` link acts as a single-use bearer capability redeemable by the first verified Google account that opens it before expiry. Owners should not forward links, and can inspect connected members, revoke pending links, or remove anyone anytime.
+  - **Invite links are trip-only capabilities, not secrets:** `?join=` links contain only the trip code. The current security model does not grant access from the link alone; the invitee must redeem an unexpired, owner-issued email invite under the exact verified Google email.
   - **Redirect sign-in invite handoff & storage partitioning:** When users opt into redirect sign-in, pending invite payloads and a `tpg_redirect_in_progress_v1` resume target are stored briefly in `sessionStorage` (10-minute TTL) and cleared immediately upon return, sign-out, or cancellation — never written to `localStorage`. On boot, `GroupCloudSync` awaits `getRedirectResult()` before resolving signed-out state and surfaces an explicit error pointing to popup sign-in if third-party storage partitioning silently drops the session. `vercel.json` transparently proxies `/__/auth/` and `/__/firebase/` (bypassed by `public/sw.js`) so setting `VITE_SAME_ORIGIN_AUTH=true` after adding the OAuth redirect URI enables first-party redirect auth.
   - **Inherent Starter Tier limits (no Cloud Functions):** `planEntries.payloadJson` validates bounds (`2..8000` chars) and outer braces (`^[{].*[}]$`) with full client-side sanitization (no JSON parser in CEL); Firestore rules cannot count total subcollection docs, enforce `sum(payers.amount) == amount`, or run server-side cascading deletes. Moving to a strict **5/5** would require Blaze billing/Cloud Functions plus splitting all 14 `PlanEntryKind` shapes into separate typed subcollections.
   - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended for self-hosted deployments.
@@ -147,9 +147,9 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **Automated Verification:**
 
 ```bash
-npm test              # 79 unit tests (firestoreSubcollections, authHelpers, invites, telemetry, crypto, schema, vault, splits, planner, text parser, wizard validation, API guards)
+npm test              # 143 unit tests across 31 suites
 npm run lint          # tsc --noEmit + eslint firestore.rules
-npm run test:rules    # 10 static Firestore security rules invariant tests
+npm run test:rules    # 16 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest
 ```
 
