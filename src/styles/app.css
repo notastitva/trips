@@ -12761,4 +12761,63 @@ html[data-theme="dark"] .tools-popover::after {
   }
 }
 
+/* ---------- Print / PDF Report Scope ---------- */
+@media print {
+  /* Dark theme must not paint the page margins black */
+  html,
+  html[data-theme="dark"] {
+    background: #ffffff !important;
+    color-scheme: light !important;
+  }
 
+  /* Beats the generic `.tab-panel { display: block !important }` print rule */
+  #main-content .no-print,
+  #main-content .btn {
+    display: none !important;
+  }
+
+  /* Bookings always print, whichever Bookings sub-tab was last open */
+  #main-content #bookings-subtab-passes {
+    display: block !important;
+  }
+
+  /* Long lists flow across pages instead of jumping to a new one */
+  #bookings-subtab-passes > .section-card,
+  #budget-subtab-expenses > .section-card {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .expense-feed-row {
+    break-inside: avoid;
+  }
+
+  .expense-feed-title,
+  .expense-feed-meta,
+  .expense-feed-note {
+    display: block;
+  }
+
+  .stop-detail-body {
+    padding: 6px 12px 8px;
+    gap: 4px;
+  }
+
+  .stop-detail-desc,
+  .stop-detail-highlights {
+    font-size: 9.5pt;
+  }
+
+  /* Cheat sheet: start on page 1 and stay compact */
+  body.print-cheatsheet-mode #panel-logistics {
+    break-before: auto;
+    page-break-before: auto;
+  }
+
+  body.print-cheatsheet-mode .booking-card-list,
+  body.print-cheatsheet-mode .wallet-summary-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+}

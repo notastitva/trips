@@ -22,6 +22,33 @@ export interface CarryOverStopItem {
   label: string;
 }
 
+export interface ItineraryViewState {
+  activeDay: number;
+  showAllDays: boolean;
+  activeFilter: string;
+  query: string;
+}
+
+/**
+ * Resolves which days and stop filters the itinerary should render.
+ * Printing always covers the full plan, regardless of the day, search, or vibe filter on screen.
+ */
+export function resolveItineraryView(
+  days: TripDay[],
+  view: ItineraryViewState,
+  isPrinting = false
+): { days: TripDay[]; activeFilter: string; query: string; singleView: boolean } {
+  if (isPrinting) return { days, activeFilter: 'all', query: '', singleView: false };
+  const query = view.query.trim().toLowerCase();
+  const showAll = view.showAllDays || Boolean(query);
+  return {
+    days: showAll ? days : days.filter((d) => d.day === view.activeDay),
+    activeFilter: view.activeFilter,
+    query,
+    singleView: !showAll,
+  };
+}
+
 /**
  * Sorts a day's stops purely chronologically by start time (12:00 AM -> 11:59 PM),
  * preserving original order for ties, and placing `Flexible` stops at the bottom.

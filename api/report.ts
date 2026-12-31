@@ -3,6 +3,7 @@ import { getHeaderIp, isOriginAllowed } from './ai.ts';
 import { scrubSensitiveText, scrubSourceLocation } from '../src/shared/telemetry.ts';
 
 const MAX_REPORT_BODY_BYTES = 16 * 1024;
+const MAX_CSP_REPORTS_PER_BATCH = 20;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 30;
 const ALLOWED_REPORT_KINDS = new Set([
@@ -40,6 +41,8 @@ export interface ReportHandlerResult {
   status: number;
   body: Record<string, unknown> | null;
   logEntry?: Record<string, unknown>;
+  /** Every entry to log when a browser batches several CSP reports into one request. */
+  logEntries?: Record<string, unknown>[];
 }
 
 interface VercelLikeRequest {
@@ -81,9 +84,12 @@ export function handleReportRequest(
 
   // 1. Browser CSP violation reports (legacy report-uri & Reporting API array)
   if (Array.isArray(payload)) {
-    const first = payload[0] as { type?: unknown; body?: Record<string, unknown> } | undefined;
-    if (first && first.type === 'csp-violation' && first.body && typeof first.body === 'object') {
-      const b = first.body;
+    // Browsers batch reports, and can mix CSP violations with other types (deprecation, intervention…)
+    const logEntries: Record<string, unknown>[] = [];
+    for (const item of payload as Array<{ type?: unknown; body?: Record<string, unknown> } | null>) {
+      if (logEntries.length >= MAX_CSP_REPORTS_PER_BATCH) break;
+      if (!item || item.type !== 'csp-violation' || !item.body || typeof item.body !== 'object') continue;
+      const b = item.body;
       const logEntry = {
         ts: new Date().toISOString(),
         level: 'warn',
@@ -96,7 +102,10 @@ export function handleReportRequest(
       metric('csp.violation', 1, {
         directive: String(logEntry.directive || 'unknown').slice(0, 40),
       });
-      return { status: 204, body: null, logEntry };
+      logEntries.push(logEntry);
+    }
+    if (logEntries.length) {
+      return { status: 204, body: null, logEntry: logEntries[0], logEntries };
     }
     return { status: 400, body: { error: 'Unsupported report array.' } };
   }
@@ -243,8 +252,8 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     }
 
     const result = handleReportRequest(body, req.headers);
-    if (result.logEntry) {
-      console.log(JSON.stringify(result.logEntry));
+    for (const entry of result.logEntries ?? (result.logEntry ? [result.logEntry] : [])) {
+      console.log(JSON.stringify(entry));
     }
     const endFn = res.end;
     if (result.status === 204 && typeof endFn === 'function') {

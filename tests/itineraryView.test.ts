@@ -6,6 +6,7 @@ import {
   getCarryOverStopsForDay,
   getLegTransitionLabel,
   groupStopsBySlot,
+  resolveItineraryView,
   sortStopsChronologically,
 } from '../src/shared/itineraryView.ts';
 import type { TripDay, TripLeg, TripStop } from '../src/shared/tripModel.ts';
@@ -112,5 +113,20 @@ describe('itineraryView helpers (Phase 2 timeline)', () => {
     assert.deepEqual(computeDayCompletion(4, 2), { pct: 50, isComplete: false });
     assert.deepEqual(computeDayCompletion(4, 4), { pct: 100, isComplete: true });
     assert.deepEqual(computeDayCompletion(3, 5), { pct: 100, isComplete: true });
+  });
+
+  it('prints every day unfiltered regardless of the on-screen day, search, or filter', () => {
+    const days = [1, 2, 3].map((day) => ({ day }) as TripDay);
+    const view = { activeDay: 2, showAllDays: false, activeFilter: 'food', query: '' };
+    const screen = resolveItineraryView(days, view);
+    assert.deepEqual(screen.days.map((d) => d.day), [2]);
+    assert.equal(screen.singleView, true);
+    assert.equal(screen.activeFilter, 'food');
+    assert.equal(resolveItineraryView(days, { ...view, query: ' Fort ' }).query, 'fort');
+
+    const print = resolveItineraryView(days, { ...view, query: 'fort' }, true);
+    assert.deepEqual(print.days.map((d) => d.day), [1, 2, 3]);
+    assert.equal(print.activeFilter, 'all');
+    assert.equal(print.query, '');
   });
 });
