@@ -25,6 +25,7 @@ import {
   formatStopCostDisplay,
   getCarryOverStopsForDay,
   getLegTransitionLabel,
+  resolveItineraryView,
   sortStopsChronologically,
 } from './shared/itineraryView.ts';
 import { formatTimeRangeDisplay } from './shared/stopSchedule.ts';
@@ -161,6 +162,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let activeChecklistPhase: 'pre' | 'mid' | 'end' = 'pre';
   let searchQuery = '';
   let mapViewActive = false;
+  let isPrintLayout = false;
   let currentMapScope = 'all';
   let activePdfBlobUrl: string | null = null;
   let openStopIds = new Set<string>();
@@ -594,7 +596,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     getExpenses: () => Object.values(expensesMap),
     getSettlements: () => Object.values(settlementsMap),
     getDefaultPayerId,
-    getExpenseFilter: () => expenseListFilter,
+    getExpenseFilter: () => (isPrintLayout ? 'all' : expenseListFilter),
     getActiveDay: () => Number(progress?.activeDay) || 1,
     getStopsForDay: (day: number) => getStopsForDay(day),
     getMemberName: getMemberNameByUid,
@@ -1748,13 +1750,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
 
     if (!daysRoot) return;
-    const q = searchQuery.trim().toLowerCase();
-    const visibleDays = progress.showAllDays || q
-      ? activeTrip.days
-      : activeTrip.days.filter((d) => d.day === progress!.activeDay);
-
+    const view = resolveItineraryView(
+      activeTrip.days,
+      {
+        activeDay: progress.activeDay,
+        showAllDays: progress.showAllDays,
+        activeFilter: progress.activeFilter,
+        query: searchQuery,
+      },
+      isPrintLayout
+    );
+    const { days: visibleDays, activeFilter, query: q, singleView } = view;
     const allDays = activeTrip.days;
-    const singleView = !progress.showAllDays && !q;
 
     let html = '';
     for (const d of visibleDays) {
@@ -1766,8 +1773,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const transitionLabel = getLegTransitionLabel(prevDay, d, activeTrip.legs);
 
       let stops = getStopsForDay(d.day);
-      if (progress.activeFilter !== 'all') {
-        stops = stops.filter((s) => (s.tags || []).includes(progress!.activeFilter));
+      if (activeFilter !== 'all') {
+        stops = stops.filter((s) => (s.tags || []).includes(activeFilter));
       }
       if (q) {
         stops = stops.filter((s) =>
@@ -1776,7 +1783,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
 
       const carryOverItems = getCarryOverStopsForDay(d.day, getStopsForDay).filter(({ stop }) => {
-        if (progress!.activeFilter !== 'all' && !(stop.tags || []).includes(progress!.activeFilter)) return false;
+        if (activeFilter !== 'all' && !(stop.tags || []).includes(activeFilter)) return false;
         if (q) {
           const hay = `${stop.title} ${stop.desc} ${(stop.highlights || []).join(' ')} ${progress!.stopNotes[stop.id] || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -1859,7 +1866,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const expandKey = opts?.expandKey || st.id;
     const checked = Boolean(progress?.checkedStops[st.id]);
     const skipped = Boolean(progress?.skippedStops[st.id]);
-    const expanded = openStopIds.has(expandKey);
+    const expanded = isPrintLayout ? !isCarryOver : openStopIds.has(expandKey);
     const logged = getLoggedSpendForItem(st.id);
     const cost = formatStopCostDisplay(st.est || 0, logged);
     const displayTime = opts?.displayTimeOverride || formatTimeRangeDisplay(st.time);
@@ -1912,9 +1919,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
                   (st.highlights?.length
                     ? `<ul class="stop-detail-highlights">${st.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
                     : '') +
-                  '<div class="stop-note-wrap">' +
-                    `<input type="text" class="text-input stop-note-input" data-stop-note-id="${escapeHtml(st.id)}" value="${escapeHtml(note)}" placeholder="Add a shared note for this stop…" maxlength="300" />` +
-                  '</div>' +
+                  (isPrintLayout
+                    ? note
+                      ? `<p class="stop-detail-desc stop-print-note"><strong>Note:</strong> ${escapeHtml(note)}</p>`
+                      : ''
+                    : '<div class="stop-note-wrap">' +
+                        `<input type="text" class="text-input stop-note-input" data-stop-note-id="${escapeHtml(st.id)}" value="${escapeHtml(note)}" placeholder="Add a shared note for this stop…" maxlength="300" />` +
+                      '</div>') +
                 '</div>' +
                 '<div class="stop-detail-actions no-print">' +
                   '<div class="stop-detail-actions-group">' +
@@ -1934,6 +1945,24 @@ import { TripWizardController } from './ui/tripWizard.ts';
         transitConnector +
       '</div>'
     );
+  }
+
+  /* ---------- Print / Save PDF ---------- */
+  function beginPrintLayout(): void {
+    if (isPrintLayout || !activeTrip || !progress) return;
+    // Commit an in-progress note edit before the itinerary is re-rendered
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    isPrintLayout = true;
+    renderItinerary();
+    balancesView.renderExpensesFeed();
+  }
+
+  function endPrintLayout(): void {
+    document.body.classList.remove('print-keepsake-active', 'print-cheatsheet-mode');
+    if (!isPrintLayout) return;
+    isPrintLayout = false;
+    renderItinerary();
+    if (activeTrip) balancesView.renderExpensesFeed();
   }
 
   function renderRouteDirectory(): void {
@@ -4722,6 +4751,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       document.body.classList.toggle('print-cheatsheet-mode', Boolean(cheat));
       document.body.classList.add('print-keepsake-active');
       closeManagedModal(document.getElementById('print-keepsake-modal'));
+      beginPrintLayout();
       setTimeout(() => window.print(), 80);
       return;
     }
@@ -5131,8 +5161,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
   });
 
-  window.addEventListener('afterprint', () => {
-    document.body.classList.remove('print-keepsake-active', 'print-cheatsheet-mode');
+  // beforeprint also covers Ctrl/Cmd+P and the browser's own Print menu
+  window.addEventListener('beforeprint', beginPrintLayout);
+  window.addEventListener('afterprint', endPrintLayout);
+  // Fallback for mobile browsers that never fire afterprint
+  document.addEventListener('pointerdown', () => {
+    if (isPrintLayout) endPrintLayout();
   });
 
   window.addEventListener('online', () => {

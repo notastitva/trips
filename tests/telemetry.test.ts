@@ -153,6 +153,15 @@ describe('telemetry & /api/report', () => {
     assert.equal(modern.logEntry?.event, 'csp_violation');
   });
 
+  it('records every CSP violation in a mixed Reporting API batch', () => {
+    const csp = (directive: string) => ({ type: 'csp-violation', body: { effectiveDirective: directive } });
+    const res = handleReportRequest([{ type: 'deprecation', body: {} }, null, csp('img-src'), csp('connect-src')]);
+    assert.equal(res.status, 204);
+    assert.deepEqual(res.logEntries?.map((e) => e.directive), ['img-src', 'connect-src']);
+    assert.equal(handleReportRequest(Array.from({ length: 50 }, () => csp('img-src'))).logEntries?.length, 20);
+    assert.equal(handleReportRequest([{ type: 'deprecation', body: {} }]).status, 400);
+  });
+
   it('enforces method, cross-site origin, payload size cap, and rate limit in /api/report handler', async () => {
     const getRes = mockRes();
     await reportHandler({ method: 'GET' }, getRes);
