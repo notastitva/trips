@@ -114,4 +114,44 @@ describe('api/health & api/ai', () => {
     }
     assert.equal(isAiRateLimited(ip), true);
   });
+
+  it('requires a valid Firebase ID token in handler', async () => {
+    const resMissing = mockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.201' },
+        body: { mode: 'expense', note: 'Lunch 500' },
+      },
+      resMissing
+    );
+    assert.equal(resMissing.result.statusCode, 401);
+
+    const resInvalid = mockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.202', authorization: 'Bearer bad' },
+        body: { mode: 'expense', note: 'Lunch 500' },
+      },
+      resInvalid,
+      { verifyIdToken: async () => null }
+    );
+    assert.equal(resInvalid.result.statusCode, 401);
+
+    const prev = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    const resValid = mockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.203', authorization: 'Bearer good' },
+        body: { mode: 'expense', note: 'Lunch 500' },
+      },
+      resValid,
+      { verifyIdToken: async () => ({ uid: 'uid_test_ok' }) }
+    );
+    assert.equal(resValid.result.statusCode, 503);
+    if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
+  });
 });

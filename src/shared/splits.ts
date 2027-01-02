@@ -334,6 +334,34 @@ export function formatBalancesShareText(
   return lines.join('\n');
 }
 
+const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.-]{1,32}$/;
+
+export function isValidUpiId(raw: string): boolean {
+  return UPI_ID_RE.test(String(raw || '').trim());
+}
+
+export function buildUpiPayUrl(params: {
+  upiId: string;
+  payeeName: string;
+  amount: number;
+  note?: string;
+}): string | null {
+  const pa = String(params.upiId || '').trim().toLowerCase();
+  if (!isValidUpiId(pa)) return null;
+  const amount = Math.round(Number(params.amount) * 100) / 100;
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const pn = String(params.payeeName || 'Trip Member').trim().slice(0, 60) || 'Trip Member';
+  const tn = String(params.note || 'Trip settlement').trim().slice(0, 80) || 'Trip settlement';
+  const qs = new URLSearchParams({
+    pa,
+    pn,
+    am: amount.toFixed(amount % 1 === 0 ? 0 : 2),
+    cu: 'INR',
+    tn,
+  });
+  return `upi://pay?${qs.toString()}`;
+}
+
 export interface QuickExpenseParsed {
   title: string;
   amount: number;

@@ -11074,3 +11074,156 @@ html[data-theme="dark"] .theme-icon-sun {
   display: block;
 }
 
+/* ==========================================================================
+   Phase 2: UPI Settle Up & Contextual Helper Box
+   ========================================================================== */
+
+.settle-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settle-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.settle-upi-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--md-surface-container);
+  border: 1px solid var(--border);
+}
+
+.settle-upi-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.helper-box-sheet {
+  max-width: 520px;
+  max-height: min(86dvh, 680px);
+  display: flex;
+  flex-direction: column;
+}
+
+.helper-box-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 4px;
+}
+
+.helper-search-input {
+  width: 100%;
+  min-height: 44px;
+}
+
+.helper-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.helper-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--md-surface-container-low, var(--surface));
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.helper-result-row:hover {
+  background: var(--md-state-hover);
+  border-color: var(--border-strong);
+}
+
+.helper-result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.helper-result-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.helper-result-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.helper-result-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--md-surface-container);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.helper-tips-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-surface-container);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.helper-tips-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--teal);
+  margin: 0 0 6px;
+}
+
+.helper-tips-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.helper-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .helper-actions-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+

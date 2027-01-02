@@ -1,6 +1,6 @@
 import { metric } from '@vercel/functions';
-import { getHeaderIp, isOriginAllowed } from './ai.ts';
 import { scrubSensitiveText, scrubSourceLocation } from '../src/shared/telemetry.ts';
+import { getHeader, getHeaderIp, isOriginAllowed } from './_utils.ts';
 
 const MAX_REPORT_BODY_BYTES = 16 * 1024;
 const RATE_WINDOW_MS = 60_000;
@@ -55,15 +55,6 @@ interface VercelLikeResponse {
   json: (data: unknown) => void;
   end?: () => void;
   setHeader: (name: string, value: string) => void;
-}
-
-function getHeader(
-  headers: Record<string, string | string[] | undefined> | undefined,
-  name: string
-): string {
-  if (!headers) return '';
-  const raw = headers[name] ?? headers[name.toLowerCase()];
-  return (Array.isArray(raw) ? raw[0] : raw || '').trim();
 }
 
 export function isCspContentType(headers?: Record<string, string | string[] | undefined>): boolean {

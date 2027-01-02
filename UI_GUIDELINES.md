@@ -20,7 +20,7 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 
 | Class | Visual | Rule |
 | --- | --- | --- |
-| `.btn-primary` *(teal; `.btn-teal` is an alias)* | Solid `var(--teal)` fill, `var(--on-teal)` text | **Max 1 primary button per card, view, or modal footer.** |
+| `.btn-primary` *(teal)* | Solid `var(--teal)` fill, `var(--on-teal)` text | **Max 1 primary button per card, view, or modal footer.** |
 | `.btn` *(default secondary)* | Tonal `var(--md-surface-container)` fill, subtle border, `var(--ink)` text | Secondary actions (`Copy Link`, `Receipt`, `Cancel` next to primary). |
 | `.btn-ghost` | Transparent fill, `var(--md-state-hover)` hover fill, `var(--muted)` / `var(--ink)` text | Low-emphasis controls (`Edit`, `Undo`, `Close`, `Copy Code`, `Cancel` in dense rows). |
 | `.btn-danger` / `.btn-danger-outline` | Solid `var(--danger)` fill (`var(--md-on-danger)` text) or danger text + soft border (`var(--md-error-container)` hover) | Destructive actions only. Use `.is-busy` + disabled state during async deletion. |

@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { handleAiRequest, isAiRateLimited, isOriginAllowed } from './api/ai.ts';
+import aiHandler from './api/ai.ts';
 import { getHealthPayload } from './api/health.ts';
 import reportHandler from './api/report.ts';
 import inviteEmailHandler from './api/invite-email.ts';
@@ -29,8 +29,8 @@ async function startServer() {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
     res.setHeader(
-      'Content-Security-Policy-Report-Only',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://marine-api.open-meteo.com https://geocoding-api.open-meteo.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/report"
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://marine-api.open-meteo.com https://geocoding-api.open-meteo.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/report"
     );
     next();
   });
@@ -53,17 +53,7 @@ async function startServer() {
   });
 
   app.post('/api/ai', async (req, res) => {
-    if (!isOriginAllowed(req.headers)) {
-      res.status(403).json({ error: 'Cross-site requests to Trip Assistant are not allowed.' });
-      return;
-    }
-    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
-    if (isAiRateLimited(clientIp)) {
-      res.status(429).json({ error: 'Too many requests in a minute — please pause briefly and try again.' });
-      return;
-    }
-    const result = await handleAiRequest(req.body);
-    res.status(result.status).json(result.body);
+    await aiHandler(req, res);
   });
 
   if (!IS_PROD) {

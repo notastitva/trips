@@ -182,4 +182,23 @@ export function buildExpenseCategoryIconSvg(category: string): string {
   return `<svg ${common}><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>`;
 }
 
+export async function shareOrCopyText(
+  title: string,
+  text: string,
+  copyFallback: (val: string) => Promise<boolean>
+): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return 'cancelled';
+      }
+      // Fall through to clipboard copy if share fails for non-cancel reasons
+    }
+  }
+  const ok = await copyFallback(text);
+  return ok ? 'copied' : 'failed';
+}
 

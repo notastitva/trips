@@ -41,8 +41,8 @@
 - **Local-Only Document Vault (`src/shared/docVault.ts`)**: Tickets/IDs stay strictly in IndexedDB with pre-upload MIME/size checks (`validateVaultInput`, `<= 5 MB`), strict `data:` URL MIME validation, and revocable `Blob` URLs for PDF previews.
 - **PII-Scrubbed Telemetry (`src/shared/telemetry.ts`)**: Global `error`/`unhandledrejection` hooks plus auth/Firestore/SDK-load/SW error capture scrub emails, phone numbers, `#invite=`/`?join=`, API keys, bearer tokens, and URL query/hash strings into a 30-entry `sessionStorage` ring buffer (30s dedup, max 10 beacons/session).
 
-## 4. API, Observability & HTTP Header Hardening (`api/ai.ts`, `api/invite-email.ts`, `api/report.ts`, `server.ts`, `vercel.json`)
-- Minimal AI surface (`POST` only, 5 allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, `text_to_trip`; text-to-trip input clamped to `15..12,000` chars with full sanitization of parsed bookings/stops; 5 MB body cap, strict `Origin` / `Sec-Fetch-Site` check via `ALLOWED_ORIGINS`, per-IP rate limiting `20/min`, structured JSON logs without prompts/files/keys, `@vercel/functions` metrics `ai.request` / `ai.duration_ms`).
+## 4. API, Observability & HTTP Header Hardening (`api/_utils.ts`, `api/ai.ts`, `api/invite-email.ts`, `api/places.ts`, `api/report.ts`, `server.ts`, `vercel.json`)
+- Minimal AI surface (`POST` only, 5 allowed modes: `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, `text_to_trip`; text-to-trip input clamped to `15..12,000` chars with full sanitization of parsed bookings/stops; 5 MB body cap, strict `Origin` / `Sec-Fetch-Site` check via `ALLOWED_ORIGINS`, verified Google Firebase ID token auth, per-IP and per-UID rate limiting `20/min`, structured JSON logs without prompts/files/keys, `@vercel/functions` metrics `ai.request` / `ai.duration_ms`). Express (`server.ts`) delegates directly to `api/ai.ts`.
 - Hardened invite email endpoint (`POST /api/invite-email`, `4 KB` cap, `20/10m/IP` + `10/10m/UID` rate limits, RS256 Firebase ID-token verification, Firestore REST owner & active pending invite check with fail-closed expiry, explicit HTTPS origin allowlist via `ALLOWED_APP_ORIGINS`, server-derived `ownerDisplayName`, Brevo REST sender with HTML escaping, safe structured error classification `ip_not_authorized`/`sender_unverified`/`api_key_invalid`/`rate_limited` without leaking keys or raw emails, PII-free logs, metric `invite.email`, graceful `not_configured` fallback).
 - Hardened report endpoint (`POST /api/report` only, `16 KB` cap, `30/min/IP` rate limit, `Sec-Fetch-Site: cross-site` block, strict `Origin` check on app reports, server-side PII scrubbing, structured JSON logs for client errors & CSP violations, metrics `client.report` / `csp.violation`).
 - Security headers on both Express and Vercel:
@@ -52,11 +52,11 @@
   - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
   - `Cross-Origin-Opener-Policy: same-origin-allow-popups` (popup-safe for Google Sign-In)
   - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (production/HTTPS)
-  - `Content-Security-Policy-Report-Only` with `report-uri /api/report` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
+  - `Content-Security-Policy` enforced without `'unsafe-inline'` in `script-src` (via `public/theme-init.js`) with `report-uri /api/report` (tailored strictly to `'self'`, Firebase Auth/Firestore, and Open-Meteo).
 
 ## 5. Automated Verification
 - Static rules invariants: `npm run test:rules` (`firestore.rules.test.ts`, 16 checks including email-only enforcement, owner-only plan/budget control, `/changeRequests`, append-only `/activityLog`, `updatedAt` skew bounds, and owner-only `meta/progress.version`).
 - Rules lint: `npm run lint:rules` (`eslint firestore.rules`).
-- Unit tests (`143` total across `31` suites via `npm test`, including `tests/activityLog.test.ts`, `tests/syncMerge.test.ts`, `tests/syncOutbox.test.ts`, `tests/accountIsolation.test.ts`, `tests/inviteEmail.test.ts`, `tests/firestoreSubcollections.test.ts`, `tests/authHelpers.test.ts`, `tests/invites.test.ts`, `tests/splits.test.ts`, `tests/telemetry.test.ts`, `tests/ai.test.ts`, `tests/textItineraryParser.test.ts`, and `tests/wizardValidation.test.ts`).
-- Production build + precache manifest: `npm run build` (`0759af84`, SW `CACHE_NAME` rotation).
+- Unit tests (`149` total across `33` suites via `npm test`).
+- Production build + precache manifest: `npm run build` (`generate-sw-precache.mjs` hashes JS/CSS assets + core shell files for SW `CACHE_NAME` rotation).
 - Live deployed ruleset: `c1b5dc88-c4e1-49ce-ac97-92461940801e` on `cloud.firestore/trip-pocket-guide-db` (refactored `/trips/{tripId}`, `/invites`, `/emailInboxes`, and `/expenses` create/update rules below the 1,000-expression CEL limit for real-world splits; verified against Google's `firebaserules.googleapis.com:test` API including `exact`/`shares` creates, updates, negative `DENY` cases, and join regression, and audited independently by `firebase-rules-auditor`: **4/5**, zero Critical/Major/Moderate findings).

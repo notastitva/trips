@@ -1,9 +1,96 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dataUrlToBlob, formatFileSize, isSafeVaultDataUrl, validateVaultInput } from '../src/shared/docVault.ts';
 import { renderDailySpendChartSvg } from '../src/shared/spendChart.ts';
 import { buildForecastSummaryText, formatSunsetTime, parseForecastPayload } from '../src/shared/weatherMarine.ts';
 import { computeStateDiff, sanitizeProgressForFirestore } from '../src/shared/stateSchema.ts';
+import { buildOfflineTripDefinition } from '../src/shared/tripPlannerEngine.ts';
+import { cloneTripAsTemplate } from '../src/shared/tripStore.ts';
+import {
+  dataUrlToBlob,
+  decryptVaultPayload,
+  encryptVaultPayload,
+  formatFileSize,
+  isSafeVaultDataUrl,
+  validateVaultInput,
+  type VaultDocument,
+} from '../src/shared/docVault.ts';
+
+describe('docVault encrypted backup & restore', () => {
+  it('round-trips documents with AES-256-GCM and rejects wrong or short passphrases', async () => {
+    const sample: VaultDocument[] = [
+      {
+        id: 'doc_1',
+        tripId: 'trip_a',
+        name: 'boarding.pdf',
+        category: 'boarding_pass',
+        mimeType: 'application/pdf',
+        sizeBytes: 1200,
+        dataUrl: 'data:application/pdf;base64,JVBERi0=',
+        addedAt: 1700000000000,
+      },
+    ];
+    await assert.rejects(() => encryptVaultPayload(sample, 'short'), /at least 8/);
+    const enc = await encryptVaultPayload(sample, 'correct-horse-battery');
+    assert.ok(!enc.includes('JVBERi0='));
+    const restored = await decryptVaultPayload(enc, 'correct-horse-battery');
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].name, 'boarding.pdf');
+    assert.equal(restored[0].dataUrl, 'data:application/pdf;base64,JVBERi0=');
+    await assert.rejects(() => decryptVaultPayload(enc, 'wrong-passphrase'), /Incorrect passphrase/);
+  });
+});
+
+describe('cloneTripAsTemplate', () => {
+  it('creates a new trip ID, shifts dates, preserves stops, and clears booking PNRs', () => {
+    const base = buildOfflineTripDefinition({
+      step: 1,
+      uploadedDocIds: [],
+      updatedAt: 1,
+      title: 'Goa Escape',
+      startDate: '2026-12-01',
+      endDate: '2026-12-03',
+      manualLocations: ['Goa'],
+      bookings: [
+        {
+          id: 'bk_1',
+          type: 'flight',
+          label: 'IndiGo 6E',
+          from: 'DEL',
+          to: 'GOI',
+          date: '2026-12-01',
+          cost: 6500,
+          prepaid: true,
+          pnr: 'ABC123',
+        },
+        {
+          id: 'bk_2',
+          type: 'flight',
+          label: 'IndiGo 6E Return',
+          from: 'GOI',
+          to: 'DEL',
+          date: '2026-12-03',
+          cost: 6500,
+          prepaid: true,
+          pnr: 'XYZ789',
+        },
+      ],
+      budgetCap: 35000,
+      cashBuffer: '2000',
+      hasCashHeavyLeg: false,
+      travelers: [{ id: 'tr_1', name: 'Aman', color: '#0d9488', isGuest: false }],
+      preferences: { vibes: ['beaches'], pace: 'balanced', mustDos: '', constraints: '', perLegNotes: {} },
+    });
+    const cloned = cloneTripAsTemplate(base, { startDate: '2027-04-10', nowMs: 123456789 });
+    assert.notEqual(cloned.id, base.id);
+    assert.equal(cloned.title, 'Goa Escape (Copy)');
+    assert.equal(cloned.startDate, '2027-04-10');
+    assert.equal(cloned.endDate, '2027-04-12');
+    assert.equal(cloned.days.length, base.days.length);
+    assert.equal(cloned.bookings[0].pnr, undefined);
+    assert.equal(cloned.bookings[0].prepaid, false);
+    assert.equal(cloned.bookings[0].date, '2027-04-10');
+  });
+});
 
 describe('docVault validation & formatting', () => {
   it('accepts valid PDF and image documents under 5 MB', () => {

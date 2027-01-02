@@ -22,11 +22,15 @@ const buildAssets = fs.existsSync(assetsDir)
       .map((name) => `./assets/${name}`)
   : [];
 
-const hash = crypto
-  .createHash('sha256')
-  .update(buildAssets.join('|'))
-  .digest('hex')
-  .slice(0, 8);
+const coreFilesToHash = ['index.html', 'manifest.webmanifest', 'theme-init.js', 'icon.svg'];
+const digest = crypto.createHash('sha256').update(buildAssets.join('|'));
+for (const file of coreFilesToHash) {
+  const fullPath = path.join(distDir, file);
+  if (fs.existsSync(fullPath)) {
+    digest.update(`|${file}:`).update(fs.readFileSync(fullPath));
+  }
+}
+const hash = digest.digest('hex').slice(0, 8);
 
 let sw = fs.readFileSync(swPath, 'utf8');
 sw = sw.replace(

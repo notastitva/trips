@@ -71,6 +71,7 @@ export interface WizardControllerOptions {
   requestGoogleSignIn: () => Promise<AuthSignInResult>;
   requestGoogleSignInRedirect?: () => Promise<AuthSignInResult>;
   requestGoogleSignOut: () => Promise<void>;
+  getIdToken?: () => Promise<string>;
   onTripCreated: (trip: TripDefinition, isAdapt: boolean, pendingInviteEmails: string[]) => void;
   showToast: (msg: string) => void;
   refreshVaultList: () => Promise<void>;
@@ -544,11 +545,13 @@ export class TripWizardController {
 
         if (navigator.onLine !== false) {
           const compressed = await compressImageForAi(file);
-          const res = await fetch('./api/ai', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'booking_parse', document: compressed }),
-          });
+          const aiHeaders = await this.getAiHeaders();
+          if (aiHeaders) {
+            const res = await fetch('./api/ai', {
+              method: 'POST',
+              headers: aiHeaders,
+              body: JSON.stringify({ mode: 'booking_parse', document: compressed }),
+            });
           if (res.ok) {
             const json = (await res.json()) as { bookings?: unknown[] };
             const parsed = Array.isArray(json.bookings) ? json.bookings : [];
@@ -562,6 +565,9 @@ export class TripWizardController {
           } else {
             const errJson = (await res.json().catch(() => ({}))) as { error?: string };
             errors.push(errJson.error || `Saved ${file.name} offline — enter booking details below.`);
+          }
+          } else {
+            errors.push(`Saved ${file.name} offline — sign in with Google to auto-read tickets.`);
           }
         } else {
           errors.push(`Saved ${file.name} offline — add dates below.`);
@@ -587,6 +593,20 @@ export class TripWizardController {
     this.render();
   }
 
+  private async getAiHeaders(): Promise<Record<string, string> | null> {
+    if (!this.opts.getIdToken) return null;
+    try {
+      const token = await this.opts.getIdToken();
+      if (!token) return null;
+      return {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private async handleParseBookingText(text: string): Promise<void> {
     if (!text.trim()) {
       this.inlineNotice = { target: 'paste-booking', message: 'Paste a flight, train, or hotel confirmation first.' };
@@ -599,9 +619,14 @@ export class TripWizardController {
     this.render();
 
     try {
+      const aiHeaders = await this.getAiHeaders();
+      if (!aiHeaders) {
+        this.errorMsg = 'Sign in with Google to auto-read snippets — try "+ Add Manually".';
+        return;
+      }
       const res = await fetch('./api/ai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: aiHeaders,
         body: JSON.stringify({ mode: 'booking_parse', text }),
       });
       const json = (await res.json().catch(() => ({}))) as { bookings?: unknown[]; error?: string };
@@ -711,26 +736,29 @@ export class TripWizardController {
     let parsed: ParsedTextTripResult | null = null;
     if (navigator.onLine !== false && this.aiConfigured !== false) {
       try {
-        const res = await fetch('./api/ai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'text_to_trip',
-            text: rawText,
-            currentDate: todayIsoDate(),
-          }),
-        });
-        if (res.ok) {
-          const json = (await res.json()) as { parsed?: ParsedTextTripResult };
-          if (json.parsed && typeof json.parsed === 'object') {
-            parsed = json.parsed;
-            this.aiConfigured = true;
+        const aiHeaders = await this.getAiHeaders();
+        if (aiHeaders) {
+          const res = await fetch('./api/ai', {
+            method: 'POST',
+            headers: aiHeaders,
+            body: JSON.stringify({
+              mode: 'text_to_trip',
+              text: rawText,
+              currentDate: todayIsoDate(),
+            }),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as { parsed?: ParsedTextTripResult };
+            if (json.parsed && typeof json.parsed === 'object') {
+              parsed = json.parsed;
+              this.aiConfigured = true;
+            }
+          } else if (res.status === 503) {
+            this.aiConfigured = false;
+          } else {
+            const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+            this.errorMsg = `${errJson.error || 'AI parser unavailable'} — used offline parser.`;
           }
-        } else if (res.status === 503) {
-          this.aiConfigured = false;
-        } else {
-          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-          this.errorMsg = `${errJson.error || 'AI parser unavailable'} — used offline parser.`;
         }
       } catch {
         this.errorMsg = 'Offline — used built-in text parser.';
@@ -803,26 +831,29 @@ export class TripWizardController {
       let trip: TripDefinition | null = null;
       if (useAi && navigator.onLine !== false) {
         try {
-          const res = await fetch('./api/ai', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              mode: 'generate_trip_plan',
-              title: this.draft.title,
-              startDate: this.draft.startDate,
-              endDate: this.draft.endDate,
-              manualLocations: this.draft.manualLocations,
-              bookings: this.draft.bookings,
-              budgetCap: this.draft.budgetCap,
-              cashBuffer: this.draft.cashBuffer,
-              hasCashHeavyLeg: this.draft.hasCashHeavyLeg,
-              travelers: this.draft.travelers,
-              preferences: this.draft.preferences,
-            }),
-          });
-          const json = (await res.json().catch(() => ({}))) as { trip?: unknown };
-          if (res.ok && json.trip) {
-            trip = sanitizeTripDefinition(json.trip);
+          const aiHeaders = await this.getAiHeaders();
+          if (aiHeaders) {
+            const res = await fetch('./api/ai', {
+              method: 'POST',
+              headers: aiHeaders,
+              body: JSON.stringify({
+                mode: 'generate_trip_plan',
+                title: this.draft.title,
+                startDate: this.draft.startDate,
+                endDate: this.draft.endDate,
+                manualLocations: this.draft.manualLocations,
+                bookings: this.draft.bookings,
+                budgetCap: this.draft.budgetCap,
+                cashBuffer: this.draft.cashBuffer,
+                hasCashHeavyLeg: this.draft.hasCashHeavyLeg,
+                travelers: this.draft.travelers,
+                preferences: this.draft.preferences,
+              }),
+            });
+            const json = (await res.json().catch(() => ({}))) as { trip?: unknown };
+            if (res.ok && json.trip) {
+              trip = sanitizeTripDefinition(json.trip);
+            }
           }
           if (!trip) {
             this.opts.showToast('AI unavailable — created a ready-to-edit offline trip.');

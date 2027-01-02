@@ -103,8 +103,8 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **Minimal Allowed Modes:** `expense`, `wallet_scan`, `booking_parse`, `generate_trip_plan`, and `text_to_trip` only (all other modes return HTTP `400`).
 - **Input Bounds & Sanitization:** `text_to_trip` requires `15..12,000` characters, explicitly flags omitted required fields in `missingFields` instead of guessing, and passes all extracted bookings and stops through strict sanitizers (`sanitizeBookingItem`, `clampText`, `safeInt`). `generate_trip_plan` also clamps/sanitizes optional `perLegNotes`.
 - **Method & Size Guards:** `POST` only (`405` otherwise); `5 MB` max body enforced in both Express middleware and streaming reads (`413`).
-- **Origin Guard:** Rejects `Sec-Fetch-Site: cross-site` (`403`). When `ALLOWED_ORIGINS` is set (configured on Vercel production for `trips-one-brown.vercel.app`, `trips-ark-06a6.vercel.app`, and `trips-git-main-ark-06a6.vercel.app`), requires an exact allowlisted `Origin` (or `Sec-Fetch-Site: same-origin` when `Origin` is absent).
-- **Rate Limiting:** Best-effort per-IP limiter (`20 requests / minute`, HTTP `429`) preferring `x-vercel-forwarded-for`, `x-real-ip`, then the rightmost `X-Forwarded-For` entry.
+- **Authentication & Origin Guard:** Rejects `Sec-Fetch-Site: cross-site` (`403`). When `ALLOWED_ORIGINS` is set (configured on Vercel production for `trips-one-brown.vercel.app`, `trips-ark-06a6.vercel.app`, and `trips-git-main-ark-06a6.vercel.app`), requires an exact allowlisted `Origin` (or `Sec-Fetch-Site: same-origin` when `Origin` is absent). Requires a valid verified Google Firebase ID token (`Authorization: Bearer <token>`, `401` otherwise) on both Vercel and Express (`server.ts` delegates directly to `api/ai.ts`).
+- **Rate Limiting:** Best-effort per-IP and per-UID limiters (`20 requests / minute`, HTTP `429`) preferring `x-vercel-forwarded-for`, `x-real-ip`, then the rightmost `X-Forwarded-For` entry.
 - **Privacy-Safe Structured Logging & Metrics:** Emits single-line JSON logs (`mode`, `status`, `outcome`, `durationMs`, error class name only — never prompts, files, or keys) and low-cardinality `@vercel/functions` metrics (`ai.request`, `ai.duration_ms`).
 
 ### `GET /api/health` (`api/health.ts`)
@@ -123,7 +123,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
 - `Cross-Origin-Opener-Policy: same-origin-allow-popups` (preserves Google Sign-In popup messaging while isolating tabs)
 - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (production/HTTPS)
-- `Content-Security-Policy-Report-Only` (scoped to `'self'`, Firebase Auth/Firestore, Google Sign-In popup/script origins, and Open-Meteo, reporting violations to `/api/report`). Once zero violations are confirmed in live sessions, rename the header key to `Content-Security-Policy` to enforce blocking mode.
+- `Content-Security-Policy` enforced without `'unsafe-inline'` in `script-src` (theme boot moved to `public/theme-init.js`), scoped to `'self'`, Firebase Auth/Firestore, Google Sign-In popup/script origins, and Open-Meteo, reporting violations to `/api/report`.
 
 ---
 
@@ -137,8 +137,7 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
   - **Redirect sign-in invite handoff & storage partitioning:** When users opt into redirect sign-in, pending invite payloads and a `tpg_redirect_in_progress_v1` resume target are stored briefly in `sessionStorage` (10-minute TTL) and cleared immediately upon return, sign-out, or cancellation — never written to `localStorage`. On boot, `GroupCloudSync` awaits `getRedirectResult()` before resolving signed-out state and surfaces an explicit error pointing to popup sign-in if third-party storage partitioning silently drops the session. `vercel.json` transparently proxies `/__/auth/` and `/__/firebase/` (bypassed by `public/sw.js`) so setting `VITE_SAME_ORIGIN_AUTH=true` after adding the OAuth redirect URI enables first-party redirect auth.
   - **Inherent Starter Tier limits (no Cloud Functions):** `planEntries.payloadJson` validates bounds (`2..8000` chars) and outer braces (`^[{].*[}]$`) with full client-side sanitization (no JSON parser in CEL); Firestore rules cannot count total subcollection docs, enforce `sum(payers.amount) == amount`, or run server-side cascading deletes. Moving to a strict **5/5** would require Blaze billing/Cloud Functions plus splitting all 14 `PlanEntryKind` shapes into separate typed subcollections.
   - **In-memory rate limiting:** Protects warm serverless/Express instances at zero cost without external Redis/WAF. Setting `ALLOWED_ORIGINS` is strongly recommended for self-hosted deployments.
-  - **Report-only CSP:** Shipped in report-only mode with `report-uri /api/report` first to validate Google Sign-In and PDF Blob previews before flipping to blocking mode.
-  - **Minor backlog items:** Optional `updatedByUid` attribution on `expenses`/`settlements`, locking natural keys (`stopId`/`fieldKey`/`key`) on update for `stopNotes`/`wallet`/`progressFlags`, and emulator testing of a worst-case 20-payer + 20-participant expense against the 1,000-expression CEL budget.
+  - **Minor backlog items:** Locking natural keys (`stopId`/`fieldKey`/`key`) on update for `stopNotes`/`wallet`/`progressFlags`, and emulator testing of a worst-case 20-payer + 20-participant expense against the 1,000-expression CEL budget.
 
 ---
 
@@ -147,8 +146,8 @@ All unmatched paths fall through to global default deny (`allow read, write: if 
 - **Automated Verification:**
 
 ```bash
-npm test              # 143 unit tests across 31 suites
-npm run lint          # tsc --noEmit + eslint firestore.rules
+npm test              # 149 unit tests across 33 suites
+npm run lint          # tsc --noEmit (strict + unused checks) + eslint firestore.rules
 npm run test:rules    # 16 static Firestore security rules invariant tests
 npm run build         # Production Vite build + service worker precache manifest
 ```

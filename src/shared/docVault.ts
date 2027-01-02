@@ -226,3 +226,165 @@ export async function deleteVaultDocumentsForTrip(tripId: string): Promise<void>
     };
   });
 }
+
+const VAULT_ENC_ITERATIONS = 210_000;
+const VAULT_MIN_PASSPHRASE_LEN = 8;
+
+interface EncryptedVaultBundle {
+  v: 1;
+  alg: 'PBKDF2-SHA256-AES256GCM';
+  iterations: number;
+  salt: string;
+  iv: string;
+  ct: string;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(b64);
+  const buffer = new ArrayBuffer(binary.length);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+async function deriveVaultKey(passphrase: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const baseKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    enc.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return globalThis.crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function encryptVaultPayload(
+  docs: VaultDocument[],
+  passphrase: string
+): Promise<string> {
+  const pw = String(passphrase || '');
+  if (pw.length < VAULT_MIN_PASSPHRASE_LEN) {
+    throw new Error(`Use a passphrase of at least ${VAULT_MIN_PASSPHRASE_LEN} characters.`);
+  }
+  const saltBuf = new ArrayBuffer(16);
+  const ivBuf = new ArrayBuffer(12);
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(saltBuf));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(ivBuf));
+  const key = await deriveVaultKey(pw, salt, VAULT_ENC_ITERATIONS);
+  const plainBytes = new TextEncoder().encode(JSON.stringify({ v: 1, docs }));
+  const cipherBuf = await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
+  const bundle: EncryptedVaultBundle = {
+    v: 1,
+    alg: 'PBKDF2-SHA256-AES256GCM',
+    iterations: VAULT_ENC_ITERATIONS,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ct: bytesToBase64(new Uint8Array(cipherBuf)),
+  };
+  return JSON.stringify(bundle);
+}
+
+export async function decryptVaultPayload(
+  bundleText: string,
+  passphrase: string
+): Promise<VaultDocument[]> {
+  const pw = String(passphrase || '');
+  if (!pw) throw new Error('Enter the backup passphrase.');
+  let parsed: Partial<EncryptedVaultBundle>;
+  try {
+    parsed = JSON.parse(bundleText) as Partial<EncryptedVaultBundle>;
+  } catch {
+    throw new Error('Invalid encrypted vault file.');
+  }
+  if (
+    parsed.v !== 1 ||
+    parsed.alg !== 'PBKDF2-SHA256-AES256GCM' ||
+    typeof parsed.salt !== 'string' ||
+    typeof parsed.iv !== 'string' ||
+    typeof parsed.ct !== 'string' ||
+    typeof parsed.iterations !== 'number' ||
+    parsed.iterations < 10_000 ||
+    parsed.iterations > 1_000_000
+  ) {
+    throw new Error('Unsupported or corrupted encrypted vault file.');
+  }
+  const salt = base64ToBytes(parsed.salt);
+  const iv = base64ToBytes(parsed.iv);
+  const ct = base64ToBytes(parsed.ct);
+  const key = await deriveVaultKey(pw, salt, parsed.iterations);
+  let plainBuf: ArrayBuffer;
+  try {
+    plainBuf = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  } catch {
+    throw new Error('Incorrect passphrase or corrupted backup.');
+  }
+  const decoded = JSON.parse(new TextDecoder().decode(plainBuf)) as { docs?: unknown[] };
+  if (!Array.isArray(decoded.docs)) {
+    throw new Error('Backup contains no valid documents.');
+  }
+  const out: VaultDocument[] = [];
+  for (const item of decoded.docs) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Record<string, unknown>;
+    const mimeType = typeof d.mimeType === 'string' ? d.mimeType : '';
+    const sizeBytes = typeof d.sizeBytes === 'number' ? d.sizeBytes : 0;
+    const dataUrl = typeof d.dataUrl === 'string' ? d.dataUrl : '';
+    if (!ALLOWED_VAULT_MIME_TYPES.has(mimeType) || sizeBytes <= 0 || sizeBytes > MAX_VAULT_FILE_BYTES) continue;
+    if (!isSafeVaultDataUrl(dataUrl, mimeType)) continue;
+    out.push({
+      id: typeof d.id === 'string' && d.id ? d.id : `doc_${Date.now().toString(36)}_${out.length}`,
+      tripId: typeof d.tripId === 'string' ? d.tripId : undefined,
+      name: typeof d.name === 'string' && d.name.trim() ? d.name.trim().slice(0, 120) : 'document',
+      category:
+        d.category === 'boarding_pass' ||
+        d.category === 'permit' ||
+        d.category === 'hotel' ||
+        d.category === 'id_proof'
+          ? d.category
+          : 'other',
+      mimeType,
+      sizeBytes,
+      dataUrl,
+      addedAt: typeof d.addedAt === 'number' && Number.isFinite(d.addedAt) ? d.addedAt : Date.now(),
+    });
+  }
+  return out;
+}
+
+export async function exportTripVaultEncrypted(tripId: string, passphrase: string): Promise<string> {
+  const docs = await listVaultDocuments(tripId);
+  if (!docs.length) throw new Error('No documents saved for this trip yet.');
+  return encryptVaultPayload(docs, passphrase);
+}
+
+export async function importTripVaultEncrypted(
+  bundleText: string,
+  passphrase: string,
+  targetTripId: string
+): Promise<number> {
+  const docs = await decryptVaultPayload(bundleText, passphrase);
+  let count = 0;
+  for (const doc of docs) {
+    await saveVaultDocument({
+      ...doc,
+      tripId: targetTripId,
+      id: `doc_${Date.now().toString(36)}_${count}_${Math.random().toString(36).slice(2, 6)}`,
+    });
+    count += 1;
+  }
+  return count;
+}
+

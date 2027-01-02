@@ -7,6 +7,7 @@ const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './theme-init.js',
   './icon.svg',
   './apple-touch-icon.png',
   './pwa-192x192.png',

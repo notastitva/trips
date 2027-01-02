@@ -85,10 +85,10 @@ Open `http://localhost:3000`. Signing in with Google unlocks trip creation, adap
 | --- | --- |
 | `npm run dev` | Start Express + Vite dev server |
 | `npm run build` | Build production bundle into `dist/` and inject precache manifest into `dist/sw.js` |
-| `npm run lint` | Run TypeScript typechecking (`tsc --noEmit`) and Firestore rules lint (`eslint firestore.rules`) |
-| `npm run lint:types` | TypeScript typecheck only |
+| `npm run lint` | Run TypeScript strict typechecking (`tsc --noEmit` with unused checks) and Firestore rules lint (`eslint firestore.rules`) |
+| `npm run lint:types` | TypeScript strict typecheck only |
 | `npm run lint:rules` | ESLint security-rules check on `firestore.rules` |
-| `npm test` | Run 143 unit tests across 31 suites (`tests/*.test.ts`) |
+| `npm test` | Run 149 unit tests across 33 suites (`tests/*.test.ts`) |
 | `npm run test:rules` | Run 16 Firestore security rules invariant checks (`firestore.rules.test.ts`) |
 
 ## Firebase Setup & Rollout

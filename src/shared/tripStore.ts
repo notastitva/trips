@@ -1,8 +1,14 @@
 import {
+  addDaysIso,
+  formatDateRangeLabel,
+  formatShortDate,
   getDefaultProgress,
+  isValidIsoDate,
+  makeSafeId,
   sanitizeExpenseEntry,
   sanitizeSettlementEntry,
   sanitizeTripDefinition,
+  todayIsoDate,
   type ExpenseEntry,
   type SettlementEntry,
   type TripDefinition,
@@ -382,3 +388,56 @@ export function parseBackupBundle(raw: string): FullTripBackupBundle | null {
     return null;
   }
 }
+
+export function cloneTripAsTemplate(
+  source: TripDefinition,
+  opts?: { title?: string; startDate?: string; nowMs?: number }
+): TripDefinition {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const newStart =
+    opts?.startDate && isValidIsoDate(opts.startDate) ? opts.startDate : todayIsoDate();
+  const totalDays = Math.max(1, source.totalDays || source.days.length || 1);
+  const newEnd = addDaysIso(newStart, totalDays - 1);
+  const rawTitle = (opts?.title || `${source.title} (Copy)`).trim().slice(0, 100);
+
+  const clonedDays = source.days.map((day, idx) => {
+    const dDate = addDaysIso(newStart, idx);
+    return {
+      ...day,
+      day: idx + 1,
+      date: dDate,
+      dateShort: formatShortDate(dDate),
+      stops: day.stops.map((st) => ({ ...st, tags: [...(st.tags || [])] })),
+      checklist: day.checklist.map((c) => ({ ...c })),
+    };
+  });
+
+  const clonedBookings = source.bookings.map((b, idx) => ({
+    ...b,
+    id: makeSafeId('bk'),
+    date: addDaysIso(newStart, Math.min(idx, Math.max(0, totalDays - 1))),
+    endDate: undefined,
+    pnr: undefined,
+    prepaid: false,
+  }));
+
+  const clonedTravelers = source.travelers
+    .filter((t) => !t.isFormer)
+    .map((t) => ({ ...t }));
+
+  return sanitizeTripDefinition({
+    ...source,
+    id: makeSafeId('trip'),
+    title: rawTitle || 'Cloned Trip',
+    startDate: newStart,
+    endDate: newEnd,
+    dateLabel: formatDateRangeLabel(newStart, newEnd, totalDays),
+    totalDays,
+    days: clonedDays,
+    bookings: clonedBookings,
+    travelers: clonedTravelers.length ? clonedTravelers : source.travelers.slice(0, 1).map((t) => ({ ...t })),
+    createdAt: nowMs,
+    updatedAt: nowMs,
+  })!;
+}
+

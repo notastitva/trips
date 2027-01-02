@@ -1,6 +1,11 @@
 import { metric } from '@vercel/functions';
-import { getHeaderIp, isOriginAllowed } from './ai.ts';
 import { verifyFirebaseGoogleIdToken, type VerifiedFirebaseToken } from './invite-email.ts';
+import {
+  checkSlidingWindowRateLimit,
+  extractBearerToken,
+  getHeaderIp,
+  isOriginAllowed,
+} from './_utils.ts';
 
 const DEFAULT_PROJECT_ID = 'delta-manifest-dv85f';
 const MAX_BODY_BYTES = 4 * 1024;
@@ -39,29 +44,8 @@ export interface PlacesResult {
   body: Record<string, unknown>;
 }
 
-function getHeader(
-  headers: Record<string, string | string[] | undefined> | undefined,
-  name: string
-): string {
-  if (!headers) return '';
-  const raw = headers[name] ?? headers[name.toLowerCase()];
-  return (Array.isArray(raw) ? raw[0] : raw || '').trim();
-}
-
 function isRateLimited(store: Map<string, number[]>, key: string, max: number, now: number): boolean {
-  const prev = (store.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (prev.length >= max) {
-    store.set(key, prev);
-    return true;
-  }
-  prev.push(now);
-  store.set(key, prev);
-  if (store.size > 500) {
-    for (const [k, list] of store.entries()) {
-      if (!list.length || now - list[list.length - 1] >= RATE_WINDOW_MS) store.delete(k);
-    }
-  }
-  return false;
+  return checkSlidingWindowRateLimit(store, key, max, RATE_WINDOW_MS, now);
 }
 
 export function resetPlacesRateLimits(): void {
@@ -108,8 +92,7 @@ export async function handlePlacesRequest(
     return { status: 200, body: { configured: false, provider: 'mappls', suggestions: [] } };
   }
 
-  const authHeader = getHeader(headers, 'authorization');
-  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bearer = extractBearerToken(headers);
   if (!bearer) {
     emitPlacesMetric(action, 'missing_auth');
     return { status: 401, body: { error: 'Sign in with Google to search places.' } };

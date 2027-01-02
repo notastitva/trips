@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildUpiPayUrl,
   computePersonalExpenseImpact,
   computeSimplifiedSettlements,
   computeTravelerBalances,
@@ -8,6 +9,7 @@ import {
   distributeInteger,
   formatBalancesShareText,
   groupExpensesByDay,
+  isValidUpiId,
   parseQuickExpenseOffline,
   resolveExpenseShares,
   validateExpenseSplit,
@@ -361,5 +363,29 @@ describe('splits engine (Who Paid What)', () => {
         ['t1', 't2']
       );
     }
+  });
+
+  it('validates UPI IDs and builds INR upi://pay deep links', () => {
+    assert.equal(isValidUpiId('aman@okaxis'), true);
+    assert.equal(isValidUpiId('priya.sharma-1@ybl'), true);
+    assert.equal(isValidUpiId('not-a-upi'), false);
+    assert.equal(isValidUpiId('@okaxis'), false);
+
+    assert.equal(buildUpiPayUrl({ upiId: 'bad', payeeName: 'Priya', amount: 500 }), null);
+    assert.equal(buildUpiPayUrl({ upiId: 'priya@ybl', payeeName: 'Priya', amount: 0 }), null);
+
+    const url = buildUpiPayUrl({
+      upiId: 'Priya@YBL',
+      payeeName: 'Priya Sharma',
+      amount: 1250,
+      note: 'Goa settlement',
+    });
+    assert.ok(url?.startsWith('upi://pay?'));
+    const parsed = new URL(url!);
+    assert.equal(parsed.searchParams.get('pa'), 'priya@ybl');
+    assert.equal(parsed.searchParams.get('pn'), 'Priya Sharma');
+    assert.equal(parsed.searchParams.get('am'), '1250');
+    assert.equal(parsed.searchParams.get('cu'), 'INR');
+    assert.equal(parsed.searchParams.get('tn'), 'Goa settlement');
   });
 });

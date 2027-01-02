@@ -12,7 +12,16 @@ import {
 } from '../src/shared/tripModel.ts';
 import { buildOfflineTripDefinition, inferDateRangeAndLegs } from '../src/shared/tripPlannerEngine.ts';
 import { parseTextOnlyTripOffline } from '../src/shared/textItineraryParser.ts';
+import {
+  checkSlidingWindowRateLimit,
+  extractBearerToken,
+  getHeaderIp,
+  isOriginAllowed,
+} from './_utils.ts';
 
+export { getHeaderIp, isOriginAllowed };
+
+const DEFAULT_PROJECT_ID = 'delta-manifest-dv85f';
 const MODEL_NAME = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
 const ALLOWED_MODES = new Set(['expense', 'wallet_scan', 'booking_parse', 'generate_trip_plan', 'text_to_trip']);
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -22,61 +31,18 @@ const ALLOWED_SPLIT_MODES = new Set(['equal', 'selected', 'exact', 'shares']);
 const MAX_IMAGE_BASE64_CHARS = 3_600_000;
 const MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024;
 
-/* Best-effort per-IP rate limiter (20 AI requests / minute) shared by Express & warm serverless instances */
+/* Best-effort per-IP and per-UID rate limiters (20 AI requests / minute) */
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 20;
 const ipHits = new Map<string, number[]>();
+const uidHits = new Map<string, number[]>();
 
 export function isAiRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const prev = (ipHits.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (prev.length >= RATE_MAX_REQUESTS) {
-    ipHits.set(ip, prev);
-    return true;
-  }
-  prev.push(now);
-  ipHits.set(ip, prev);
-  if (ipHits.size > 500) {
-    for (const [key, list] of ipHits.entries()) {
-      if (!list.length || now - list[list.length - 1] >= RATE_WINDOW_MS) {
-        ipHits.delete(key);
-      }
-    }
-  }
-  return false;
+  return checkSlidingWindowRateLimit(ipHits, ip, RATE_MAX_REQUESTS, RATE_WINDOW_MS);
 }
 
-export function isOriginAllowed(headers?: Record<string, string | string[] | undefined>): boolean {
-  if (!headers) return !(process.env.ALLOWED_ORIGINS || '').trim();
-  const fetchSiteRaw = headers['sec-fetch-site'];
-  const fetchSite = (Array.isArray(fetchSiteRaw) ? fetchSiteRaw[0] : fetchSiteRaw || '').toLowerCase();
-  if (fetchSite === 'cross-site') {
-    return false;
-  }
-  const allowlistRaw = (process.env.ALLOWED_ORIGINS || '').trim();
-  if (!allowlistRaw) return true;
-  const originRaw = headers['origin'];
-  const origin = (Array.isArray(originRaw) ? originRaw[0] : originRaw || '').trim();
-  if (!origin) return fetchSite === 'same-origin';
-  const allowed = allowlistRaw.split(',').map((o) => o.trim()).filter(Boolean);
-  return allowed.includes(origin);
-}
-
-export function getHeaderIp(headers?: Record<string, string | string[] | undefined>): string {
-  if (!headers) return 'unknown';
-  const vercelFwd = headers['x-vercel-forwarded-for'];
-  const vercelFirst = (Array.isArray(vercelFwd) ? vercelFwd[0] : vercelFwd || '').split(',')[0]?.trim();
-  if (vercelFirst) return vercelFirst;
-  const realIp = headers['x-real-ip'];
-  const cleanReal = (Array.isArray(realIp) ? realIp[0] : realIp || '').trim();
-  if (cleanReal) return cleanReal;
-  const fwd = headers['x-forwarded-for'];
-  const fwdParts = (Array.isArray(fwd) ? fwd[0] : fwd || '')
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (fwdParts.length) return fwdParts[fwdParts.length - 1];
-  return 'unknown';
+export function isAiUidRateLimited(uid: string): boolean {
+  return checkSlidingWindowRateLimit(uidHits, uid, RATE_MAX_REQUESTS, RATE_WINDOW_MS);
 }
 
 export interface AiHandlerResult {
@@ -1085,7 +1051,15 @@ function recordAiMetrics(mode: string, status: number, outcome: string, duration
   });
 }
 
-export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse): Promise<void> {
+export interface AiHandlerDeps {
+  verifyIdToken?: (token: string, projectId: string) => Promise<{ uid: string } | null>;
+}
+
+export default async function handler(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse,
+  deps: AiHandlerDeps = {}
+): Promise<void> {
   const startedAt = performance.now();
 
   if (req.method !== 'POST') {
@@ -1133,6 +1107,39 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     if (body && typeof body === 'object' && !Array.isArray(body)) {
       const rawMode = clampText((body as Record<string, unknown>).mode, 32);
       if (ALLOWED_MODES.has(rawMode)) mode = rawMode;
+    }
+
+    const bearer = extractBearerToken(req.headers);
+    if (!bearer) {
+      const durationMs = performance.now() - startedAt;
+      recordAiMetrics(mode, 401, 'auth_missing', durationMs);
+      logAiEvent('warn', { mode, status: 401, outcome: 'auth_missing', durationMs });
+      res.status(401).json({ error: 'Sign in with Google to use AI features.' });
+      return;
+    }
+
+    const projectId = String(process.env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID).trim();
+    const verifier =
+      deps.verifyIdToken ||
+      (async (tok: string, pid: string) => {
+        const { verifyFirebaseGoogleIdToken } = await import('./invite-email.ts');
+        return verifyFirebaseGoogleIdToken(tok, pid);
+      });
+    const verified = await verifier(bearer, projectId);
+    if (!verified?.uid) {
+      const durationMs = performance.now() - startedAt;
+      recordAiMetrics(mode, 401, 'auth_invalid', durationMs);
+      logAiEvent('warn', { mode, status: 401, outcome: 'auth_invalid', durationMs });
+      res.status(401).json({ error: 'Invalid or expired Google session — please sign in again.' });
+      return;
+    }
+
+    if (isAiUidRateLimited(verified.uid)) {
+      const durationMs = performance.now() - startedAt;
+      recordAiMetrics(mode, 429, 'rate_limited_uid', durationMs);
+      logAiEvent('warn', { mode, status: 429, outcome: 'rate_limited_uid', durationMs });
+      res.status(429).json({ error: 'Too many requests in a minute — please pause briefly and try again.' });
+      return;
     }
 
     const result = await handleAiRequest(body);

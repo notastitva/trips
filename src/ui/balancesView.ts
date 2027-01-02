@@ -1,7 +1,9 @@
 import {
+  buildUpiPayUrl,
   computePersonalExpenseImpact,
   computeSimplifiedSettlements,
   computeTravelerBalances,
+  isValidUpiId,
   resolveExpensePayers,
   validateExpenseSplit,
 } from '../shared/splits.ts';
@@ -55,11 +57,40 @@ export class BalancesViewController {
   private settledDrawerOpen = false;
   private editorErrors: Record<string, string> = {};
   private editedExactIds = new Set<string>();
+  private upiEditKey = '';
 
   constructor(opts: BalancesViewOptions) {
     this.opts = opts;
     this.modal = document.getElementById('expense-editor-modal');
     this.wireEvents();
+  }
+
+  private upiStorageKey(tripId: string): string {
+    return `tpg_upi_ids_v1_${tripId}`;
+  }
+
+  private loadUpiIds(tripId: string): Record<string, string> {
+    try {
+      const raw = window.localStorage.getItem(this.upiStorageKey(tripId));
+      const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, string>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveUpiId(tripId: string, travelerId: string, upiId: string): void {
+    try {
+      const map = this.loadUpiIds(tripId);
+      const clean = upiId.trim().toLowerCase();
+      if (clean) map[travelerId] = clean;
+      else delete map[travelerId];
+      window.localStorage.setItem(this.upiStorageKey(tripId), JSON.stringify(map));
+    } catch {
+      /* ignore storage quota issues */
+    }
   }
 
   public renderBalancesCard(): void {
@@ -137,19 +168,51 @@ export class BalancesViewController {
       })
       .join('');
 
+    const upiIds = this.loadUpiIds(trip.id);
     const settleHtml = suggested.length
       ? '<div class="settle-list">' +
         suggested
-          .map(
-            (st) =>
-              '<div class="settle-row">' +
-                `<span class="settle-text"><strong>${escapeHtml(st.fromName)}</strong> → <strong>${escapeHtml(st.toName)}</strong> · <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
-                '<button type="button" class="btn btn-sm btn-primary" data-bal-action="mark-settled" ' +
-                  `data-from="${escapeHtml(st.fromTravelerId)}" data-to="${escapeHtml(st.toTravelerId)}" data-amount="${st.amount}">` +
-                  'Mark Settled' +
-                '</button>' +
+          .map((st) => {
+            const rowKey = `${st.fromTravelerId}__${st.toTravelerId}`;
+            const savedUpi = upiIds[st.toTravelerId] || '';
+            const upiUrl = savedUpi
+              ? buildUpiPayUrl({
+                  upiId: savedUpi,
+                  payeeName: st.toName,
+                  amount: st.amount,
+                  note: `${trip.title} settlement`,
+                })
+              : null;
+            const isEditingUpi = this.upiEditKey === rowKey;
+            const upiBtnHtml = upiUrl
+              ? `<a href="${escapeHtml(upiUrl)}" class="btn btn-sm" aria-label="Pay ${escapeHtml(st.toName)} ${escapeHtml(formatINR(st.amount))} via UPI">UPI Pay</a>`
+              : `<button type="button" class="btn btn-sm" data-bal-action="toggle-upi-edit" data-key="${escapeHtml(rowKey)}">UPI Pay</button>`;
+            const upiEditorHtml = isEditingUpi
+              ? '<div class="settle-upi-row">' +
+                  `<input type="text" class="form-input settle-upi-input" id="settle-upi-input-${escapeHtml(rowKey)}" placeholder="${escapeHtml(st.toName)}'s UPI ID (name@bank)" value="${escapeHtml(savedUpi)}" autocomplete="off" />` +
+                  `<button type="button" class="btn btn-sm btn-primary" data-bal-action="save-upi-id" data-key="${escapeHtml(rowKey)}" data-to="${escapeHtml(st.toTravelerId)}">Save</button>` +
+                  `<button type="button" class="btn btn-sm btn-ghost" data-bal-action="cancel-upi-edit">Cancel</button>` +
+                '</div>'
+              : '';
+            return (
+              '<div class="settle-row-wrap">' +
+                '<div class="settle-row">' +
+                  `<span class="settle-text"><strong>${escapeHtml(st.fromName)}</strong> → <strong>${escapeHtml(st.toName)}</strong> · <strong class="tabular">${escapeHtml(formatINR(st.amount))}</strong></span>` +
+                  '<div class="settle-actions">' +
+                    upiBtnHtml +
+                    (savedUpi
+                      ? `<button type="button" class="btn btn-sm btn-ghost" data-bal-action="toggle-upi-edit" data-key="${escapeHtml(rowKey)}" title="Edit saved UPI ID">Edit UPI</button>`
+                      : '') +
+                    '<button type="button" class="btn btn-sm btn-primary" data-bal-action="mark-settled" ' +
+                      `data-from="${escapeHtml(st.fromTravelerId)}" data-to="${escapeHtml(st.toTravelerId)}" data-amount="${st.amount}">` +
+                      'Mark Settled' +
+                    '</button>' +
+                  '</div>' +
+                '</div>' +
+                upiEditorHtml +
               '</div>'
-          )
+            );
+          })
           .join('') +
         '</div>'
       : '<p class="settle-all-good">Everyone is completely settled up!</p>';
@@ -697,6 +760,40 @@ export class BalancesViewController {
         const action = balBtn.getAttribute('data-bal-action');
         if (action === 'manage-members') {
           this.opts.openManageMembers?.();
+          return;
+        }
+        if (action === 'toggle-upi-edit') {
+          const key = balBtn.getAttribute('data-key') || '';
+          this.upiEditKey = this.upiEditKey === key ? '' : key;
+          this.renderBalancesCard();
+          if (this.upiEditKey) {
+            setTimeout(() => {
+              document.getElementById(`settle-upi-input-${this.upiEditKey}`)?.focus();
+            }, 0);
+          }
+          return;
+        }
+        if (action === 'cancel-upi-edit') {
+          this.upiEditKey = '';
+          this.renderBalancesCard();
+          return;
+        }
+        if (action === 'save-upi-id') {
+          const trip = this.opts.getTrip();
+          const key = balBtn.getAttribute('data-key') || '';
+          const toId = balBtn.getAttribute('data-to') || '';
+          const input = document.getElementById(`settle-upi-input-${key}`) as HTMLInputElement | null;
+          const raw = (input?.value || '').trim();
+          if (trip && toId) {
+            if (raw && !isValidUpiId(raw)) {
+              this.opts.showToast('Enter a valid UPI ID (e.g. name@okaxis).');
+              return;
+            }
+            this.saveUpiId(trip.id, toId, raw);
+            this.upiEditKey = '';
+            this.renderBalancesCard();
+            this.opts.showToast(raw ? 'UPI ID saved on this device.' : 'Saved UPI ID cleared.');
+          }
           return;
         }
         if (action === 'mark-settled') {

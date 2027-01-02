@@ -1,8 +1,13 @@
 import { createHash, createVerify } from 'node:crypto';
 import { metric } from '@vercel/functions';
-import { getHeaderIp, isOriginAllowed } from './ai.ts';
 import { normalizeInviteEmail } from '../src/shared/invites.ts';
 import { TRIP_CODE_RE, normalizeTripCode } from '../src/shared/stateSchema.ts';
+import {
+  checkSlidingWindowRateLimit,
+  getHeader,
+  getHeaderIp,
+  isOriginAllowed,
+} from './_utils.ts';
 
 const MAX_BODY_BYTES = 4 * 1024;
 const RATE_WINDOW_MS = 10 * 60_000;
@@ -50,31 +55,8 @@ export interface InviteEmailResult {
   body: Record<string, unknown>;
 }
 
-function getHeader(
-  headers: Record<string, string | string[] | undefined> | undefined,
-  name: string
-): string {
-  if (!headers) return '';
-  const raw = headers[name] ?? headers[name.toLowerCase()];
-  return (Array.isArray(raw) ? raw[0] : raw || '').trim();
-}
-
 function checkRateLimit(store: Map<string, number[]>, key: string, max: number, now: number): boolean {
-  const prev = (store.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (prev.length >= max) {
-    store.set(key, prev);
-    return true;
-  }
-  prev.push(now);
-  store.set(key, prev);
-  if (store.size > 500) {
-    for (const [k, list] of store.entries()) {
-      if (!list.length || now - list[list.length - 1] >= RATE_WINDOW_MS) {
-        store.delete(k);
-      }
-    }
-  }
-  return false;
+  return checkSlidingWindowRateLimit(store, key, max, RATE_WINDOW_MS, now);
 }
 
 export function resetInviteEmailRateLimits(): void {

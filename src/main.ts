@@ -52,6 +52,7 @@ import {
   CLOUD_HINT_KEY,
   THEME_KEY,
   WEATHER_CACHE_KEY,
+  cloneTripAsTemplate,
   createBackupBundle,
   createBrowserStorageAdapter,
   deleteTripData,
@@ -81,8 +82,10 @@ import {
   dataUrlToBlob,
   deleteVaultDocument,
   deleteVaultDocumentsForTrip,
+  exportTripVaultEncrypted,
   formatFileSize,
   getVaultDocument,
+  importTripVaultEncrypted,
   inferVaultCategoryFromFilename,
   inferVaultCategoryFromScan,
   isSafeVaultDataUrl,
@@ -115,6 +118,7 @@ import {
   fileToDataUrl,
   formatINR,
   renderAvatar,
+  shareOrCopyText,
 } from './ui/domUtils.ts';
 import {
   buildDiagnosticReportText,
@@ -877,6 +881,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     requestGoogleSignInRedirect: () => triggerGoogleSignIn(true, 'wizard'),
     requestGoogleSignOut: async () => {
       await cloudSync?.signOutUser();
+    },
+    getIdToken: async () => {
+      if (!cloudSync) return '';
+      return await cloudSync.getIdToken();
     },
     onTripCreated: (trip, isAdapt, pendingInviteEmails) => {
       const currentUid = latestCloudStatus?.signedIn && latestCloudStatus?.isGoogleVerified ? latestCloudStatus.uid : undefined;
@@ -2373,6 +2381,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
     setDisabled('btn-share-csv', !hasTrip || !hasExpenses);
     setDisabled('btn-export-offline-updates', !hasOps);
     setDisabled('btn-export-json-backup', !hasTrip);
+    setDisabled('btn-clone-trip-template', !hasTrip);
+    setDisabled('btn-export-vault-enc', !hasTrip);
     const subtitle = document.getElementById('share-export-subtitle');
     if (subtitle) {
       subtitle.textContent = activeTrip
@@ -2601,9 +2611,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
         ?.groups.find((g) => g.id === 'pre_bookings')
         ?.items.map((i) => ({ id: i.id, text: i.text })) || [];
 
+      const idToken = cloudSync ? await cloudSync.getIdToken() : '';
+      if (!idToken) {
+        if (statusEl) statusEl.textContent = 'Sign in with Google to auto-scan tickets — saved offline.';
+        return;
+      }
+
       const res = await fetch('./api/ai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           mode: 'wallet_scan',
           tripSummary: activeTrip.title,
@@ -3683,10 +3702,18 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (pendingReceiptFile && navigator.onLine !== false) {
       if (statusEl) statusEl.textContent = 'Reading receipt…';
       try {
+        const idToken = cloudSync ? await cloudSync.getIdToken() : '';
+        if (!idToken) {
+          if (statusEl) statusEl.textContent = 'Sign in with Google to scan receipts — saved offline.';
+          return;
+        }
         const image = await compressImageForAi(pendingReceiptFile);
         const res = await fetch('./api/ai', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify({
             mode: 'expense',
             note,
@@ -3850,6 +3877,147 @@ import { TripWizardController } from './ui/tripWizard.ts';
     });
   }
 
+  function renderHelperBox(query = ''): void {
+    const resultsEl = document.getElementById('helper-jump-results');
+    const tipsEl = document.getElementById('helper-tips-card');
+    const actionsEl = document.getElementById('helper-quick-actions');
+    if (!resultsEl || !tipsEl || !actionsEl) return;
+
+    const q = query.trim().toLowerCase();
+    const results: Array<{ title: string; sub: string; badge: string; action: string; payload: string }> = [];
+
+    if (activeTrip && progress && q) {
+      for (const day of activeTrip.days) {
+        const dayText = `day ${day.day} ${day.title} ${day.region}`.toLowerCase();
+        if (dayText.includes(q)) {
+          results.push({
+            title: `Day ${day.day}: ${day.title}`,
+            sub: day.region || day.date || '',
+            badge: 'Day',
+            action: 'day',
+            payload: String(day.day),
+          });
+        }
+        for (const stop of getStopsForDay(day.day)) {
+          if (`${stop.title} ${stop.desc} ${stop.mapQuery}`.toLowerCase().includes(q)) {
+            results.push({
+              title: stop.title,
+              sub: `Day ${day.day} · ${stop.time}`,
+              badge: 'Stop',
+              action: 'day',
+              payload: String(day.day),
+            });
+          }
+        }
+      }
+      for (const b of activeTrip.bookings) {
+        if (`${b.label} ${b.from || ''} ${b.to || ''} ${b.pnr || ''}`.toLowerCase().includes(q)) {
+          results.push({
+            title: b.from && b.to ? `${b.from} → ${b.to}` : b.label,
+            sub: `${b.date}${b.pnr ? ` · ${b.pnr}` : ''}`,
+            badge: 'Booking',
+            action: 'tab',
+            payload: 'logistics',
+          });
+        }
+      }
+      for (const ex of Object.values(expensesMap)) {
+        if (`${ex.title} ${ex.category}`.toLowerCase().includes(q)) {
+          results.push({
+            title: ex.title,
+            sub: `Day ${ex.day} · ${formatINR(ex.amount)}`,
+            badge: 'Expense',
+            action: 'tab',
+            payload: 'budget',
+          });
+        }
+      }
+    }
+
+    if (q) {
+      resultsEl.innerHTML = results.length
+        ? results
+            .slice(0, 10)
+            .map(
+              (r) =>
+                `<button type="button" class="helper-result-row" data-app-action="helper-jump-go" data-jump-type="${escapeHtml(r.action)}" data-jump-val="${escapeHtml(r.payload)}">` +
+                  `<span class="helper-result-main"><span class="helper-result-title">${escapeHtml(r.title)}</span><span class="helper-result-sub">${escapeHtml(r.sub)}</span></span>` +
+                  `<span class="helper-result-badge">${escapeHtml(r.badge)}</span>` +
+                '</button>'
+            )
+            .join('')
+        : '<p class="muted-note-sm m-0">No matching days, stops, bookings, or expenses in this trip.</p>';
+    } else {
+      resultsEl.innerHTML = '';
+    }
+
+    const tab = activeTrip && progress ? progress.activeTab : 'home';
+    const tipMap: Record<string, { title: string; items: string[] }> = {
+      itinerary: {
+        title: 'Trip Tab Tips',
+        items: [
+          'Tap any stop to edit timings, map links, or notes — changes sync automatically when online.',
+          'Check off stops as you finish them to track day progress.',
+          'Use "More details" inside Add/Edit Stop to log opening hours or transit reminders.',
+        ],
+      },
+      logistics: {
+        title: 'Bookings Tab Tips',
+        items: [
+          'Tap Copy PNR on boarding passes for quick check-in at airports and stations.',
+          'Boarding passes and IDs stay privately on this device inside Tickets & Documents.',
+          'Switch to Checklist for Pre-Trip, Mid-Trip, and Return tasks.',
+        ],
+      },
+      budget: {
+        title: 'Budget & UPI Tips',
+        items: [
+          'Use Quick Add to log expenses offline (e.g., "Lunch 1200 UPI paid by me").',
+          'Open Balances → UPI Pay to save a friend’s UPI ID locally and launch GPay/PhonePe/Paytm in one tap.',
+          'Mark settled once paid to keep Who Paid What up to date.',
+        ],
+      },
+      group: {
+        title: 'Group & Sync Tips',
+        items: [
+          'Invite collaborators using their verified Google email — invite links alone never grant access.',
+          'Overlapping edits appear under Conflicts so the trip owner can Accept, Reject, or Keep Both.',
+          'Use Sync Now under Offline whenever reconnecting after low-signal travel.',
+        ],
+      },
+      home: {
+        title: 'Getting Started',
+        items: [
+          'Start with New Trip to plan from bookings or pasted notes — works offline too.',
+          'Join a friend’s trip via Manage Members or an incoming invitation banner.',
+          'Install Trip Pocket Guide to your home screen for fast offline access.',
+        ],
+      },
+    };
+    const tip = tipMap[tab] || tipMap.home;
+    tipsEl.innerHTML =
+      `<p class="helper-tips-title">${escapeHtml(tip.title)}</p>` +
+      `<ul class="helper-tips-list">${tip.items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`;
+
+    const actionButtons: Array<{ label: string; action: string; primary?: boolean }> = activeTrip
+      ? [
+          { label: '+ Add Stop', action: 'helper-add-stop', primary: true },
+          { label: '+ Log Expense', action: 'helper-log-expense' },
+          { label: 'Share Summary', action: 'helper-share-summary' },
+          { label: 'Edit Trip', action: 'helper-adapt-trip' },
+        ]
+      : [
+          { label: '+ New Trip', action: 'open-wizard', primary: true },
+          { label: 'Your Trips', action: 'open-trip-switcher' },
+        ];
+    actionsEl.innerHTML = actionButtons
+      .map(
+        (b) =>
+          `<button type="button" class="btn btn-sm${b.primary ? ' btn-primary' : ''}" data-app-action="${escapeHtml(b.action)}">${escapeHtml(b.label)}</button>`
+      )
+      .join('');
+  }
+
   function renderAll(): void {
     renderHeader();
     if (!activeTrip || !progress) return;
@@ -3882,6 +4050,66 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (action === 'home-scroll-top') {
       closeToolsMenu();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (action === 'open-helper-box') {
+      closeToolsMenu();
+      const input = document.getElementById('helper-jump-input') as HTMLInputElement | null;
+      if (input) input.value = '';
+      renderHelperBox('');
+      openManagedModal(document.getElementById('helper-box-modal'));
+      setTimeout(() => input?.focus(), 20);
+      return;
+    }
+    if (action === 'close-helper-box') {
+      closeManagedModal(document.getElementById('helper-box-modal'));
+      return;
+    }
+    if (action === 'helper-jump-go' && activeTrip && progress) {
+      const jumpType = btn.getAttribute('data-jump-type') || '';
+      const jumpVal = btn.getAttribute('data-jump-val') || '';
+      closeManagedModal(document.getElementById('helper-box-modal'));
+      if (jumpType === 'day') {
+        const d = Number(jumpVal) || 1;
+        progress.activeTab = 'itinerary';
+        progress.activeDay = Math.max(1, Math.min(activeTrip.totalDays, d));
+        progress.showAllDays = false;
+        persistProgress(false);
+        renderAll();
+      } else if (jumpType === 'tab' && (jumpVal === 'logistics' || jumpVal === 'budget' || jumpVal === 'group' || jumpVal === 'itinerary')) {
+        progress.activeTab = jumpVal;
+        persistProgress(false);
+        renderAll();
+      }
+      return;
+    }
+    if (action === 'helper-add-stop' && activeTrip && progress) {
+      closeManagedModal(document.getElementById('helper-box-modal'));
+      stopEditorView.openNew(progress.activeDay || 1);
+      return;
+    }
+    if (action === 'helper-log-expense' && activeTrip && progress) {
+      closeManagedModal(document.getElementById('helper-box-modal'));
+      balancesView.openExpenseEditor();
+      return;
+    }
+    if (action === 'helper-share-summary' && activeTrip) {
+      closeManagedModal(document.getElementById('helper-box-modal'));
+      const summary = [
+        `${activeTrip.title} (${activeTrip.dateLabel})`,
+        `Route: ${activeTrip.legs.map((l) => l.name).join(' → ')}`,
+        ...activeTrip.bookings.map((b) => `• ${buildBookingIconLabel(b.type)}: ${b.from && b.to ? `${b.from} → ${b.to}` : b.label} (${b.date})${b.pnr ? ` · ${b.pnr}` : ''}`),
+      ].join('\n');
+      void shareOrCopyText(activeTrip.title, summary, copyToClipboard).then((result) => {
+        if (result === 'copied') showToast('Trip summary copied!');
+        else if (result === 'failed') showToast('Could not share or copy summary.');
+      });
+      return;
+    }
+    if (action === 'helper-adapt-trip' && activeTrip) {
+      closeManagedModal(document.getElementById('helper-box-modal'));
+      void ensureCloudSync();
+      wizard.openAdapt(activeTrip);
       return;
     }
     if (action === 'open-wizard') {
@@ -4473,9 +4701,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const balances = computeTravelerBalances(Object.values(expensesMap), Object.values(settlementsMap), activeTrip.travelers);
       const settlements = computeSimplifiedSettlements(balances);
       const total = Object.values(expensesMap).reduce((s, ex) => s + (ex.amount || 0), 0);
-      void copyToClipboard(formatBalancesShareText(activeTrip.title, balances, settlements, total)).then((ok) =>
-        showToast(ok ? 'Copied Who Paid What summary!' : 'Could not copy.')
-      );
+      const text = formatBalancesShareText(activeTrip.title, balances, settlements, total);
+      void shareOrCopyText(`${activeTrip.title} — Who Paid What`, text, copyToClipboard).then((result) => {
+        if (result === 'copied') showToast('Copied Who Paid What summary!');
+        else if (result === 'failed') showToast('Could not share or copy.');
+      });
       return;
     }
     if (action === 'share-trip-summary' && activeTrip) {
@@ -4484,7 +4714,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
         `Route: ${activeTrip.legs.map((l) => l.name).join(' → ')}`,
         ...activeTrip.bookings.map((b) => `• ${buildBookingIconLabel(b.type)}: ${b.from && b.to ? `${b.from} → ${b.to}` : b.label} (${b.date})${b.pnr ? ` · ${b.pnr}` : ''}`),
       ].join('\n');
-      void copyToClipboard(summary).then((ok) => showToast(ok ? 'Trip summary copied!' : 'Could not copy.'));
+      void shareOrCopyText(activeTrip.title, summary, copyToClipboard).then((result) => {
+        if (result === 'copied') showToast('Trip summary copied!');
+        else if (result === 'failed') showToast('Could not share or copy.');
+      });
       return;
     }
     if (action === 'open-calendar-modal' && activeTrip) {
@@ -4968,6 +5201,36 @@ import { TripWizardController } from './ui/tripWizard.ts';
       showToast('Downloaded JSON backup.');
       return;
     }
+    if (action === 'clone-trip-template' && activeTrip) {
+      const currentUid = latestCloudStatus?.signedIn && latestCloudStatus?.isGoogleVerified ? latestCloudStatus.uid : '';
+      const cloned = cloneTripAsTemplate(activeTrip);
+      saveTripPlan(storage, cloned, undefined, currentUid || undefined);
+      setActiveTripId(storage, cloned.id);
+      hubIndex = loadHubIndex(storage);
+      activeTrip = cloned;
+      progress = loadTripProgress(storage, cloned);
+      expensesMap = {};
+      settlementsMap = {};
+      saveTripProgress(storage, cloned.id, progress);
+      closeManagedModal(document.getElementById('share-export-modal'));
+      renderAll();
+      showToast(`Cloned "${cloned.title}" starting ${cloned.startDate}. Use Edit Trip to adjust dates.`);
+      return;
+    }
+    if (action === 'export-vault-enc' && activeTrip) {
+      const pwInput = document.getElementById('vault-enc-passphrase') as HTMLInputElement | null;
+      const passphrase = pwInput?.value || '';
+      void exportTripVaultEncrypted(activeTrip.id, passphrase)
+        .then((encText) => {
+          downloadFile(encText, `${activeTrip!.id}.tpg-vault.enc`, 'application/json');
+          if (pwInput) pwInput.value = '';
+          showToast('Encrypted vault backup downloaded.');
+        })
+        .catch((err: unknown) => {
+          showToast(err instanceof Error ? err.message : 'Could not export vault backup.');
+        });
+      return;
+    }
     if (action === 'toggle-tools-menu') {
       const pop = document.getElementById('header-tools-popover');
       const open = !pop?.classList.contains('is-open');
@@ -5207,6 +5470,33 @@ import { TripWizardController } from './ui/tripWizard.ts';
       (el as HTMLInputElement).value = '';
       return;
     }
+    if (el.id === 'vault-enc-import-input') {
+      const file = (el as HTMLInputElement).files?.[0];
+      if (!file) return;
+      if (!activeTrip) {
+        showToast('Open a trip first to restore its document vault.');
+        (el as HTMLInputElement).value = '';
+        return;
+      }
+      const pwInput = document.getElementById('vault-enc-passphrase') as HTMLInputElement | null;
+      const passphrase = pwInput?.value || '';
+      const targetTripId = activeTrip.id;
+      void file
+        .text()
+        .then((raw) => importTripVaultEncrypted(raw, passphrase, targetTripId))
+        .then((count) => {
+          if (pwInput) pwInput.value = '';
+          void refreshVaultList();
+          showToast(`Restored ${count} document${count === 1 ? '' : 's'} into Tickets & Documents.`);
+        })
+        .catch((err: unknown) => {
+          showToast(err instanceof Error ? err.message : 'Could not restore encrypted vault backup.');
+        })
+        .finally(() => {
+          (el as HTMLInputElement).value = '';
+        });
+      return;
+    }
     if (el.id === 'json-backup-input') {
       const file = (el as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -5259,6 +5549,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (el.id === 'itinerary-search-input') {
       searchQuery = el.value;
       renderItinerary();
+      return;
+    }
+    if (el.id === 'helper-jump-input') {
+      renderHelperBox(el.value);
       return;
     }
     if (el.hasAttribute('data-wallet-key') && progress) {
@@ -5478,7 +5772,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       document.getElementById('header-tools-popover')?.classList.remove('is-open');
       document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
       document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');
-      ['trip-switcher-modal', 'trip-wizard-modal', 'expense-editor-modal', 'print-keepsake-modal', 'calendar-export-modal', 'share-export-modal', 'reset-data-modal', 'vault-viewer-modal', 'ios-install-modal'].forEach((id) => {
+      ['trip-switcher-modal', 'trip-wizard-modal', 'expense-editor-modal', 'print-keepsake-modal', 'calendar-export-modal', 'share-export-modal', 'reset-data-modal', 'vault-viewer-modal', 'helper-box-modal', 'ios-install-modal'].forEach((id) => {
         const el = document.getElementById(id);
         if (el?.classList.contains('is-open')) {
           if (id === 'trip-wizard-modal') {
@@ -5490,21 +5784,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
         }
       });
       return;
-    }
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (activeTrip && progress && progress.activeTab === 'itinerary') {
-      if (e.key === '[' && progress.activeDay > 1) {
-        progress.activeDay -= 1;
-        progress.showAllDays = false;
-        persistProgress(false);
-        renderItinerary();
-      } else if (e.key === ']' && progress.activeDay < activeTrip.totalDays) {
-        progress.activeDay += 1;
-        progress.showAllDays = false;
-        persistProgress(false);
-        renderItinerary();
-      }
     }
   });
 
