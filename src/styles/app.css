@@ -4246,6 +4246,14 @@ html[data-theme="dark"] .tools-popover {
   transform: translateY(0) scale(1);
 }
 
+@media (min-width: 769px) {
+  .tools-popover {
+    max-height: calc(100dvh - 84px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 .tools-menu-item {
   width: 100%;
   min-height: 44px;
@@ -4530,6 +4538,10 @@ html[data-theme="dark"] .tools-popover {
 }
 
 @media (max-width: 768px) {
+  html {
+    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+
   .main-tabs {
     display: none;
   }
@@ -5799,7 +5811,7 @@ html[data-theme="dark"] .tools-popover {
     --ink-inverse: #ffffff;
     --muted: #44403c;
     --subtle: #57534e;
-    --teal: #0d9488;
+    --teal: #0a7c73;
     --teal-dark: #0f766e;
     --teal-soft: #faf8f5;
     --teal-border: #d5cdc0;
@@ -9785,7 +9797,7 @@ html[data-theme="dark"] .conflict-card {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
+  min-height: 36px;
   padding: 4px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -10686,8 +10698,8 @@ html[data-theme="dark"] .invite-email-warn {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 32px;
-  padding: 4px 12px;
+  min-height: 36px;
+  padding: 4px 13px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
@@ -10737,7 +10749,7 @@ html[data-theme="dark"] .invite-email-warn {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: 36px;
   list-style: none;
   cursor: pointer;
   font-size: 13px;
@@ -10766,7 +10778,7 @@ html[data-theme="dark"] .invite-email-warn {
 }
 
 .group-disclosure-card > .group-disclosure-summary {
-  min-height: 28px;
+  min-height: 36px;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -10861,8 +10873,8 @@ html[data-theme="dark"] .invite-email-warn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 36px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -15128,6 +15140,11 @@ progress.m3-spinner:indeterminate {
   #wallet-section-card {
     position: sticky;
     top: 88px;
+    max-height: calc(100dvh - 108px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
   }
 
   #unified-checklist-card {
@@ -15137,7 +15154,7 @@ progress.m3-spinner:indeterminate {
   /* 4. Budget Tab — Persistent Sticky KPI Rail + Right Active Panel */
   .budget-desktop-grid {
     display: grid;
-    grid-template-columns: 360px minmax(0, 1fr);
+    grid-template-columns: 380px minmax(0, 1fr);
     gap: 24px;
     align-items: start;
   }
@@ -15146,6 +15163,22 @@ progress.m3-spinner:indeterminate {
     position: sticky;
     top: 88px;
     margin-bottom: 0;
+    max-height: calc(100dvh - 108px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  .budget-desktop-grid .budget-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .budget-desktop-grid .budget-kpi-tile:last-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
   }
 
   .budget-desktop-grid .budget-hero-actions {
@@ -15215,11 +15248,20 @@ progress.m3-spinner:indeterminate {
     position: sticky;
     top: 88px;
     min-width: 0;
+    max-height: calc(100dvh - 108px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
   }
 
   .group-members-side > .group-card {
     margin-top: 0 !important;
     margin-bottom: 0;
+  }
+
+  .group-members-side .role-matrix {
+    grid-template-columns: 1fr;
   }
 
   #group-subtab-conflicts > .card,
@@ -15375,6 +15417,100 @@ html.is-theme-fading .main-tabs {
   ::view-transition-new(*) {
     animation: none !important;
   }
+}
+
+/* ==========================================================================
+   Shared Modal Footers & Utility Classes (Inline Style Cleanup)
+   ========================================================================== */
+.modal-footer-end,
+.modal-footer-between {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.modal-footer-end {
+  justify-content: flex-end;
+}
+
+.modal-footer-between {
+  justify-content: space-between;
+}
+
+.modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.flex-1 {
+  flex: 1 1 auto;
+}
+
+.cursor-pointer {
+  cursor: pointer;
+}
+
+.cap-edit-input-wrap {
+  flex: 1 1 110px;
+}
+
+.cap-edit-input {
+  width: 100%;
+  text-align: left;
+}
+
+.cash-buffer-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.weather-backup-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.muted-note-sm,
+.wizard-quick-fill-label {
+  font-size: 12px;
+}
+
+.wizard-quick-fill-label {
+  font-weight: 600;
+}
+
+.wizard-parse-kept-note {
+  font-size: 12.5px;
+}
+
+.wizard-no-changes-note {
+  font-size: 13px;
+}
+
+/* Appearance Toggle Icon & Label Alignment */
+.theme-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.theme-icon {
+  flex-shrink: 0;
+}
+
+.theme-icon-sun {
+  display: none;
+}
+
+html[data-theme="dark"] .theme-icon-moon {
+  display: none;
+}
+
+html[data-theme="dark"] .theme-icon-sun {
+  display: block;
 }
 
 

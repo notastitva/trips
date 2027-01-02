@@ -1301,7 +1301,7 @@ export class TripWizardController {
         `<textarea id="wiz-source-text" class="text-input wizard-text-box mt-sm${textErr ? ' is-invalid' : ''}" rows="5" maxlength="${TEXT_ITINERARY_MAX_CHARS}" placeholder="e.g., 5 days in Goa for 4 friends from 2027-02-12 to 2027-02-16. Budget ₹48k. Beaches, cafes & sunset spots…" aria-invalid="${textErr ? 'true' : 'false'}">${escapeHtml(rawText)}</textarea>` +
         (textErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(textErr)}</p>` : '') +
         '<div class="wizard-text-actions mt-sm">' +
-          '<span class="wizard-muted-note" style="font-size:12px;">' +
+          '<span class="wizard-muted-note muted-note-sm">' +
             (this.aiConfigured === false
               ? 'Offline parser ready'
               : navigator.onLine === false
@@ -1314,11 +1314,11 @@ export class TripWizardController {
           ? '<div class="wizard-parse-summary mt-sm">' +
               `<div class="wizard-parse-summary-head"><strong>${escapeHtml(this.draft.textParseSummary)}</strong><span class="wizard-source-badge">${this.draft.textParseSource === 'ai' ? 'AI' : 'Offline'}</span></div>` +
               (importedStops > 0
-                ? `<p class="m-0 mt-xs" style="font-size:12.5px;">Kept <strong>${(this.draft.importedDays || []).length} day(s)</strong> and <strong>${importedStops} stop(s)</strong>.</p>`
+                ? `<p class="m-0 mt-xs wizard-parse-kept-note">Kept <strong>${(this.draft.importedDays || []).length} day(s)</strong> and <strong>${importedStops} stop(s)</strong>.</p>`
                 : '') +
               (missing.length
                 ? '<div class="wizard-missing-chips mt-xs">' +
-                    '<span style="font-size:12px;font-weight:600;">Quick fill:</span>' +
+                    '<span class="wizard-quick-fill-label">Quick fill:</span>' +
                     missing
                       .map((m) => {
                         const meta = MISSING_FIELD_META[m] || { label: m };
@@ -1656,7 +1656,7 @@ export class TripWizardController {
               (diff.hasChanges
                 ? `<div class="wizard-bottom-diff-line">${this.renderDiffSummaryPills(diff)}</div>` +
                   `<button type="button" class="inline-disclosure-btn" data-wiz-action="toggle-diff-panel">${this.showDiffPanel ? 'Hide details' : 'View changes'}</button>`
-                : '<span class="wizard-muted-note" style="font-size:13px;">No changes yet</span>') +
+                : '<span class="wizard-muted-note wizard-no-changes-note">No changes yet</span>') +
             '</div>' +
             '<div class="wizard-bottom-actions">' +
               `<button type="button" class="btn btn-primary" data-wiz-action="save-adapt"${canSave ? '' : ' disabled'}>` +

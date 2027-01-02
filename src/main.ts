@@ -330,7 +330,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
             '</div>' +
             '<div class="member-row-actions">' +
               (canRespond
-                ? `<button type="button" class="btn btn-sm btn-teal" data-app-action="accept-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" data-invite-id="${escapeHtml(inv.inviteId)}">Accept</button>` +
+                ? `<button type="button" class="btn btn-sm btn-primary" data-app-action="accept-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" data-invite-id="${escapeHtml(inv.inviteId)}">Accept</button>` +
                   `<button type="button" class="btn btn-sm" data-app-action="decline-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" data-invite-id="${escapeHtml(inv.inviteId)}">Decline</button>`
                 : `<button type="button" class="btn btn-sm" data-app-action="dismiss-inbox-invite" data-code="${escapeHtml(inv.tripCode)}" aria-label="Dismiss invite">Dismiss</button>`) +
             '</div>' +
@@ -2122,7 +2122,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
         cardList.innerHTML =
           '<div class="booking-empty-state">' +
             '<p class="wallet-summary-empty m-0">No bookings added yet. Tap <strong>+</strong> to add flights, trains, stays, or permits.</p>' +
-            '<button type="button" class="btn btn-sm btn-teal mt-xs no-print hide-mobile-fab-dup" data-app-action="adapt-trip">+ Add Booking</button>' +
+            '<button type="button" class="btn btn-sm btn-primary mt-xs no-print hide-mobile-fab-dup" data-app-action="adapt-trip">+ Add Booking</button>' +
           '</div>';
       } else {
         cardList.innerHTML = sorted
@@ -3210,7 +3210,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
               '<div class="member-row-actions">' +
                 (canResendPendingInvite(inv, nowMs) && status?.tripCode
                   ? (draft?.email
-                      ? `<button type="button" class="btn btn-sm btn-teal" data-app-action="resend-invite" data-id="${escapeHtml(inv.id)}">Resend</button>`
+                      ? `<button type="button" class="btn btn-sm btn-primary" data-app-action="resend-invite" data-id="${escapeHtml(inv.id)}">Resend</button>`
                       : '') +
                     (mailtoHref
                       ? `<a class="btn btn-sm" href="${escapeHtml(mailtoHref)}">Email</a>`
@@ -3218,7 +3218,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
                     `<button type="button" class="btn btn-sm" data-app-action="copy-email-invite-link" data-code="${escapeHtml(status.tripCode)}">Link</button>`
                   : '') +
                 (canReissueInvite(inv, nowMs) && draft?.email
-                  ? `<button type="button" class="btn btn-sm btn-teal" data-app-action="reinvite-email" data-id="${escapeHtml(inv.id)}">Re-invite</button>`
+                  ? `<button type="button" class="btn btn-sm btn-primary" data-app-action="reinvite-email" data-id="${escapeHtml(inv.id)}">Re-invite</button>`
                   : '') +
                 (inv.status === 'pending' && !isExpired
                   ? `<button type="button" class="btn btn-sm" data-app-action="revoke-invite" data-id="${escapeHtml(inv.id)}">Revoke</button>`
@@ -3260,7 +3260,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
                       ? `<button type="button" class="btn btn-sm btn-danger" data-app-action="confirm-remove-member" data-uid="${escapeHtml(m.uid)}">Remove</button>` +
                         `<button type="button" class="btn btn-sm" data-app-action="cancel-remove-member">Cancel</button>`
                       : isConfirmingTransfer
-                        ? `<button type="button" class="btn btn-sm btn-teal" data-app-action="confirm-transfer-owner" data-uid="${escapeHtml(m.uid)}">Confirm Transfer</button>` +
+                        ? `<button type="button" class="btn btn-sm btn-primary" data-app-action="confirm-transfer-owner" data-uid="${escapeHtml(m.uid)}">Confirm Transfer</button>` +
                           `<button type="button" class="btn btn-sm" data-app-action="cancel-transfer-owner">Cancel</button>`
                         : `<button type="button" class="btn btn-sm" data-app-action="transfer-owner" data-uid="${escapeHtml(m.uid)}">Make Owner</button>` +
                           `<button type="button" class="btn btn-sm" data-app-action="remove-member" data-uid="${escapeHtml(m.uid)}">Remove</button>`
@@ -3536,7 +3536,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
               (isOwner
                 ? `<input type="text" class="text-input conflict-note-input" id="conflict-note-${escapeHtml(r.id)}" placeholder="Optional owner note (e.g. reason)" maxlength="240" autocomplete="off" />` +
                   '<div class="conflict-actions">' +
-                    `<button type="button" class="btn btn-sm btn-teal" data-app-action="conflict-accept" data-id="${escapeHtml(r.id)}">Accept</button>` +
+                    `<button type="button" class="btn btn-sm btn-primary" data-app-action="conflict-accept" data-id="${escapeHtml(r.id)}">Accept</button>` +
                     `<button type="button" class="btn btn-sm btn-danger" data-app-action="conflict-reject" data-id="${escapeHtml(r.id)}">Reject</button>` +
                     (canKeepBoth
                       ? `<button type="button" class="btn btn-sm" data-app-action="conflict-keep-both" data-id="${escapeHtml(r.id)}">Keep Both</button>`
@@ -3786,7 +3786,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const meta = document.getElementById('meta-theme-color');
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#141311' : '#0a7c73');
     const lbl = document.getElementById('theme-toggle-label');
-    if (lbl) lbl.textContent = theme === 'dark' ? 'Day' : 'Night';
+    if (lbl) lbl.textContent = theme === 'dark' ? 'Switch to Day' : 'Switch to Night';
+    const btn = document.getElementById('btn-theme-toggle');
+    if (btn) btn.setAttribute('aria-label', theme === 'dark' ? 'Switch to day appearance' : 'Switch to night appearance');
   }
 
   function applyThemeWithTransition(theme: 'light' | 'dark', triggerEl?: HTMLElement | null): void {
@@ -5157,7 +5159,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           };
           await saveVaultDocument(docObj);
           await refreshVaultList();
-          showToast(`Saved "${file.name}" offline on this phone.`);
+          showToast(`Saved "${file.name}" offline on this device.`);
           await extractWalletFromDoc(docObj);
           if (pendingWalletScan) {
             const refined = inferVaultCategoryFromScan(pendingWalletScan, docObj.category);

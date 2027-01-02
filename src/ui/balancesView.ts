@@ -424,7 +424,7 @@ export class BalancesViewController {
           )
           .join('') +
         (payerRem !== 0 && draft.amount > 0
-          ? `<div class="wizard-subhead mt-xs"><span class="wizard-muted-note" style="font-size:12px;">Remaining to assign: <strong class="tabular">${escapeHtml(formatINR(payerRem))}</strong></span><button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-payers">Fill Remaining</button></div>`
+          ? `<div class="wizard-subhead mt-xs"><span class="wizard-muted-note muted-note-sm">Remaining to assign: <strong class="tabular">${escapeHtml(formatINR(payerRem))}</strong></span><button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-payers">Fill Remaining</button></div>`
           : '') +
         '</div>'
       : '<div class="wizard-chip-row">' +
@@ -446,7 +446,7 @@ export class BalancesViewController {
       splitSection = `<p class="wizard-muted-note m-0" id="exp-equal-preview">Split equally across ${activeCount} traveler${activeCount === 1 ? '' : 's'} (${draft.amount > 0 ? escapeHtml(formatINR(Math.round(draft.amount / Math.max(1, activeCount)))) : '₹0'} each approx.).</p>`;
     } else if (draft.splitMode === 'selected') {
       splitSection =
-        '<p class="wizard-muted-note m-0" style="margin-bottom:8px;">Uncheck yourself if you paid for someone else without involving yourself.</p>' +
+        '<p class="wizard-muted-note m-0 mb-xs">Uncheck yourself if you paid for someone else without involving yourself.</p>' +
         '<div class="wizard-chip-row">' +
           selectableParticipants
             .map(
@@ -472,7 +472,7 @@ export class BalancesViewController {
           )
           .join('') +
         `<div class="wizard-subhead mt-xs${exactRem !== 0 && draft.amount > 0 ? '' : ' is-hidden'}" id="exp-exact-rem-wrap">` +
-          `<span class="wizard-muted-note" style="font-size:12px;">Remaining to split: <strong class="tabular" id="exp-exact-rem-val">${escapeHtml(formatINR(exactRem))}</strong></span>` +
+          `<span class="wizard-muted-note muted-note-sm">Remaining to split: <strong class="tabular" id="exp-exact-rem-val">${escapeHtml(formatINR(exactRem))}</strong></span>` +
           '<button type="button" class="btn btn-sm inline-balance-btn" data-exp-action="balance-exact">Fill Remaining</button>' +
         '</div>' +
         '</div>';
@@ -486,7 +486,7 @@ export class BalancesViewController {
             const est = totalWt > 0 && draft.amount > 0 ? Math.round((draft.amount * wt) / totalWt) : 0;
             return (
               '<label class="split-input-row">' +
-                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(labelName(t))} <span class="wizard-muted-note tabular" data-exp-share-preview="${escapeHtml(t.id)}" style="font-size:12px;">${est > 0 ? `(${escapeHtml(formatINR(est))})` : ''}</span></span>` +
+                `<span class="split-row-name">${renderAvatar(t.name, t.color)} ${escapeHtml(labelName(t))} <span class="wizard-muted-note muted-note-sm tabular" data-exp-share-preview="${escapeHtml(t.id)}">${est > 0 ? `(${escapeHtml(formatINR(est))})` : ''}</span></span>` +
                 `<input type="number" min="0" step="0.5" class="text-input tabular split-num-input" data-exp-share-wt="${escapeHtml(t.id)}" value="${wt}" placeholder="1" />` +
               '</label>'
             );
