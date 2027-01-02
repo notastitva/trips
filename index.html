@@ -8,7 +8,7 @@
   <meta property="og:title" content="Trip Pocket Guide" />
   <meta property="og:description" content="Plan multi-location trips from your bookings, collaborate in real time, and split expenses effortlessly." />
   <meta property="og:type" content="website" />
-  <meta name="theme-color" content="#0d9488" id="meta-theme-color" />
+  <meta name="theme-color" content="#0a7c73" id="meta-theme-color" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -23,7 +23,7 @@
         if (t === 'dark') {
           document.documentElement.setAttribute('data-theme', 'dark');
           var m = document.getElementById('meta-theme-color');
-          if (m) m.setAttribute('content', '#161412');
+          if (m) m.setAttribute('content', '#141311');
         }
       } catch (_) {}
     })();
@@ -1173,6 +1173,7 @@
           </svg>
         </button>
       </div>
+      <progress class="m3-linear-progress trip-switcher-progress-bar is-danger is-hidden" id="trip-switcher-delete-progress" aria-label="Removing trip"></progress>
       <div class="cloud-invites-section is-hidden mb-sm" id="switcher-incoming-section">
         <p class="cloud-code-label m-0 mb-xs">Invitations for You</p>
         <div id="switcher-incoming-list" class="member-list"></div>
