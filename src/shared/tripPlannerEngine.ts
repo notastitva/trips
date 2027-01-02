@@ -904,3 +904,130 @@ export function adaptTripToUpdatedBookings(
     updatedAt: Date.now(),
   }) as TripDefinition;
 }
+
+export interface AdaptTripDiff {
+  hasChanges: boolean;
+  titleChanged: boolean;
+  dateRangeChanged: boolean;
+  dayDelta: number;
+  addedBookings: BookingItem[];
+  removedBookings: BookingItem[];
+  updatedBookings: Array<{ before: BookingItem; after: BookingItem }>;
+  budgetDelta: number;
+  cashBufferChanged: boolean;
+  prefsChanged: boolean;
+  preservedStopsCount: number;
+  droppedDaysCount: number;
+  droppedStopsCount: number;
+  addedLegNames: string[];
+  removedLegNames: string[];
+  travelerDelta: number;
+}
+
+function bookingSignature(b: BookingItem): string {
+  return JSON.stringify([
+    b.type,
+    b.label,
+    b.from || '',
+    b.to || '',
+    b.destination || '',
+    b.date,
+    b.endDate || '',
+    b.startTime || '',
+    b.endTime || '',
+    b.pnr || '',
+    b.cost || 0,
+    Boolean(b.prepaid),
+  ]);
+}
+
+/**
+ * Pure diff helper comparing an existing TripDefinition with an adapted preview
+ * so the Edit/Adapt Trip screen can show transparent before/after impact.
+ */
+export function computeAdaptDiff(existing: TripDefinition, preview: TripDefinition): AdaptTripDiff {
+  const titleChanged = existing.title.trim() !== preview.title.trim();
+  const dateRangeChanged = existing.startDate !== preview.startDate || existing.endDate !== preview.endDate;
+  const dayDelta = preview.totalDays - existing.totalDays;
+  const budgetDelta = preview.defaultBudgetCap - existing.defaultBudgetCap;
+  const cashBufferChanged = String(existing.defaultCashBuffer || '') !== String(preview.defaultCashBuffer || '');
+  const travelerDelta = preview.travelers.length - existing.travelers.length;
+
+  const oldBookingsMap = new Map(existing.bookings.map((b) => [b.id, b]));
+  const newBookingsMap = new Map(preview.bookings.map((b) => [b.id, b]));
+  const addedBookings: BookingItem[] = [];
+  const removedBookings: BookingItem[] = [];
+  const updatedBookings: Array<{ before: BookingItem; after: BookingItem }> = [];
+
+  for (const nb of preview.bookings) {
+    const ob = oldBookingsMap.get(nb.id);
+    if (!ob) addedBookings.push(nb);
+    else if (bookingSignature(ob) !== bookingSignature(nb)) updatedBookings.push({ before: ob, after: nb });
+  }
+  for (const ob of existing.bookings) {
+    if (!newBookingsMap.has(ob.id)) removedBookings.push(ob);
+  }
+
+  const oldLegSet = new Set(existing.legs.map((l) => l.name.toLowerCase()));
+  const newLegSet = new Set(preview.legs.map((l) => l.name.toLowerCase()));
+  const addedLegNames = preview.legs.filter((l) => !oldLegSet.has(l.name.toLowerCase())).map((l) => l.name);
+  const removedLegNames = existing.legs.filter((l) => !newLegSet.has(l.name.toLowerCase())).map((l) => l.name);
+
+  const newDayDates = new Set(preview.days.map((d) => d.date));
+  let preservedStopsCount = 0;
+  let droppedDaysCount = 0;
+  let droppedStopsCount = 0;
+  for (const oldDay of existing.days) {
+    const oldPlanStops = oldDay.stops.filter((s) => !s.bookingId && !s.id.includes('_st_'));
+    if (newDayDates.has(oldDay.date)) {
+      preservedStopsCount += oldPlanStops.length;
+    } else {
+      droppedDaysCount += 1;
+      droppedStopsCount += oldPlanStops.length;
+    }
+  }
+
+  const oldVibes = [...(existing.preferences?.vibes || [])].sort().join(',');
+  const newVibes = [...(preview.preferences?.vibes || [])].sort().join(',');
+  const prefsChanged =
+    oldVibes !== newVibes ||
+    existing.preferences?.pace !== preview.preferences?.pace ||
+    (existing.preferences?.mustDos || '').trim() !== (preview.preferences?.mustDos || '').trim() ||
+    (existing.preferences?.constraints || '').trim() !== (preview.preferences?.constraints || '').trim() ||
+    JSON.stringify(existing.preferences?.perLegNotes || {}) !== JSON.stringify(preview.preferences?.perLegNotes || {}) ||
+    existing.legs.some((l) => l.cashHeavy) !== preview.legs.some((l) => l.cashHeavy);
+
+  const hasChanges = Boolean(
+    titleChanged ||
+      dateRangeChanged ||
+      addedBookings.length ||
+      removedBookings.length ||
+      updatedBookings.length ||
+      budgetDelta !== 0 ||
+      cashBufferChanged ||
+      prefsChanged ||
+      addedLegNames.length ||
+      removedLegNames.length ||
+      travelerDelta !== 0
+  );
+
+  return {
+    hasChanges,
+    titleChanged,
+    dateRangeChanged,
+    dayDelta,
+    addedBookings,
+    removedBookings,
+    updatedBookings,
+    budgetDelta,
+    cashBufferChanged,
+    prefsChanged,
+    preservedStopsCount,
+    droppedDaysCount,
+    droppedStopsCount,
+    addedLegNames,
+    removedLegNames,
+    travelerDelta,
+  };
+}
+

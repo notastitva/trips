@@ -8,6 +8,7 @@ import {
   validateStep3BudgetGroup,
   validateStep4Preferences,
   validateStep5Create,
+  validateQuickCreate,
   validateTextInput,
   type WizardAuthUser,
 } from '../src/shared/wizardValidation.ts';
@@ -168,5 +169,30 @@ describe('wizardValidation stop checks', () => {
       adapted.legs.map((l) => l.name),
       ['Udaipur', 'Jodhpur']
     );
+  });
+
+  it('validateQuickCreate allows creating with just title and valid dates while enforcing safety checks', () => {
+    const minimal = makeDraft({
+      title: 'Goa Weekend',
+      startDate: '2027-02-12',
+      endDate: '2027-02-14',
+      bookings: [],
+      preferences: { vibes: [], pace: 'balanced', mustDos: '', constraints: '', perLegNotes: {} },
+    });
+    const inf = inferDateRangeAndLegs(minimal.bookings, minimal.manualLocations, minimal.startDate, minimal.endDate);
+    assert.equal(validateQuickCreate(minimal, VERIFIED_USER, inf).valid, true);
+    assert.equal(validateQuickCreate(minimal, null, inf).valid, false);
+
+    const underBooked = makeDraft({
+      title: 'Goa',
+      startDate: '2027-02-12',
+      endDate: '2027-02-14',
+      budgetCap: 5000,
+      bookings: [
+        { id: 'b1', type: 'flight', label: 'IndiGo', from: 'DEL', to: 'GOI', date: '2027-02-12', cost: 12000, prepaid: true },
+      ],
+    });
+    const infBooked = inferDateRangeAndLegs(underBooked.bookings, underBooked.manualLocations, underBooked.startDate, underBooked.endDate);
+    assert.equal(validateQuickCreate(underBooked, VERIFIED_USER, infBooked).valid, false);
   });
 });

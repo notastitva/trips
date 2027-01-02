@@ -456,3 +456,71 @@ export function getMaxUnlockedStep(
   if (!validateStep4Preferences(draft).valid) return 4;
   return 5;
 }
+
+/**
+ * Low-friction validation for the single-canvas Quick Create flow.
+ * Enforces Google auth, valid dates/title or booking, non-negative costs,
+ * budgetCap >= bookedTotal (when bookedTotal > 0), and valid pending emails.
+ * Vibes, pace, cash buffer, and collaborator invites are optional with safe defaults.
+ */
+export function validateQuickCreate(
+  draft: TripWizardDraft,
+  user: WizardAuthUser | null | undefined,
+  inferred: InferredPlanSummary
+): StepValidationResult {
+  const blockers: string[] = [];
+  const fieldErrors: Record<string, string> = {};
+
+  const authCheck = validateStep1Auth(user);
+  if (!authCheck.valid) {
+    blockers.push(...authCheck.blockers);
+    Object.assign(fieldErrors, authCheck.fieldErrors);
+  }
+
+  const basicsCheck = validateStep2Bookings(draft, inferred);
+  if (!basicsCheck.valid) {
+    blockers.push(...basicsCheck.blockers);
+    Object.assign(fieldErrors, basicsCheck.fieldErrors);
+  }
+
+  const cap = Number(draft.budgetCap);
+  if (cap > 0 && cap < 1000) {
+    fieldErrors['wiz-budget-cap'] = 'Enter a budget cap of at least ₹1,000.';
+    blockers.push('Budget cap ≥ ₹1,000');
+  } else if (inferred.bookedTotal > 0 && cap > 0 && cap < inferred.bookedTotal) {
+    fieldErrors['wiz-budget-cap'] = `Budget cap (₹${Math.round(cap).toLocaleString('en-IN')}) is below booked total (₹${inferred.bookedTotal.toLocaleString('en-IN')}).`;
+    blockers.push(`Budget cap ≥ booked total (₹${inferred.bookedTotal.toLocaleString('en-IN')})`);
+  }
+
+  const bufRaw = String(draft.cashBuffer ?? '').trim();
+  const bufNum = bufRaw === '' ? 0 : Number(bufRaw);
+  if (!Number.isFinite(bufNum) || bufNum < 0) {
+    fieldErrors['wiz-cash-buffer'] = 'Cash buffer cannot be negative.';
+    blockers.push('Valid cash buffer');
+  }
+
+  const pendingEmails = Array.isArray(draft.pendingInviteEmails) ? draft.pendingInviteEmails : [];
+  if (pendingEmails.length > MAX_GROUP_MEMBERS - 1) {
+    fieldErrors['wiz-invite-email'] = `You can invite up to ${MAX_GROUP_MEMBERS - 1} collaborators (${MAX_GROUP_MEMBERS} total Google accounts including you).`;
+    blockers.push(`Max ${MAX_GROUP_MEMBERS - 1} pending email invites`);
+  } else if (pendingEmails.length > 0) {
+    const seenEmails = new Set<string>();
+    for (const rawEmail of pendingEmails) {
+      const norm = normalizeInviteEmail(rawEmail);
+      if (!norm) {
+        fieldErrors['wiz-invite-email'] = 'Every pending invite must be a valid Google email address.';
+        blockers.push('Valid pending invite emails');
+        break;
+      }
+      if (seenEmails.has(norm)) {
+        fieldErrors['wiz-invite-email'] = `Duplicate invite email "${norm}". Remove duplicates before continuing.`;
+        blockers.push('Unique pending invite emails');
+        break;
+      }
+      seenEmails.add(norm);
+    }
+  }
+
+  return { valid: blockers.length === 0, blockers, fieldErrors };
+}
+

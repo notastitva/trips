@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   adaptTripToUpdatedBookings,
   buildOfflineTripDefinition,
+  computeAdaptDiff,
   inferDateRangeAndLegs,
 } from '../src/shared/tripPlannerEngine.ts';
 import type { BookingItem, TripWizardDraft } from '../src/shared/tripModel.ts';
@@ -190,5 +191,76 @@ describe('tripPlannerEngine', () => {
     assert.equal(adapted.totalDays, 8);
     assert.equal(adapted.legs.length, 3);
     assert.ok(adapted.days[1].stops.some((s) => s.title === 'Nahargarh Fort Sunset'));
+  });
+
+  it('computes an accurate AdaptTripDiff for unchanged, extended, and shortened trips', () => {
+    const base = buildOfflineTripDefinition({
+      step: 4,
+      title: 'Goa Escape',
+      startDate: '2027-02-10',
+      endDate: '2027-02-13',
+      manualLocations: ['Goa'],
+      bookings: [
+        { id: 'f1', type: 'flight', label: 'IndiGo 6E', from: 'DEL', to: 'GOI', date: '2027-02-10', cost: 8000, prepaid: true },
+        { id: 'h0', type: 'stay', label: 'Coastal Villa', destination: 'Goa', date: '2027-02-10', endDate: '2027-02-13', cost: 12000, prepaid: true },
+      ],
+      budgetCap: 40000,
+      cashBuffer: '2000',
+      hasCashHeavyLeg: false,
+      travelers: [{ id: 't1', name: 'Aman', color: '#0a7c73', isGuest: false }],
+      preferences: { vibes: ['sunset'], pace: 'balanced', mustDos: '', constraints: '', perLegNotes: {} },
+      uploadedDocIds: [],
+      updatedAt: 1,
+    });
+    base.days[0].stops.push({
+      id: 'custom_d1',
+      slot: 'Evening',
+      time: '17:30',
+      title: 'Chapora Sunset',
+      desc: '',
+      highlights: [],
+      maps: [],
+      est: 0,
+      tags: ['sunset'],
+    });
+    base.days[3].stops.push({
+      id: 'custom_d4',
+      slot: 'Morning',
+      time: '10:00',
+      title: 'Final Brunch',
+      desc: '',
+      highlights: [],
+      maps: [],
+      est: 0,
+      tags: ['cafes'],
+    });
+
+    const sameDiff = computeAdaptDiff(base, base);
+    assert.equal(sameDiff.hasChanges, false);
+    assert.equal(sameDiff.dayDelta, 0);
+    assert.equal(sameDiff.budgetDelta, 0);
+
+    const shortened = adaptTripToUpdatedBookings(
+      base,
+      [
+        { id: 'f1', type: 'flight', label: 'IndiGo 6E', from: 'DEL', to: 'GOI', date: '2027-02-10', cost: 9500, prepaid: true },
+        { id: 'h1', type: 'stay', label: 'Beach Shack', destination: 'Goa', date: '2027-02-10', endDate: '2027-02-12', cost: 6000, prepaid: true },
+      ],
+      { ...base.preferences, pace: 'relaxed' },
+      { title: 'Goa Mini', startDate: '2027-02-10', endDate: '2027-02-12', manualLocations: ['Goa'], budgetCap: 45000 }
+    );
+    const diff = computeAdaptDiff(base, shortened);
+    assert.equal(diff.hasChanges, true);
+    assert.equal(diff.titleChanged, true);
+    assert.equal(diff.dateRangeChanged, true);
+    assert.equal(diff.dayDelta, -1);
+    assert.equal(diff.budgetDelta, 5000);
+    assert.equal(diff.prefsChanged, true);
+    assert.equal(diff.addedBookings.length, 1);
+    assert.equal(diff.updatedBookings.length, 1);
+    assert.equal(diff.removedBookings.length, 1);
+    assert.equal(diff.droppedDaysCount, 1);
+    assert.ok(diff.droppedStopsCount >= 1);
+    assert.ok(diff.preservedStopsCount >= 1);
   });
 });

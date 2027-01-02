@@ -1190,23 +1190,26 @@
     </div>
   </div>
 
-  <!-- 5-Step Trip Creation & Adaptation Wizard -->
-  <div class="ios-install-backdrop no-print" id="trip-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="trip-wizard-title" aria-hidden="true">
-    <div class="ios-install-sheet upgrade-modal-sheet wizard-sheet">
-      <div class="sheet-grab-handle" aria-hidden="true"></div>
-      <div class="upgrade-modal-head">
-        <div>
-          <h2 class="ios-install-title m-0" id="trip-wizard-title">Plan a New Trip</h2>
-          <p class="ios-install-desc m-0">Sign in with Google, add bookings or paste text, and confirm each required step.</p>
+  <!-- Full-Screen Trip Planner & Edit Workspace -->
+  <div class="ios-install-backdrop wizard-fullscreen-backdrop no-print" id="trip-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="trip-wizard-title" aria-hidden="true">
+    <div class="wizard-fullscreen-shell">
+      <header class="wizard-topbar">
+        <div class="wizard-topbar-inner">
+          <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-wizard" aria-label="Close trip planner" title="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="wizard-topbar-copy">
+            <h2 class="wizard-topbar-title m-0" id="trip-wizard-title">New Trip</h2>
+            <p class="wizard-topbar-sub m-0" id="trip-wizard-subtitle">Just the basics to start — customize anytime.</p>
+          </div>
+          <div class="wizard-topbar-actions" id="trip-wizard-topbar-actions"></div>
         </div>
-        <button type="button" class="btn btn-icon btn-ghost" data-app-action="close-wizard" aria-label="Close trip planner" title="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
-      <div id="trip-wizard-body"></div>
+        <progress class="m3-linear-progress wizard-topbar-progress is-hidden" id="trip-wizard-progress" aria-label="Working on trip plan"></progress>
+      </header>
+      <div class="wizard-fullscreen-body" id="trip-wizard-body"></div>
     </div>
   </div>
 

@@ -1,9 +1,9 @@
 import {
-  MAX_TRAVELERS,
   TRAVELER_COLORS,
   VIBE_OPTIONS,
   addDaysIso,
   createTraveler,
+  diffDaysIso,
   formatDateRangeLabel,
   formatShortDate,
   isValidIsoDate,
@@ -11,7 +11,6 @@ import {
   sanitizeBookingItem,
   sanitizeTripDefinition,
   todayIsoDate,
-  type BookingItem,
   type BookingType,
   type TripDefinition,
   type TripPace,
@@ -20,15 +19,17 @@ import {
 import {
   adaptTripToUpdatedBookings,
   buildOfflineTripDefinition,
+  computeAdaptDiff,
   inferDateRangeAndLegs,
+  type AdaptTripDiff,
 } from '../shared/tripPlannerEngine.ts';
 import {
   deleteVaultDocument,
+  formatFileSize,
   inferVaultCategoryFromFilename,
   retagVaultDocuments,
   saveVaultDocument,
   validateVaultInput,
-  formatFileSize,
 } from '../shared/docVault.ts';
 import {
   loadWizardDraft,
@@ -39,16 +40,12 @@ import { closeManagedModal, openManagedModal } from '../shared/modalFocus.ts';
 import { parseTextOnlyTripOffline, type ParsedTextTripResult } from '../shared/textItineraryParser.ts';
 import {
   TEXT_ITINERARY_MAX_CHARS,
-  getMaxUnlockedStep,
   validateBookingDraft,
+  validateQuickCreate,
   validateStep1Auth,
-  validateStep2Bookings,
   validateStep3BudgetGroup,
-  validateStep4Preferences,
   validateTextInput,
-  validateWizardStep,
   type WizardAuthUser,
-  type WizardStep,
 } from '../shared/wizardValidation.ts';
 import type { AuthErrorInfo, AuthSignInResult } from '../shared/authHelpers.ts';
 import {
@@ -59,6 +56,7 @@ import {
 } from '../shared/invites.ts';
 import {
   buildBookingIconLabel,
+  buildBookingIconSvg,
   compressImageForAi,
   escapeHtml,
   fileToDataUrl,
@@ -77,6 +75,10 @@ export interface WizardControllerOptions {
   showToast: (msg: string) => void;
   refreshVaultList: () => Promise<void>;
 }
+
+type EntryMode = 'quick' | 'bookings' | 'text';
+type OptionalDrawer = '' | 'budget' | 'friends' | 'style' | 'bookings';
+type AdaptTab = 'bookings' | 'dates' | 'budget' | 'style';
 
 const SAMPLE_PROMPT_TEXT =
   '5 days in Goa for 4 friends (Aman, Priya, Rohan, Neha) from 2027-02-12 to 2027-02-16. Budget ₹48k. Relaxed pace with beaches, sunset viewpoints, cafes, and nightlife. Vegetarian only.';
@@ -105,27 +107,74 @@ Day 4 - Udaipur
 Morning: 09:30 - 12:00 City Palace Udaipur (₹1000)
 Afternoon: 13:00 - 15:00 Old city cafes & souvenir shopping (₹1100)`;
 
-const MISSING_FIELD_LABELS: Record<string, string> = {
-  title: 'Trip name',
-  locations: 'Destination',
-  startDate: 'Start date',
-  endDate: 'Return date',
-  budgetCap: 'Budget cap',
-  travelers: 'Travelers',
-  vibes: 'At least 1 vibe',
+const MISSING_FIELD_META: Record<string, { label: string; drawer?: OptionalDrawer; focusId?: string }> = {
+  title: { label: 'Trip name', focusId: 'wiz-trip-title' },
+  locations: { label: 'Destination', focusId: 'wiz-dest-input' },
+  startDate: { label: 'Start date', focusId: 'wiz-start-date' },
+  endDate: { label: 'Return date', focusId: 'wiz-end-date' },
+  budgetCap: { label: 'Budget', drawer: 'budget', focusId: 'wiz-budget-cap' },
+  travelers: { label: 'Friends', drawer: 'friends', focusId: 'wiz-invite-email' },
+  vibes: { label: 'Vibe', drawer: 'style' },
 };
 
-const PACE_OPTIONS: Array<{ id: TripPace; label: string; desc: string }> = [
-  { id: 'relaxed', label: 'Relaxed', desc: '2–3 stops/day, slow mornings' },
-  { id: 'balanced', label: 'Balanced', desc: '3–4 stops/day, steady flow' },
-  { id: 'packed', label: 'Packed', desc: '4–6 stops/day, see it all' },
+const PACE_OPTIONS: Array<{ id: TripPace; label: string; desc: string; bars: number }> = [
+  { id: 'relaxed', label: 'Relaxed', desc: '2–3 stops/day, slow mornings', bars: 2 },
+  { id: 'balanced', label: 'Balanced', desc: '3–4 stops/day, steady flow', bars: 3 },
+  { id: 'packed', label: 'Packed', desc: '4–6 stops/day, see it all', bars: 5 },
 ];
+
+const QUICK_DURATION_DAYS = [3, 5, 7, 10] as const;
+
+const BOOKING_TYPE_OPTIONS: BookingType[] = [
+  'flight',
+  'stay',
+  'train',
+  'bus',
+  'ferry',
+  'cab',
+  'permit',
+  'activity',
+];
+
+const GOOGLE_G_SVG =
+  '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">' +
+  '<path fill="currentColor" d="M21.8 10.2h-9.6v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6.1s2.7-6.1 6-6.1c1.9 0 3.2.8 3.9 1.5l2.7-2.6C17.1 3.1 14.9 2.2 12.2 2.2 6.8 2.2 2.4 6.6 2.4 12s4.4 9.8 9.8 9.8c5.6 0 9.4-4 9.4-9.6 0-.7-.1-1.3-.2-2z"/>' +
+  '</svg>';
+
+function buildVibeIconSvg(id: string): string {
+  const c =
+    'width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+  switch (id) {
+    case 'cafes':
+      return `<svg ${c}><path d="M17 8h1a4 4 0 1 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><line x1="6" y1="2" x2="6" y2="4"></line><line x1="10" y1="2" x2="10" y2="4"></line></svg>`;
+    case 'sunset':
+      return `<svg ${c}><path d="M12 10V2"></path><path d="m4.93 10.93 1.41 1.41"></path><path d="M2 18h2"></path><path d="M20 18h2"></path><path d="m19.07 10.93-1.41 1.41"></path><path d="M22 22H2"></path><path d="M16 18a4 4 0 0 0-8 0"></path></svg>`;
+    case 'heritage':
+      return `<svg ${c}><path d="M3 21h18"></path><path d="M5 21V7l7-4 7 4v14"></path><path d="M9 21v-6h6v6"></path></svg>`;
+    case 'nature':
+      return `<svg ${c}><path d="m8 3 4 8 5-5 5 15H2L8 3z"></path></svg>`;
+    case 'adventure':
+      return `<svg ${c}><circle cx="12" cy="12" r="9"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>`;
+    case 'scuba':
+      return `<svg ${c}><path d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"></path><path d="M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"></path><path d="M12 3v5"></path></svg>`;
+    case 'nightlife':
+      return `<svg ${c}><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>`;
+    case 'shopping':
+      return `<svg ${c}><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>`;
+    case 'wellness':
+      return `<svg ${c}><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path></svg>`;
+    case 'family':
+      return `<svg ${c}><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
+    default:
+      return '';
+  }
+}
 
 function createEmptyDraft(user: WizardAuthUser | null, inputMode: 'bookings' | 'text' = 'bookings'): TripWizardDraft {
   const start = addDaysIso(todayIsoDate(), 14);
   const end = addDaysIso(start, 4);
   return {
-    step: 1,
+    step: 2,
     ownerUid: user?.uid || undefined,
     inputMode,
     sourceText: '',
@@ -158,14 +207,24 @@ function createEmptyDraft(user: WizardAuthUser | null, inputMode: 'bookings' | '
   };
 }
 
+function formatDeltaINR(delta: number): string {
+  const abs = formatINR(Math.abs(delta));
+  return delta > 0 ? `+${abs}` : `−${abs}`;
+}
+
 export class TripWizardController {
   private opts: WizardControllerOptions;
   private modal: HTMLElement | null;
   private bodyEl: HTMLElement | null;
   private draft: TripWizardDraft;
   private adaptSource: TripDefinition | null = null;
-  private generatedPreview: TripDefinition | null = null;
-  private generatedSourceLabel = '';
+  private entryMode: EntryMode = 'quick';
+  private activeDrawer: OptionalDrawer = '';
+  private adaptTab: AdaptTab = 'bookings';
+  private showDiffPanel = false;
+  private showSnippetPaste = false;
+  private manualBookingType: BookingType = 'flight';
+  private showBookingMore = false;
   private busyMsg = '';
   private errorMsg = '';
   private showManualBookingForm = false;
@@ -173,11 +232,10 @@ export class TripWizardController {
   private bookingFormErrors: Record<string, string> = {};
   private inlineNotice: { target: string; message: string } | null = null;
   private uploadedDocsMeta: Array<{ id: string; name: string; sizeBytes: number }> = [];
-  private showAttemptedErrors = new Set<number>();
+  private showAttemptedErrors = false;
   private resumedDraftBanner = false;
   private aiConfigured: boolean | null = null;
   private healthChecked = false;
-  private advanceAfterSignIn = false;
   private authError: AuthErrorInfo | null = null;
   private authResolveTimedOut = false;
   private authResolveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -281,23 +339,14 @@ export class TripWizardController {
     if (user && validateStep1Auth(user).valid) {
       this.syncUserToDraft(user);
       this.busyMsg = '';
-      if (this.advanceAfterSignIn && this.draft.step === 1) {
-        this.advanceAfterSignIn = false;
-        this.draft.step = 2;
-        this.errorMsg = '';
-        this.persistDraft();
-      }
-    } else if (!user && this.draft.step > 1) {
-      this.draft.step = 1;
-      this.errorMsg = this.authError?.message || 'Sign in with Google to continue planning your trip.';
+      this.errorMsg = '';
+      this.persistDraft();
     }
     this.render();
   }
 
   public openNew(forceReset = false, initialMode?: 'bookings' | 'text'): void {
     this.adaptSource = null;
-    this.generatedPreview = null;
-    this.generatedSourceLabel = '';
     this.busyMsg = '';
     this.errorMsg = '';
     this.authError = null;
@@ -305,7 +354,11 @@ export class TripWizardController {
     this.bookingFormErrors = {};
     this.editingBookingId = null;
     this.showManualBookingForm = false;
-    this.showAttemptedErrors.clear();
+    this.showBookingMore = false;
+    this.showSnippetPaste = false;
+    this.showDiffPanel = false;
+    this.activeDrawer = '';
+    this.showAttemptedErrors = false;
     this.resumedDraftBanner = false;
 
     const user = this.opts.getCurrentUser();
@@ -313,25 +366,31 @@ export class TripWizardController {
     const sameUser = !saved?.ownerUid || !user?.uid || saved.ownerUid === user.uid;
 
     if (forceReset || !saved || saved.adaptTripId || !sameUser) {
-      this.draft = createEmptyDraft(user, initialMode || 'bookings');
+      this.draft = createEmptyDraft(user, initialMode === 'text' ? 'text' : 'bookings');
       this.uploadedDocsMeta = [];
+      this.entryMode = initialMode === 'text' ? 'text' : initialMode === 'bookings' ? 'bookings' : 'quick';
     } else {
       this.draft = saved;
-      if (initialMode) this.draft.inputMode = initialMode;
-      this.resumedDraftBanner = Boolean(
-        saved.title || saved.bookings.length || saved.manualLocations.length || (saved.sourceText && saved.sourceText.trim())
-      );
       this.syncUserToDraft(user);
+      if (initialMode === 'text') {
+        this.draft.inputMode = 'text';
+        this.entryMode = 'text';
+      } else if (initialMode === 'bookings') {
+        this.draft.inputMode = 'bookings';
+        this.entryMode = saved.bookings.length ? 'bookings' : 'quick';
+      } else if (saved.inputMode === 'text' && saved.sourceText?.trim()) {
+        this.entryMode = 'text';
+      } else if (saved.bookings.length) {
+        this.entryMode = 'bookings';
+      } else {
+        this.entryMode = 'quick';
+      }
+      this.resumedDraftBanner = Boolean(
+        saved.title || saved.bookings.length || saved.manualLocations.length || saved.sourceText?.trim()
+      );
     }
 
-    // Strict Google Sign-In Gate: Step 1 is ALWAYS Account if not verified
-    if (!validateStep1Auth(user).valid) {
-      this.draft.step = 1;
-      this.advanceAfterSignIn = true;
-    } else if (this.draft.step === 1) {
-      this.draft.step = 2;
-    }
-
+    this.draft.step = validateStep1Auth(user).valid ? 2 : 1;
     this.persistDraft();
     this.startAuthResolveTimer();
     this.render();
@@ -341,8 +400,9 @@ export class TripWizardController {
 
   public openAdapt(existing: TripDefinition): void {
     this.adaptSource = existing;
-    this.generatedPreview = null;
-    this.generatedSourceLabel = '';
+    this.adaptTab = 'bookings';
+    this.showDiffPanel = false;
+    this.showSnippetPaste = false;
     this.busyMsg = '';
     this.errorMsg = '';
     this.authError = null;
@@ -350,7 +410,9 @@ export class TripWizardController {
     this.bookingFormErrors = {};
     this.editingBookingId = null;
     this.showManualBookingForm = false;
-    this.showAttemptedErrors.clear();
+    this.showBookingMore = false;
+    this.activeDrawer = '';
+    this.showAttemptedErrors = false;
     this.resumedDraftBanner = false;
 
     const user = this.opts.getCurrentUser();
@@ -380,10 +442,6 @@ export class TripWizardController {
       updatedAt: Date.now(),
     };
 
-    if (!validateStep1Auth(user).valid) {
-      this.advanceAfterSignIn = true;
-    }
-
     this.startAuthResolveTimer();
     this.render();
     openManagedModal(this.modal);
@@ -396,7 +454,6 @@ export class TripWizardController {
       return;
     }
     this.clearAuthResolveTimer();
-    this.advanceAfterSignIn = false;
     closeManagedModal(this.modal);
   }
 
@@ -416,6 +473,25 @@ export class TripWizardController {
     );
   }
 
+  private buildAdaptPreview(): TripDefinition | null {
+    if (!this.adaptSource) return null;
+    return adaptTripToUpdatedBookings(
+      this.adaptSource,
+      this.draft.bookings,
+      this.draft.preferences,
+      {
+        title: this.draft.title || this.adaptSource.title,
+        startDate: this.draft.startDate,
+        endDate: this.draft.endDate,
+        manualLocations: this.draft.manualLocations,
+        budgetCap: this.draft.budgetCap,
+        cashBuffer: this.draft.cashBuffer,
+        hasCashHeavyLeg: this.draft.hasCashHeavyLeg,
+        travelers: this.draft.travelers,
+      }
+    );
+  }
+
   private async cleanupOrphanDraftDocs(): Promise<void> {
     if (!this.draft.uploadedDocIds.length) return;
     for (const id of this.draft.uploadedDocIds) {
@@ -428,7 +504,7 @@ export class TripWizardController {
     const fileArr = Array.from(files);
     if (!fileArr.length) return;
     this.errorMsg = '';
-    this.busyMsg = `Reading ${fileArr.length} booking file${fileArr.length === 1 ? '' : 's'}…`;
+    this.busyMsg = `Reading ${fileArr.length} file${fileArr.length === 1 ? '' : 's'}…`;
     this.render();
 
     let addedCount = 0;
@@ -469,10 +545,7 @@ export class TripWizardController {
           const res = await fetch('./api/ai', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              mode: 'booking_parse',
-              document: compressed,
-            }),
+            body: JSON.stringify({ mode: 'booking_parse', document: compressed }),
           });
           if (res.ok) {
             const json = (await res.json()) as { bookings?: unknown[] };
@@ -486,10 +559,10 @@ export class TripWizardController {
             }
           } else {
             const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-            errors.push(errJson.error || `Saved ${file.name} offline — enter booking details manually below.`);
+            errors.push(errJson.error || `Saved ${file.name} offline — enter booking details below.`);
           }
         } else {
-          errors.push(`Saved ${file.name} offline — add booking dates manually below.`);
+          errors.push(`Saved ${file.name} offline — add dates below.`);
         }
       } catch (err) {
         errors.push(err instanceof Error ? err.message : `Could not read ${file.name}.`);
@@ -503,7 +576,7 @@ export class TripWizardController {
       if (!this.draft.title.trim()) {
         this.draft.title = inferred.legs.map((l) => l.name).join(' & ');
       }
-      this.opts.showToast(`Extracted ${addedCount} booking${addedCount === 1 ? '' : 's'}!`);
+      this.opts.showToast(`Extracted ${addedCount} booking${addedCount === 1 ? '' : 's'}.`);
     }
     if (errors.length) this.errorMsg = errors[0];
 
@@ -514,7 +587,7 @@ export class TripWizardController {
 
   private async handleParseBookingText(text: string): Promise<void> {
     if (!text.trim()) {
-      this.inlineNotice = { target: 'paste-booking', message: 'Paste a flight/train/hotel confirmation snippet first.' };
+      this.inlineNotice = { target: 'paste-booking', message: 'Paste a flight, train, or hotel confirmation first.' };
       this.render();
       return;
     }
@@ -531,7 +604,7 @@ export class TripWizardController {
       });
       const json = (await res.json().catch(() => ({}))) as { bookings?: unknown[]; error?: string };
       if (!res.ok) {
-        this.errorMsg = json.error || 'Could not parse text automatically — try "+ Add Manually".';
+        this.errorMsg = json.error || 'Could not parse snippet — try "+ Add Manually".';
       } else {
         const list = Array.isArray(json.bookings) ? json.bookings : [];
         let count = 0;
@@ -549,13 +622,14 @@ export class TripWizardController {
           if (!this.draft.title.trim()) {
             this.draft.title = inferred.legs.map((l) => l.name).join(' & ');
           }
-          this.opts.showToast(`Added ${count} booking${count === 1 ? '' : 's'} from text.`);
+          this.showSnippetPaste = false;
+          this.opts.showToast(`Added ${count} booking${count === 1 ? '' : 's'}.`);
         } else {
           this.errorMsg = 'No bookings detected — try adding them manually.';
         }
       }
     } catch {
-      this.errorMsg = 'Offline or server unavailable — add bookings manually below.';
+      this.errorMsg = 'Offline or unavailable — add bookings manually.';
     }
 
     this.busyMsg = '';
@@ -569,7 +643,6 @@ export class TripWizardController {
     this.draft.textParseSummary = parsed.summary;
     this.draft.textMissingFields = parsed.missingFields;
     this.draft.importedDays = parsed.importedDays || [];
-    this.generatedPreview = null;
 
     if (parsed.title) this.draft.title = parsed.title;
     if (isValidIsoDate(parsed.startDate)) this.draft.startDate = parsed.startDate;
@@ -578,9 +651,7 @@ export class TripWizardController {
     else this.draft.endDate = '';
 
     if (parsed.locations.length) this.draft.manualLocations = [...parsed.locations];
-    if (parsed.bookings.length) {
-      this.draft.bookings = [...parsed.bookings];
-    }
+    if (parsed.bookings.length) this.draft.bookings = [...parsed.bookings];
     if (parsed.budgetCap >= 1000) this.draft.budgetCap = parsed.budgetCap;
     if (parsed.travelers.length || parsed.travelerCountHint > 0 || parsed.travelerNamesHint.length > 0) {
       const user = this.opts.getCurrentUser();
@@ -599,12 +670,12 @@ export class TripWizardController {
         const preview = parsed.travelerNamesHint.slice(0, 5).join(', ');
         this.inlineNotice = {
           target: 'traveler',
-          message: `Found names (${preview}) in text — invite them by Google email below so they can confirm and join.`,
+          message: `Found names (${preview}) — invite them by Google email so they can join.`,
         };
       } else if (parsed.travelerCountHint > 1 || parsed.travelers.length > 1) {
         this.inlineNotice = {
           target: 'traveler',
-          message: `Mentioned ${parsed.travelerCountHint || parsed.travelers.length} travelers — invite friends by their Google email below so they can verify and join.`,
+          message: `Mentioned ${parsed.travelerCountHint || parsed.travelers.length} travelers — invite friends by Google email.`,
         };
       }
     }
@@ -618,7 +689,7 @@ export class TripWizardController {
   }
 
   private async handleParseTextOnlyTrip(): Promise<void> {
-    this.syncStepInputsToDraft();
+    this.syncInputsToDraft();
     const rawText = this.draft.sourceText || '';
     const check = validateTextInput(rawText);
     if (!check.valid) {
@@ -631,12 +702,11 @@ export class TripWizardController {
     this.inlineNotice = null;
     this.errorMsg = '';
     this.busyMsg = this.aiConfigured && navigator.onLine !== false
-      ? 'Analyzing your trip text with AI…'
-      : 'Parsing your trip text offline…';
+      ? 'Reading your notes with AI…'
+      : 'Extracting trip details offline…';
     this.render();
 
     let parsed: ParsedTextTripResult | null = null;
-
     if (navigator.onLine !== false && this.aiConfigured !== false) {
       try {
         const res = await fetch('./api/ai', {
@@ -658,10 +728,10 @@ export class TripWizardController {
           this.aiConfigured = false;
         } else {
           const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-          this.errorMsg = `${errJson.error || 'AI parser unavailable'} — used offline parser instead.`;
+          this.errorMsg = `${errJson.error || 'AI parser unavailable'} — used offline parser.`;
         }
       } catch {
-        this.errorMsg = 'Offline — used the built-in offline text parser.';
+        this.errorMsg = 'Offline — used built-in text parser.';
       }
     }
 
@@ -671,230 +741,536 @@ export class TripWizardController {
 
     this.applyParsedTextResult(parsed);
     this.busyMsg = '';
-    this.showAttemptedErrors.add(2);
+    this.showAttemptedErrors = true;
     this.persistDraft();
     this.render();
 
     const stopCount = parsed.importedDays.reduce((sum, d) => sum + d.stops.length, 0);
     if (parsed.missingFields.length) {
-      this.opts.showToast('Text parsed! Please confirm the highlighted missing details.');
+      this.opts.showToast('Extracted details — tap any flagged pill to finish.');
     } else if (stopCount > 0) {
-      this.opts.showToast(`Imported ${parsed.importedDays.length} days & ${stopCount} stops!`);
+      this.opts.showToast(`Found ${parsed.importedDays.length} days & ${stopCount} stops.`);
     } else {
-      this.opts.showToast('Trip details extracted — review and click Next.');
+      this.opts.showToast('Details extracted — ready to create your trip.');
     }
   }
 
-  private async runGenerate(useAi: boolean): Promise<void> {
-    this.errorMsg = '';
-    this.busyMsg = useAi ? 'Building your full itinerary & checklists…' : 'Creating structured tracker…';
-    this.render();
+  private async handleCreateTrip(useAi: boolean): Promise<void> {
+    if (this.isFinalizing || this.busyMsg) return;
+    this.syncInputsToDraft();
 
-    if (this.adaptSource) {
-      this.generatedPreview = adaptTripToUpdatedBookings(
-        this.adaptSource,
-        this.draft.bookings,
-        this.draft.preferences,
-        {
-          title: this.draft.title || this.adaptSource.title,
-          startDate: this.draft.startDate,
-          endDate: this.draft.endDate,
-          manualLocations: this.draft.manualLocations,
-          budgetCap: this.draft.budgetCap,
-          cashBuffer: this.draft.cashBuffer,
-          hasCashHeavyLeg: this.draft.hasCashHeavyLeg,
-          travelers: this.draft.travelers,
-        }
-      );
-      this.generatedSourceLabel = 'Adapted Plan';
-      this.busyMsg = '';
-      this.render();
-      return;
+    // Auto-extract pasted text if user taps Create directly without pressing Extract
+    if (
+      this.entryMode === 'text' &&
+      !this.draft.textParseSummary &&
+      !(this.draft.importedDays && this.draft.importedDays.length) &&
+      this.draft.sourceText &&
+      validateTextInput(this.draft.sourceText).valid
+    ) {
+      const parsed = parseTextOnlyTripOffline(this.draft.sourceText, todayIsoDate());
+      this.applyParsedTextResult(parsed);
     }
 
-    if (useAi && navigator.onLine !== false) {
-      try {
-        const res = await fetch('./api/ai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'generate_trip_plan',
-            title: this.draft.title,
-            startDate: this.draft.startDate,
-            endDate: this.draft.endDate,
-            manualLocations: this.draft.manualLocations,
-            bookings: this.draft.bookings,
-            budgetCap: this.draft.budgetCap,
-            cashBuffer: this.draft.cashBuffer,
-            hasCashHeavyLeg: this.draft.hasCashHeavyLeg,
-            travelers: this.draft.travelers,
-            preferences: this.draft.preferences,
-          }),
-        });
-        const json = (await res.json().catch(() => ({}))) as { trip?: unknown; error?: string };
-        if (res.ok && json.trip) {
-          const sanitized = sanitizeTripDefinition(json.trip);
-          if (sanitized) {
-            this.generatedPreview = sanitized;
-            this.generatedSourceLabel = 'Generated with AI';
-            this.busyMsg = '';
-            this.render();
-            return;
-          }
-        }
-        this.errorMsg = json.error
-          ? `${json.error} Built a ready-to-edit tracker below.`
-          : 'AI unavailable — built a ready-to-edit offline tracker below.';
-      } catch {
-        this.errorMsg = 'Offline — built a ready-to-edit offline tracker below.';
-      }
-    }
-
-    this.generatedPreview = buildOfflineTripDefinition(this.draft);
-    const hasImported = Boolean(this.draft.importedDays?.some((d) => d.stops.length > 0));
-    this.generatedSourceLabel = hasImported
-      ? `From Text (${this.draft.textParseSource === 'ai' ? 'AI' : 'Offline Parser'})`
-      : 'Offline Template';
-    this.busyMsg = '';
-    this.render();
-  }
-
-  private async finalizeTrip(): Promise<void> {
-    if (this.isFinalizing) return;
+    // Ensure safe default budget cap if user cleared it completely
     const inferred = this.getInferred();
-    const check = validateWizardStep(5, this.draft, this.opts.getCurrentUser(), inferred, this.generatedPreview);
+    if (!Number.isFinite(this.draft.budgetCap) || this.draft.budgetCap <= 0) {
+      this.draft.budgetCap = Math.max(50000, inferred.bookedTotal);
+    }
+
+    const user = this.opts.getCurrentUser();
+    const check = validateQuickCreate(this.draft, user, inferred);
     if (!check.valid) {
-      this.errorMsg = check.blockers[0] || 'Complete all required steps before creating your trip.';
+      this.showAttemptedErrors = true;
+      this.errorMsg = check.blockers[0] || 'Check the highlighted fields to continue.';
+      if (check.fieldErrors['wiz-budget-cap'] || check.fieldErrors['wiz-cash-buffer']) {
+        this.activeDrawer = 'budget';
+      } else if (check.fieldErrors['wiz-invite-email']) {
+        this.activeDrawer = 'friends';
+      }
       this.render();
+      this.focusFirstInvalidField(check.fieldErrors);
       return;
     }
 
+    this.errorMsg = '';
     this.isFinalizing = true;
+    this.busyMsg = useAi ? 'Creating your trip with AI…' : 'Setting up your trip…';
+    this.render();
+
     try {
-      const trip = this.generatedPreview!;
-      if (!this.adaptSource && this.draft.uploadedDocIds.length) {
+      let trip: TripDefinition | null = null;
+      if (useAi && navigator.onLine !== false) {
+        try {
+          const res = await fetch('./api/ai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'generate_trip_plan',
+              title: this.draft.title,
+              startDate: this.draft.startDate,
+              endDate: this.draft.endDate,
+              manualLocations: this.draft.manualLocations,
+              bookings: this.draft.bookings,
+              budgetCap: this.draft.budgetCap,
+              cashBuffer: this.draft.cashBuffer,
+              hasCashHeavyLeg: this.draft.hasCashHeavyLeg,
+              travelers: this.draft.travelers,
+              preferences: this.draft.preferences,
+            }),
+          });
+          const json = (await res.json().catch(() => ({}))) as { trip?: unknown };
+          if (res.ok && json.trip) {
+            trip = sanitizeTripDefinition(json.trip);
+          }
+          if (!trip) {
+            this.opts.showToast('AI unavailable — created a ready-to-edit offline trip.');
+          }
+        } catch {
+          this.opts.showToast('Offline — created a ready-to-edit offline trip.');
+        }
+      }
+
+      if (!trip) {
+        trip = buildOfflineTripDefinition(this.draft);
+      }
+
+      if (this.draft.uploadedDocIds.length) {
         await retagVaultDocuments(this.draft.uploadedDocIds, trip.id).catch(() => {});
       }
 
-      const isAdapt = Boolean(this.adaptSource);
       const pendingInviteEmails = (this.draft.pendingInviteEmails || [])
         .map((e) => normalizeInviteEmail(e))
         .filter((e): e is string => Boolean(e));
+
       saveWizardDraft(this.opts.storage, null);
       this.draft = createEmptyDraft(this.opts.getCurrentUser());
       this.uploadedDocsMeta = [];
-      this.generatedPreview = null;
-      this.generatedSourceLabel = '';
-      this.adaptSource = null;
-      this.showAttemptedErrors.clear();
+      this.showAttemptedErrors = false;
       this.resumedDraftBanner = false;
-
+      this.activeDrawer = '';
+      this.busyMsg = '';
       this.isFinalizing = false;
       this.close();
-      this.opts.onTripCreated(trip, isAdapt, pendingInviteEmails);
+      this.opts.onTripCreated(trip, false, pendingInviteEmails);
       void this.opts.refreshVaultList();
     } finally {
+      this.busyMsg = '';
       this.isFinalizing = false;
     }
   }
 
-  private renderStepper(): string {
-    const labels = this.adaptSource
-      ? ['Account', 'Bookings', 'Budget', 'Prefs', 'Apply']
-      : ['Account', 'Trip Input', 'Budget', 'Vibes', 'Create'];
-    const user = this.opts.getCurrentUser();
+  private async handleSaveAdapt(): Promise<void> {
+    if (!this.adaptSource || this.isFinalizing || this.busyMsg) return;
+    this.syncInputsToDraft();
     const inferred = this.getInferred();
-    const maxUnlocked = getMaxUnlockedStep(this.draft, user, inferred);
+    const user = this.opts.getCurrentUser();
+    const check = validateQuickCreate(this.draft, user, inferred);
+    const budgetCheck = validateStep3BudgetGroup(this.draft, inferred);
+    const combinedErrors = { ...check.fieldErrors, ...budgetCheck.fieldErrors };
+    if (!check.valid || !budgetCheck.valid) {
+      this.showAttemptedErrors = true;
+      this.errorMsg = check.blockers[0] || budgetCheck.blockers[0] || 'Fix highlighted fields before saving.';
+      if (budgetCheck.fieldErrors['wiz-budget-cap'] || budgetCheck.fieldErrors['wiz-cash-buffer']) {
+        this.adaptTab = 'budget';
+      } else if (check.fieldErrors['wiz-trip-title'] || check.fieldErrors['wiz-start-date'] || check.fieldErrors['wiz-end-date']) {
+        this.adaptTab = 'dates';
+      } else if (check.fieldErrors['bookings']) {
+        this.adaptTab = 'bookings';
+      }
+      this.render();
+      this.focusFirstInvalidField(combinedErrors);
+      return;
+    }
 
-    return (
-      '<ol class="wizard-stepper" aria-label="Trip setup steps">' +
-      labels
-        .map((label, idx) => {
-          const stepNum = (idx + 1) as WizardStep;
-          const active = this.draft.step === stepNum;
-          const done = stepNum < this.draft.step && stepNum <= maxUnlocked;
-          const locked = stepNum > maxUnlocked;
-          const hasErr = this.showAttemptedErrors.has(stepNum) && !validateWizardStep(stepNum, this.draft, user, inferred, this.generatedPreview).valid;
-          return (
-            `<li class="wizard-step${active ? ' is-active' : ''}${done ? ' is-done' : ''}${locked ? ' is-locked' : ''}${hasErr ? ' is-error' : ''}">` +
-              `<button type="button" class="wizard-step-btn" data-wiz-action="jump-step" data-step="${stepNum}" ${locked ? 'aria-disabled="true"' : ''} aria-current="${active ? 'step' : 'false'}">` +
-                `<span class="wizard-step-dot">${done ? '✓' : locked ? '🔒' : stepNum}</span>` +
-                `<span class="wizard-step-label">${escapeHtml(label)}</span>` +
-              '</button>' +
-            '</li>'
-          );
-        })
-        .join('') +
-      '</ol>'
-    );
+    const preview = this.buildAdaptPreview();
+    if (!preview) return;
+
+    this.errorMsg = '';
+    this.isFinalizing = true;
+    this.busyMsg = 'Saving trip updates…';
+    this.render();
+
+    try {
+      const pendingInviteEmails = (this.draft.pendingInviteEmails || [])
+        .map((e) => normalizeInviteEmail(e))
+        .filter((e): e is string => Boolean(e));
+      this.adaptSource = null;
+      this.showDiffPanel = false;
+      this.busyMsg = '';
+      this.isFinalizing = false;
+      this.close();
+      this.opts.onTripCreated(preview, true, pendingInviteEmails);
+      void this.opts.refreshVaultList();
+    } finally {
+      this.busyMsg = '';
+      this.isFinalizing = false;
+    }
   }
 
-  private renderStep1Account(): string {
+  private renderAuthGate(): string {
     const user = this.opts.getCurrentUser();
     const resolved = this.opts.isAuthResolved() || this.authResolveTimedOut;
-    const authValid = validateStep1Auth(user);
 
     if (!resolved && !user) {
       return (
-        '<div class="wizard-section">' +
+        '<div class="wizard-canvas">' +
           '<div class="wizard-auth-card">' +
-            '<div class="wizard-auth-spinner" aria-hidden="true"></div>' +
+            '<progress class="m3-spinner wizard-auth-m3-spinner" aria-label="Checking sign-in"></progress>' +
             '<h3>Checking Google sign-in…</h3>' +
-            '<p class="wizard-muted-note m-0">Verifying your existing session before opening the planner.</p>' +
+            '<p class="wizard-muted-note m-0">Verifying your session before opening the planner.</p>' +
           '</div>' +
         '</div>'
       );
     }
 
-    if (!authValid.valid) {
-      const isBusy = Boolean(this.busyMsg);
-      const canRedirect = Boolean(this.authError?.canRetryWithRedirect && this.opts.requestGoogleSignInRedirect);
-      return (
-        '<div class="wizard-section">' +
-          '<div class="wizard-auth-card">' +
-            '<div class="wizard-auth-icon" aria-hidden="true">G</div>' +
-            `<h3>Sign in with Google to ${this.adaptSource ? 'adapt this trip' : 'plan your trip'}</h3>` +
-            '<p class="wizard-muted-note">' +
-              'A verified Google account is required as Step 1 so your trip is securely owned by you, synced across devices, and protected by invite-only collaboration.' +
-            '</p>' +
-            `<button type="button" class="btn btn-teal wizard-google-btn" data-wiz-action="google-sign-in"${isBusy ? ' disabled' : ''}>` +
-              (isBusy ? 'Opening Google Sign-In…' : 'Continue with Google') +
-            '</button>' +
-            (canRedirect && !isBusy
-              ? '<button type="button" class="btn btn-sm mt-xs" data-wiz-action="google-sign-in-redirect">Use Redirect Sign-In Instead</button>'
-              : '') +
-            '<ul class="wizard-auth-points">' +
-              '<li>Works offline after your first sign-in</li>' +
-              '<li>Only people you explicitly invite can view or edit</li>' +
-              '<li>Supports bookings upload, text-only itineraries &amp; expense splits</li>' +
-            '</ul>' +
-          '</div>' +
-        '</div>'
-      );
-    }
-
+    const isBusy = Boolean(this.busyMsg);
+    const canRedirect = Boolean(this.authError?.canRetryWithRedirect && this.opts.requestGoogleSignInRedirect);
     return (
-      '<div class="wizard-section">' +
-        '<div class="wizard-card wizard-account-chip">' +
-          '<div class="wizard-account-left">' +
-            renderAvatar(user!.displayName, '#0d9488', 'md') +
-            '<div class="wizard-account-meta">' +
-              `<strong>${escapeHtml(user!.displayName)}</strong>` +
-              `<span>${escapeHtml(user!.email || 'Verified Google Account')}</span>` +
-              '<span class="wizard-verified-pill">✓ Verified Google Account</span>' +
-            '</div>' +
-          '</div>' +
-          '<div class="wizard-account-actions">' +
-            '<button type="button" class="btn btn-sm" data-wiz-action="google-switch">Switch</button>' +
-            '<button type="button" class="btn btn-sm" data-wiz-action="google-sign-out">Sign Out</button>' +
+      '<div class="wizard-canvas">' +
+        '<div class="wizard-auth-card">' +
+          `<div class="wizard-auth-mark" aria-hidden="true">${GOOGLE_G_SVG}</div>` +
+          `<h3>Sign in to ${this.adaptSource ? 'edit this trip' : 'start planning'}</h3>` +
+          '<p class="wizard-muted-note">' +
+            'Use your Google account so trips sync across devices, work offline, and stay private to invited friends.' +
+          '</p>' +
+          (this.errorMsg ? `<div class="wizard-error-bar w-full" role="alert">${escapeHtml(this.errorMsg)}</div>` : '') +
+          `<button type="button" class="btn btn-primary wizard-google-btn" data-wiz-action="google-sign-in"${isBusy ? ' disabled' : ''}>` +
+            (isBusy ? '<progress class="m3-spinner" aria-hidden="true"></progress><span>Opening Google…</span>' : `${GOOGLE_G_SVG}<span>Continue with Google</span>`) +
+          '</button>' +
+          (canRedirect && !isBusy
+            ? '<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="google-sign-in-redirect">Use Redirect Sign-In Instead</button>'
+            : '') +
+          '<div class="wizard-auth-chips">' +
+            '<span>Works offline</span>' +
+            '<span>Private invites</span>' +
+            '<span>Fair ₹ splits</span>' +
           '</div>' +
         '</div>' +
-        '<p class="wizard-muted-note m-0">Your account is linked as the trip organizer. Tap <strong>Next →</strong> to add bookings, paste a text-only itinerary, or enter dates and destinations.</p>' +
       '</div>'
     );
   }
 
-  private renderTextOnlyPanel(): string {
+  private renderDurationChips(): string {
+    if (!isValidIsoDate(this.draft.startDate)) return '';
+    const activeDays =
+      isValidIsoDate(this.draft.endDate) && this.draft.endDate >= this.draft.startDate
+        ? diffDaysIso(this.draft.startDate, this.draft.endDate) + 1
+        : 0;
+    return (
+      '<div class="wizard-duration-row">' +
+        '<span class="wizard-duration-label">Length</span>' +
+        '<div class="wizard-duration-chips">' +
+          QUICK_DURATION_DAYS.map(
+            (d) =>
+              `<button type="button" class="filter-chip${activeDays === d ? ' is-active' : ''}" data-wiz-action="set-duration" data-days="${d}" aria-pressed="${activeDays === d}">${d}D</button>`
+          ).join('') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  private renderQuickStartCard(): string {
+    const inferred = this.getInferred();
+    const fe = this.showAttemptedErrors ? validateQuickCreate(this.draft, this.opts.getCurrentUser(), inferred).fieldErrors : {};
+    const hasLegNames = inferred.legs.length && inferred.legs[0].name !== 'Main Destination';
+
+    return (
+      '<div class="wizard-hero-card">' +
+        '<div class="form-field">' +
+          '<label for="wiz-trip-title" class="wizard-big-label">Where are you heading?</label>' +
+          `<input id="wiz-trip-title" type="text" class="text-input wizard-big-input${fe['wiz-trip-title'] ? ' is-invalid' : ''}" maxlength="100" placeholder="e.g., Goa weekend, Jaipur & Udaipur…" value="${escapeHtml(this.draft.title)}" aria-invalid="${fe['wiz-trip-title'] ? 'true' : 'false'}" />` +
+          (fe['wiz-trip-title'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-trip-title'])}</p>` : '') +
+        '</div>' +
+
+        '<div class="wizard-grid-2 mt-md">' +
+          '<div class="form-field">' +
+            '<label for="wiz-start-date">Start Date</label>' +
+            `<input id="wiz-start-date" type="date" class="text-input${fe['wiz-start-date'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.startDate)}" aria-invalid="${fe['wiz-start-date'] ? 'true' : 'false'}" />` +
+            (fe['wiz-start-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-start-date'])}</p>` : '') +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label for="wiz-end-date">Return Date</label>' +
+            `<input id="wiz-end-date" type="date" class="text-input${fe['wiz-end-date'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.endDate)}" aria-invalid="${fe['wiz-end-date'] ? 'true' : 'false'}" />` +
+            (fe['wiz-end-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-end-date'])}</p>` : '') +
+          '</div>' +
+        '</div>' +
+
+        this.renderDurationChips() +
+
+        '<div class="form-field mt-md">' +
+          '<label for="wiz-dest-input">Cities / stops <span class="opt-tag">(optional, multi-city route)</span></label>' +
+          (this.draft.manualLocations.length
+            ? '<div class="wizard-dest-chips mb-xs">' +
+                this.draft.manualLocations
+                  .map(
+                    (loc, idx) =>
+                      '<span class="wizard-dest-chip">' +
+                        `<span>${idx > 0 ? '→ ' : ''}${escapeHtml(loc)}</span>` +
+                        `<button type="button" class="chip-x" data-wiz-action="remove-dest" data-idx="${idx}" aria-label="Remove ${escapeHtml(loc)}">×</button>` +
+                      '</span>'
+                  )
+                  .join('') +
+              '</div>'
+            : '') +
+          '<div class="wizard-add-traveler-row">' +
+            `<input id="wiz-dest-input" type="text" class="text-input${fe['wiz-dest-input'] ? ' is-invalid' : ''}" placeholder="Add a city (e.g., Jaipur, Udaipur)…" />` +
+            '<button type="button" class="btn btn-sm" data-wiz-action="add-dest">Add</button>' +
+          '</div>' +
+          (fe['wiz-dest-input'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-dest-input'])}</p>` : '') +
+        '</div>' +
+
+        (hasLegNames && inferred.legs.length > 1
+          ? '<div class="wizard-route-pill mt-sm">' +
+              `<strong>Route:</strong> ${escapeHtml(inferred.legs.map((l) => `${l.name} (${l.endDay - l.startDay + 1}D)`).join(' → '))}` +
+            '</div>'
+          : '') +
+      '</div>'
+    );
+  }
+
+  private renderDatesAndRouteCard(): string {
+    const inferred = this.getInferred();
+    const fe = this.showAttemptedErrors ? validateQuickCreate(this.draft, this.opts.getCurrentUser(), inferred).fieldErrors : {};
+    const hasLegNames = inferred.legs.length && inferred.legs[0].name !== 'Main Destination';
+
+    return (
+      '<div class="wizard-hero-card">' +
+        '<div class="form-field">' +
+          '<label for="wiz-trip-title">Trip Name</label>' +
+          `<input id="wiz-trip-title" type="text" class="text-input${fe['wiz-trip-title'] ? ' is-invalid' : ''}" maxlength="100" placeholder="e.g., Jaipur & Udaipur Getaway" value="${escapeHtml(this.draft.title)}" />` +
+          (fe['wiz-trip-title'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-trip-title'])}</p>` : '') +
+        '</div>' +
+        '<div class="wizard-grid-2 mt-sm">' +
+          '<div class="form-field">' +
+            '<label for="wiz-start-date">Start Date</label>' +
+            `<input id="wiz-start-date" type="date" class="text-input${fe['wiz-start-date'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.startDate)}" />` +
+            (fe['wiz-start-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-start-date'])}</p>` : '') +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label for="wiz-end-date">Return Date</label>' +
+            `<input id="wiz-end-date" type="date" class="text-input${fe['wiz-end-date'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.endDate)}" />` +
+            (fe['wiz-end-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-end-date'])}</p>` : '') +
+          '</div>' +
+        '</div>' +
+        this.renderDurationChips() +
+        '<div class="form-field mt-md">' +
+          '<label for="wiz-dest-input">Destinations / Legs</label>' +
+          (this.draft.manualLocations.length
+            ? '<div class="wizard-dest-chips mb-xs">' +
+                this.draft.manualLocations
+                  .map(
+                    (loc, idx) =>
+                      '<span class="wizard-dest-chip">' +
+                        `<span>${idx > 0 ? '→ ' : ''}${escapeHtml(loc)}</span>` +
+                        `<button type="button" class="chip-x" data-wiz-action="remove-dest" data-idx="${idx}" aria-label="Remove ${escapeHtml(loc)}">×</button>` +
+                      '</span>'
+                  )
+                  .join('') +
+              '</div>'
+            : '') +
+          '<div class="wizard-add-traveler-row">' +
+            '<input id="wiz-dest-input" type="text" class="text-input" placeholder="Add city (e.g., Jaipur, Udaipur)…" />' +
+            '<button type="button" class="btn btn-sm" data-wiz-action="add-dest">Add</button>' +
+          '</div>' +
+        '</div>' +
+        (hasLegNames
+          ? '<div class="wizard-route-pill mt-sm">' +
+              `<strong>Detected route:</strong> ${escapeHtml(inferred.legs.map((l) => `${l.name} (${l.endDay - l.startDay + 1}D)`).join(' → '))}` +
+              (isValidIsoDate(inferred.startDate) && isValidIsoDate(inferred.endDate)
+                ? ` · ${escapeHtml(formatDateRangeLabel(inferred.startDate, inferred.endDate, inferred.totalDays))}`
+                : '') +
+            '</div>'
+          : '') +
+        (inferred.transferWarnings.length
+          ? `<div class="wizard-warning-box mt-sm">${inferred.transferWarnings.map((w) => `<p>${escapeHtml(w)}</p>`).join('')}</div>`
+          : '') +
+      '</div>'
+    );
+  }
+
+  private renderBookingsCard(compact = false): string {
+    const inferred = this.getInferred();
+    const sortedBookings = this.draft.bookings
+      .slice()
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.startTime || '').localeCompare(b.startTime || ''));
+
+    return (
+      `<div class="${compact ? 'wizard-drawer-inner' : 'wizard-hero-card'}">` +
+        '<div class="wizard-dropzone" id="wizard-dropzone">' +
+          '<div class="wizard-dropzone-copy">' +
+            '<strong>Drop tickets, stays, or permits</strong>' +
+            '<span>PDF, JPG, PNG, WebP (max 5 MB) · stored privately on this device</span>' +
+          '</div>' +
+          '<label class="btn btn-primary btn-sm" for="wizard-file-input">+ Upload</label>' +
+          '<input id="wizard-file-input" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple class="sr-only" />' +
+        '</div>' +
+
+        (this.uploadedDocsMeta.length
+          ? '<div class="wizard-doc-chips mt-sm">' +
+              this.uploadedDocsMeta
+                .map(
+                  (d) =>
+                    '<span class="wizard-doc-chip">' +
+                      `<span>${escapeHtml(d.name)} · ${escapeHtml(formatFileSize(d.sizeBytes))}</span>` +
+                      `<button type="button" class="chip-x" data-wiz-action="remove-uploaded-doc" data-id="${escapeHtml(d.id)}" aria-label="Remove ${escapeHtml(d.name)}">×</button>` +
+                    '</span>'
+                )
+                .join('') +
+            '</div>'
+          : '') +
+
+        '<div class="wizard-bookings-toolbar mt-md">' +
+          `<span class="wizard-sub-label">Bookings <span class="tabular">(${sortedBookings.length})</span></span>` +
+          '<div class="wizard-bookings-toolbar-btns">' +
+            `<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="toggle-snippet-paste">${this.showSnippetPaste ? 'Hide paste' : 'Paste text'}</button>` +
+            `<button type="button" class="btn btn-sm" data-wiz-action="toggle-manual-booking">${this.showManualBookingForm ? 'Close form' : '+ Add booking'}</button>` +
+          '</div>' +
+        '</div>' +
+
+        (this.showSnippetPaste
+          ? '<div class="wizard-paste-row mt-xs">' +
+              '<textarea id="wizard-paste-text" class="text-input wizard-paste-box" rows="2" placeholder="Paste a flight, train, or hotel confirmation email…"></textarea>' +
+              '<button type="button" class="btn btn-sm btn-primary" data-wiz-action="parse-text">Extract</button>' +
+            '</div>' +
+            (this.inlineNotice?.target === 'paste-booking'
+              ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.inlineNotice.message)}</p>`
+              : '')
+          : '') +
+
+        (this.showManualBookingForm ? `<div class="mt-sm">${this.renderManualBookingForm()}</div>` : '') +
+
+        (sortedBookings.length
+          ? '<div class="wizard-booking-list mt-sm">' +
+              sortedBookings
+                .map((b) => {
+                  const nights =
+                    b.type === 'stay' && isValidIsoDate(b.date) && isValidIsoDate(b.endDate) && b.endDate! > b.date
+                      ? diffDaysIso(b.date, b.endDate!)
+                      : 0;
+                  const meta = [
+                    b.date ? formatShortDate(b.date) + (b.endDate && b.endDate !== b.date ? ` – ${formatShortDate(b.endDate)}` : '') : 'Date TBD',
+                    nights > 0 ? `${nights} night${nights === 1 ? '' : 's'}` : '',
+                    b.startTime ? (b.endTime ? `${b.startTime}–${b.endTime}` : b.startTime) : '',
+                    b.pnr ? `PNR ${b.pnr}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    '<div class="wizard-booking-card">' +
+                      '<div class="wizard-booking-main">' +
+                        `<span class="wizard-booking-icon" aria-hidden="true">${buildBookingIconSvg(b.type)}</span>` +
+                        '<div class="wizard-booking-copy">' +
+                          `<strong>${escapeHtml(b.from && b.to ? `${b.from} → ${b.to}` : b.label)}</strong>` +
+                          `<span>${escapeHtml(meta)}</span>` +
+                          (b.cost > 0 || b.prepaid
+                            ? '<div class="wizard-booking-tags">' +
+                                (b.cost > 0 ? `<span class="wizard-mini-pill tabular">${escapeHtml(formatINR(b.cost))}</span>` : '') +
+                                (b.prepaid ? '<span class="wizard-mini-pill is-paid">Paid</span>' : '') +
+                              '</div>'
+                            : '') +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="wizard-booking-actions">' +
+                        `<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="edit-booking" data-id="${escapeHtml(b.id)}" aria-label="Edit booking">Edit</button>` +
+                        `<button type="button" class="btn btn-icon btn-ghost" data-wiz-action="remove-booking" data-id="${escapeHtml(b.id)}" aria-label="Remove booking">×</button>` +
+                      '</div>' +
+                    '</div>'
+                  );
+                })
+                .join('') +
+            '</div>'
+          : '<p class="wizard-muted-note mt-sm m-0">No bookings added yet — upload a ticket, paste a snippet, or add one manually.</p>') +
+
+        (inferred.transferWarnings.length
+          ? `<div class="wizard-warning-box mt-sm">${inferred.transferWarnings.map((w) => `<p>${escapeHtml(w)}</p>`).join('')}</div>`
+          : '') +
+      '</div>'
+    );
+  }
+
+  private renderManualBookingForm(): string {
+    const editing = this.editingBookingId
+      ? this.draft.bookings.find((b) => b.id === this.editingBookingId) || null
+      : null;
+    const bType = editing?.type || this.manualBookingType || 'flight';
+    const isStay = bType === 'stay';
+    const e = this.bookingFormErrors;
+
+    return (
+      '<form class="wizard-manual-form" data-wiz-manual-form novalidate>' +
+        `<div class="wizard-subhead mb-xs"><span>${editing ? 'Edit booking' : 'Add booking'}</span></div>` +
+        `<input type="hidden" id="wb-type" value="${escapeHtml(bType)}" />` +
+        '<div class="wizard-type-chips mb-sm" role="radiogroup" aria-label="Booking type">' +
+          BOOKING_TYPE_OPTIONS.map(
+            (t) =>
+              `<button type="button" class="wizard-type-chip${bType === t ? ' is-active' : ''}" data-wiz-action="set-booking-type" data-type="${t}" role="radio" aria-checked="${bType === t}">` +
+                buildBookingIconSvg(t) +
+                `<span>${escapeHtml(buildBookingIconLabel(t).split(' / ')[0])}</span>` +
+              '</button>'
+          ).join('') +
+        '</div>' +
+        '<div class="wizard-grid-2">' +
+          '<div class="form-field">' +
+            `<label for="wb-label">${isStay ? 'Hotel / property *' : 'Name / airline *'}</label>` +
+            `<input id="wb-label" type="text" class="text-input${e['wb-label'] ? ' is-invalid' : ''}" placeholder="${isStay ? 'e.g., Taj Lakeview' : 'e.g., IndiGo 6E 204'}" value="${escapeHtml(editing?.label || '')}" />` +
+            (e['wb-label'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-label'])}</p>` : '') +
+          '</div>' +
+          '<div class="form-field">' +
+            `<label for="wb-to">${isStay ? 'City *' : 'To / city'}</label>` +
+            `<input id="wb-to" type="text" class="text-input${e['wb-to'] ? ' is-invalid' : ''}" placeholder="e.g., Jaipur" value="${escapeHtml(editing?.to || editing?.destination || '')}" />` +
+            (e['wb-to'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-to'])}</p>` : '') +
+          '</div>' +
+          '<div class="form-field">' +
+            `<label for="wb-date">${isStay ? 'Check-in *' : 'Date *'}</label>` +
+            `<input id="wb-date" type="date" class="text-input${e['wb-date'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.date || this.draft.startDate || addDaysIso(todayIsoDate(), 14))}" />` +
+            (e['wb-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-date'])}</p>` : '') +
+          '</div>' +
+          '<div class="form-field">' +
+            `<label for="wb-end-date">${isStay ? 'Check-out' : 'End date (optional)'}</label>` +
+            `<input id="wb-end-date" type="date" class="text-input${e['wb-end-date'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.endDate || '')}" />` +
+            (e['wb-end-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-end-date'])}</p>` : '') +
+          '</div>' +
+        '</div>' +
+        '<details class="wizard-more-details mt-sm"' + (this.showBookingMore || editing?.pnr || editing?.from || editing?.startTime || editing?.cost ? ' open' : '') + '>' +
+          '<summary class="wizard-more-summary">More details (from, times, PNR, cost)</summary>' +
+          '<div class="wizard-grid-2 mt-xs">' +
+            '<div class="form-field">' +
+              `<label for="wb-from">${isStay ? 'Area / landmark' : 'From'}</label>` +
+              `<input id="wb-from" type="text" class="text-input" placeholder="${isStay ? 'e.g., Lake Pichola' : 'e.g., DEL'}" value="${escapeHtml(editing?.from || '')}" />` +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="wb-pnr">PNR / ref</label>' +
+              `<input id="wb-pnr" type="text" class="text-input" placeholder="e.g., ABC123" value="${escapeHtml(editing?.pnr || '')}" />` +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="wb-start-time">Start time</label>' +
+              `<input id="wb-start-time" type="time" class="text-input${e['wb-start-time'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.startTime || '')}" />` +
+              (e['wb-start-time'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-start-time'])}</p>` : '') +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="wb-end-time">End time</label>' +
+              `<input id="wb-end-time" type="time" class="text-input${e['wb-end-time'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.endTime || '')}" />` +
+              (e['wb-end-time'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-end-time'])}</p>` : '') +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="wb-cost">Total cost (₹)</label>' +
+              `<input id="wb-cost" type="number" min="0" step="100" class="text-input tabular${e['wb-cost'] ? ' is-invalid' : ''}" placeholder="0" value="${editing?.cost || ''}" />` +
+              (e['wb-cost'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-cost'])}</p>` : '') +
+            '</div>' +
+            '<div class="form-field wizard-check-align">' +
+              `<label class="ui-check"><input id="wb-prepaid" type="checkbox"${editing ? (editing.prepaid ? ' checked' : '') : ' checked'} /><span>Already paid online</span></label>` +
+            '</div>' +
+          '</div>' +
+        '</details>' +
+        '<div class="wizard-manual-actions">' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="cancel-manual-booking">Cancel</button>' +
+          `<button type="submit" class="btn btn-sm btn-primary">${editing ? 'Save booking' : 'Add booking'}</button>` +
+        '</div>' +
+      '</form>'
+    );
+  }
+
+  private renderTextNotesCard(): string {
     const rawText = this.draft.sourceText || '';
     const textErr = this.inlineNotice?.target === 'source-text' ? this.inlineNotice.message : '';
     const missing = (this.draft.textMissingFields || []).filter((k) => {
@@ -910,649 +1286,534 @@ export class TripWizardController {
     const importedStops = (this.draft.importedDays || []).reduce((s, d) => s + d.stops.length, 0);
 
     return (
-      '<div class="wizard-card">' +
+      '<div class="wizard-hero-card">' +
         '<div class="wizard-subhead">' +
-          '<span>Paste a trip prompt or day-by-day itinerary</span>' +
+          '<label for="wiz-source-text" class="wizard-big-label m-0">Paste notes or an itinerary</label>' +
           `<span class="wizard-char-count tabular">${rawText.length}/${TEXT_ITINERARY_MAX_CHARS}</span>` +
         '</div>' +
-        '<p class="wizard-muted-note m-0 mt-xs">Paste WhatsApp notes, a ChatGPT/email itinerary, or just a quick description. We preserve your stops and flag any missing required details.</p>' +
+        '<p class="wizard-muted-note m-0 mt-xs">WhatsApp chats, email drafts, or a quick sentence — we pull out dates, stops, and budget automatically.</p>' +
         '<div class="wizard-sample-chips mt-sm">' +
-          '<button type="button" class="btn btn-sm" data-wiz-action="fill-sample-prompt">Try Sample Prompt</button>' +
-          '<button type="button" class="btn btn-sm" data-wiz-action="fill-sample-itinerary">Try Day-by-Day Sample</button>' +
+          '<button type="button" class="filter-chip" data-wiz-action="fill-sample-prompt">Try prompt</button>' +
+          '<button type="button" class="filter-chip" data-wiz-action="fill-sample-itinerary">Try day-by-day</button>' +
         '</div>' +
-        `<textarea id="wiz-source-text" class="text-input wizard-text-box mt-sm${textErr ? ' is-invalid' : ''}" rows="6" maxlength="${TEXT_ITINERARY_MAX_CHARS}" placeholder="e.g., 5 days in Goa for 4 friends from 2027-02-12 to 2027-02-16. Budget ₹48k. Beaches, cafes & nightlife…&#10;&#10;Or paste:&#10;Day 1 - Jaipur&#10;Morning: 09:00 Hawa Mahal (₹500)&#10;Evening: Nahargarh Fort sunset" aria-invalid="${textErr ? 'true' : 'false'}">${escapeHtml(rawText)}</textarea>` +
+        `<textarea id="wiz-source-text" class="text-input wizard-text-box mt-sm${textErr ? ' is-invalid' : ''}" rows="5" maxlength="${TEXT_ITINERARY_MAX_CHARS}" placeholder="e.g., 5 days in Goa for 4 friends from 2027-02-12 to 2027-02-16. Budget ₹48k. Beaches, cafes & sunset spots…" aria-invalid="${textErr ? 'true' : 'false'}">${escapeHtml(rawText)}</textarea>` +
         (textErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(textErr)}</p>` : '') +
         '<div class="wizard-text-actions mt-sm">' +
           '<span class="wizard-muted-note" style="font-size:12px;">' +
             (this.aiConfigured === false
-              ? 'Offline parser ready (AI key not set on this host)'
+              ? 'Offline parser ready'
               : navigator.onLine === false
-                ? 'Offline parser active (no internet)'
-                : 'AI + Offline fallback ready') +
+                ? 'Offline parser active'
+                : 'AI + offline fallback ready') +
           '</span>' +
-          '<button type="button" class="btn btn-teal btn-sm" data-wiz-action="parse-trip-text">Build from Text</button>' +
+          '<button type="button" class="btn btn-sm" data-wiz-action="parse-trip-text">Extract details</button>' +
         '</div>' +
-      '</div>' +
-      (this.draft.textParseSummary
-        ? '<div class="wizard-parse-summary">' +
-            `<div class="wizard-parse-summary-head"><strong>${escapeHtml(this.draft.textParseSummary)}</strong><span class="wizard-source-badge">${this.draft.textParseSource === 'ai' ? 'AI Extracted' : 'Offline Parsed'}</span></div>` +
-            (importedStops > 0
-              ? `<p class="m-0" style="font-size:12.5px;">Preserved <strong>${(this.draft.importedDays || []).length} day(s)</strong> and <strong>${importedStops} stop(s)</strong> — they will carry straight into your tracker.</p>`
-              : '') +
-            (missing.length
-              ? `<div class="wizard-warning-box mt-xs"><p><strong>Stop check — still needed:</strong> ${escapeHtml(missing.map((m) => MISSING_FIELD_LABELS[m] || m).join(', '))}. Fill them in below or on the next step.</p></div>`
-              : '<p class="wizard-ok-note m-0 mt-xs">All key details detected! Review below and tap Next →.</p>') +
-          '</div>'
-        : '')
-    );
-  }
-
-  private renderStep2Bookings(): string {
-    const inferred = this.getInferred();
-    const showErrs = this.showAttemptedErrors.has(2);
-    const val = validateStep2Bookings(this.draft, inferred);
-    const fe = showErrs ? val.fieldErrors : {};
-    const sortedBookings = this.draft.bookings
-      .slice()
-      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.startTime || '').localeCompare(b.startTime || ''));
-    const mode = this.adaptSource ? 'bookings' : (this.draft.inputMode || 'bookings');
-
-    const bookingsPanel =
-      '<div class="wizard-dropzone" id="wizard-dropzone">' +
-        '<div class="wizard-dropzone-copy">' +
-          '<strong>Drag &amp; drop or upload tickets, hotel vouchers or permits</strong>' +
-          '<span>PDF, JPG, PNG, or WebP (max 5 MB) — saved privately on this device</span>' +
-        '</div>' +
-        '<label class="btn btn-teal btn-sm" for="wizard-file-input">+ Upload Files</label>' +
-        '<input id="wizard-file-input" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple class="sr-only" />' +
-      '</div>' +
-
-      (this.uploadedDocsMeta.length
-        ? '<div class="wizard-doc-chips">' +
-            this.uploadedDocsMeta
-              .map(
-                (d) =>
-                  '<span class="wizard-doc-chip">' +
-                    `<span>${escapeHtml(d.name)} · ${escapeHtml(formatFileSize(d.sizeBytes))}</span>` +
-                    `<button type="button" class="chip-x" data-wiz-action="remove-uploaded-doc" data-id="${escapeHtml(d.id)}" aria-label="Remove ${escapeHtml(d.name)}">×</button>` +
-                  '</span>'
-              )
-              .join('') +
-          '</div>'
-        : '') +
-
-      '<div class="wizard-paste-row">' +
-        '<textarea id="wizard-paste-text" class="text-input wizard-paste-box" rows="2" placeholder="Or paste a booking confirmation snippet / email text…"></textarea>' +
-        '<button type="button" class="btn btn-sm" data-wiz-action="parse-text">Extract</button>' +
-      '</div>' +
-      (this.inlineNotice?.target === 'paste-booking'
-        ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.inlineNotice.message)}</p>`
-        : '');
-
-    const hasRealBooking = this.draft.bookings.some((b) => isValidIsoDate(b.date) && Boolean(b.label || b.to || b.destination));
-
-    return (
-      '<div class="wizard-section">' +
-        (!this.adaptSource
-          ? '<div class="wizard-mode-tabs" role="tablist" aria-label="Planning input mode">' +
-              `<button type="button" role="tab" aria-selected="${mode === 'bookings'}" class="wizard-mode-tab${mode === 'bookings' ? ' is-active' : ''}" data-wiz-action="set-input-mode" data-mode="bookings">Bookings &amp; Details</button>` +
-              `<button type="button" role="tab" aria-selected="${mode === 'text'}" class="wizard-mode-tab${mode === 'text' ? ' is-active' : ''}" data-wiz-action="set-input-mode" data-mode="text">Paste Text Only</button>` +
-            '</div>'
-          : '') +
-
-        (mode === 'text' ? this.renderTextOnlyPanel() : bookingsPanel) +
-
-        '<div class="wizard-subhead">' +
-          `<span>Your Bookings (${sortedBookings.length})</span>` +
-          '<button type="button" class="btn btn-sm" data-wiz-action="toggle-manual-booking">' +
-            (this.showManualBookingForm ? 'Close Form' : '+ Add Manually') +
-          '</button>' +
-        '</div>' +
-
-        (this.showManualBookingForm ? this.renderManualBookingForm() : '') +
-
-        (sortedBookings.length
-          ? '<div class="wizard-booking-list">' +
-            sortedBookings
-              .map(
-                (b) =>
-                  '<div class="wizard-booking-card">' +
-                    '<div class="wizard-booking-main">' +
-                      `<span class="wizard-booking-badge">${escapeHtml(buildBookingIconLabel(b.type))}</span>` +
-                      '<div class="wizard-booking-copy">' +
-                        `<strong>${escapeHtml(b.from && b.to ? `${b.from} → ${b.to}` : b.label)}</strong>` +
-                        '<span>' +
-                          escapeHtml(
-                            [
-                              b.date ? formatShortDate(b.date) + (b.endDate && b.endDate !== b.date ? ` – ${formatShortDate(b.endDate)}` : '') : 'Date TBD',
-                              b.startTime ? (b.endTime ? `${b.startTime}–${b.endTime}` : b.startTime) : '',
-                              b.pnr ? `PNR ${b.pnr}` : '',
-                              b.cost > 0 ? formatINR(b.cost) : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                          ) +
-                        '</span>' +
-                      '</div>' +
-                    '</div>' +
-                    '<div class="wizard-booking-actions">' +
-                      `<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="edit-booking" data-id="${escapeHtml(b.id)}" aria-label="Edit booking">Edit</button>` +
-                      `<button type="button" class="btn btn-icon btn-ghost" data-wiz-action="remove-booking" data-id="${escapeHtml(b.id)}" aria-label="Remove booking">×</button>` +
-                    '</div>' +
-                  '</div>'
-              )
-              .join('') +
-            '</div>'
-          : '<p class="wizard-muted-note m-0">No bookings yet — add a booking above, <strong>or</strong> fill in Trip Name and valid Dates below.</p>') +
-
-        (fe['bookings'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['bookings'])}</p>` : '') +
-
-        '<div class="wizard-card mt-xs">' +
-          '<div class="wizard-grid-2">' +
-            '<div class="form-field span-2">' +
-              `<label for="wiz-trip-title">Trip Name ${hasRealBooking ? '<span class="opt-tag">(optional with booking)</span>' : '<span class="req-star" aria-hidden="true">*</span>'}</label>` +
-              `<input id="wiz-trip-title" type="text" class="text-input${fe['wiz-trip-title'] ? ' is-invalid' : ''}" maxlength="100" placeholder="e.g., Jaipur & Udaipur Getaway" value="${escapeHtml(this.draft.title)}" aria-invalid="${fe['wiz-trip-title'] ? 'true' : 'false'}" />` +
-              (fe['wiz-trip-title'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-trip-title'])}</p>` : '') +
-            '</div>' +
-            '<div class="form-field">' +
-              `<label for="wiz-start-date">Start Date ${hasRealBooking ? '' : '<span class="req-star" aria-hidden="true">*</span>'}</label>` +
-              `<input id="wiz-start-date" type="date" class="text-input${fe['wiz-start-date'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.startDate)}" aria-invalid="${fe['wiz-start-date'] ? 'true' : 'false'}" />` +
-              (fe['wiz-start-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-start-date'])}</p>` : '') +
-            '</div>' +
-            '<div class="form-field">' +
-              `<label for="wiz-end-date">Return Date ${hasRealBooking ? '' : '<span class="req-star" aria-hidden="true">*</span>'}</label>` +
-              `<input id="wiz-end-date" type="date" class="text-input${fe['wiz-end-date'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.endDate)}" aria-invalid="${fe['wiz-end-date'] ? 'true' : 'false'}" />` +
-              (fe['wiz-end-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-end-date'])}</p>` : '') +
-            '</div>' +
-            '<div class="form-field span-2">' +
-              '<label for="wiz-dest-input">Destinations (for multi-location routes)</label>' +
-              (this.draft.manualLocations.length
-                ? '<div class="wizard-dest-chips mb-xs">' +
-                    this.draft.manualLocations
-                      .map(
-                        (loc, idx) =>
-                          '<span class="wizard-dest-chip">' +
-                            `<span>${idx > 0 ? '→ ' : ''}${escapeHtml(loc)}</span>` +
-                            `<button type="button" class="chip-x" data-wiz-action="remove-dest" data-idx="${idx}" aria-label="Remove ${escapeHtml(loc)}">×</button>` +
-                          '</span>'
-                      )
+        (this.draft.textParseSummary
+          ? '<div class="wizard-parse-summary mt-sm">' +
+              `<div class="wizard-parse-summary-head"><strong>${escapeHtml(this.draft.textParseSummary)}</strong><span class="wizard-source-badge">${this.draft.textParseSource === 'ai' ? 'AI' : 'Offline'}</span></div>` +
+              (importedStops > 0
+                ? `<p class="m-0 mt-xs" style="font-size:12.5px;">Kept <strong>${(this.draft.importedDays || []).length} day(s)</strong> and <strong>${importedStops} stop(s)</strong>.</p>`
+                : '') +
+              (missing.length
+                ? '<div class="wizard-missing-chips mt-xs">' +
+                    '<span style="font-size:12px;font-weight:600;">Quick fill:</span>' +
+                    missing
+                      .map((m) => {
+                        const meta = MISSING_FIELD_META[m] || { label: m };
+                        return `<button type="button" class="filter-chip" data-wiz-action="fix-missing" data-field="${escapeHtml(m)}">+ ${escapeHtml(meta.label)}</button>`;
+                      })
                       .join('') +
                   '</div>'
-                : '') +
-              '<div class="wizard-add-traveler-row">' +
-                `<input id="wiz-dest-input" type="text" class="text-input${fe['wiz-dest-input'] ? ' is-invalid' : ''}" placeholder="Add city (e.g., Jaipur, Udaipur) and press Add" />` +
-                '<button type="button" class="btn btn-sm" data-wiz-action="add-dest">+ Add</button>' +
-              '</div>' +
-              (fe['wiz-dest-input'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-dest-input'])}</p>` : '') +
-            '</div>' +
-          '</div>' +
-
-          '<div class="wizard-inferred-bar" id="wizard-inferred-bar">' +
-            this.renderInferredBarContent(inferred) +
-          '</div>' +
-
-          (inferred.transferWarnings.length
-            ? `<div class="wizard-warning-box">${inferred.transferWarnings.map((w) => `<p>${escapeHtml(w)}</p>`).join('')}</div>`
-            : '') +
-        '</div>' +
+                : '<p class="wizard-ok-note m-0 mt-xs">All key details found — hit Create Trip below.</p>') +
+            '</div>'
+          : '') +
       '</div>'
     );
   }
 
-  private renderInferredBarContent(inferred: ReturnType<typeof inferDateRangeAndLegs>): string {
-    const hasLegNames = inferred.legs.length && inferred.legs[0].name !== 'Main Destination';
-    return (
-      `<strong>Detected route:</strong> ${escapeHtml(hasLegNames ? inferred.legs.map((l) => `${l.name} (${l.endDay - l.startDay + 1}D)`).join(' → ') : 'Add a booking or destination')}` +
-      (isValidIsoDate(this.draft.startDate) && isValidIsoDate(this.draft.endDate) && this.draft.endDate >= this.draft.startDate
-        ? `<span class="tabular"> · ${escapeHtml(formatDateRangeLabel(inferred.startDate, inferred.endDate, inferred.totalDays))}</span>`
-        : '')
-    );
-  }
-
-  private renderManualBookingForm(): string {
-    const editing = this.editingBookingId
-      ? this.draft.bookings.find((b) => b.id === this.editingBookingId) || null
-      : null;
-    const bType = editing?.type || 'flight';
-    const isStay = bType === 'stay';
-    const e = this.bookingFormErrors;
-
-    return (
-      '<form class="wizard-manual-form" data-wiz-manual-form novalidate>' +
-        `<div class="wizard-subhead mb-xs"><span>${editing ? 'Edit Booking' : 'Add Booking'}</span></div>` +
-        '<div class="wizard-grid-2">' +
-          '<div class="form-field">' +
-            '<label for="wb-type">Type</label>' +
-            '<select id="wb-type" class="form-select">' +
-              (['flight', 'stay', 'train', 'bus', 'ferry', 'cab', 'permit', 'activity'] as BookingType[])
-                .map((t) => `<option value="${t}"${bType === t ? ' selected' : ''}>${escapeHtml(buildBookingIconLabel(t))}</option>`)
-                .join('') +
-            '</select>' +
-          '</div>' +
-          '<div class="form-field">' +
-            `<label for="wb-label">${isStay ? 'Property / Hotel Name *' : 'Name / Airline / Operator *'}</label>` +
-            `<input id="wb-label" type="text" class="text-input${e['wb-label'] ? ' is-invalid' : ''}" placeholder="${isStay ? 'e.g., Taj Lakeview' : 'e.g., IndiGo 6E 204'}" value="${escapeHtml(editing?.label || '')}" />` +
-            (e['wb-label'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-label'])}</p>` : '') +
-          '</div>' +
-          '<div class="form-field">' +
-            `<label for="wb-from">${isStay ? 'Area / Landmark (optional)' : 'From (optional)'}</label>` +
-            `<input id="wb-from" type="text" class="text-input" placeholder="${isStay ? 'e.g., Lake Pichola' : 'e.g., DEL'}" value="${escapeHtml(editing?.from || '')}" />` +
-          '</div>' +
-          '<div class="form-field">' +
-            `<label for="wb-to">${isStay ? 'City / Destination *' : 'To / City / Destination'}</label>` +
-            `<input id="wb-to" type="text" class="text-input${e['wb-to'] ? ' is-invalid' : ''}" placeholder="e.g., Jaipur" value="${escapeHtml(editing?.to || editing?.destination || '')}" />` +
-            (e['wb-to'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-to'])}</p>` : '') +
-          '</div>' +
-          '<div class="form-field">' +
-            `<label for="wb-date">${isStay ? 'Check-in Date *' : 'Date *'}</label>` +
-            `<input id="wb-date" type="date" class="text-input${e['wb-date'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.date || this.draft.startDate || addDaysIso(todayIsoDate(), 14))}" />` +
-            (e['wb-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-date'])}</p>` : '') +
-          '</div>' +
-          '<div class="form-field">' +
-            `<label for="wb-end-date">${isStay ? 'Check-out Date' : 'End Date (optional)'}</label>` +
-            `<input id="wb-end-date" type="date" class="text-input${e['wb-end-date'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.endDate || '')}" />` +
-            (e['wb-end-date'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-end-date'])}</p>` : '') +
-          '</div>' +
-          '<div class="form-field">' +
-            '<label for="wb-start-time">Start Time (optional)</label>' +
-            `<input id="wb-start-time" type="time" class="text-input${e['wb-start-time'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.startTime || '')}" />` +
-            (e['wb-start-time'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-start-time'])}</p>` : '') +
-          '</div>' +
-          '<div class="form-field">' +
-            '<label for="wb-end-time">End Time (optional)</label>' +
-            `<input id="wb-end-time" type="time" class="text-input${e['wb-end-time'] ? ' is-invalid' : ''}" value="${escapeHtml(editing?.endTime || '')}" />` +
-            (e['wb-end-time'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-end-time'])}</p>` : '') +
-          '</div>' +
-          '<div class="form-field">' +
-            '<label for="wb-pnr">PNR / Booking Ref</label>' +
-            `<input id="wb-pnr" type="text" class="text-input" placeholder="e.g., ABC123" value="${escapeHtml(editing?.pnr || '')}" />` +
-          '</div>' +
-          '<div class="form-field">' +
-            '<label for="wb-cost">Total Cost (₹)</label>' +
-            `<input id="wb-cost" type="number" min="0" step="100" class="text-input tabular${e['wb-cost'] ? ' is-invalid' : ''}" placeholder="0" value="${editing?.cost || ''}" />` +
-            (e['wb-cost'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(e['wb-cost'])}</p>` : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="wizard-manual-actions">' +
-          `<label class="wizard-inline-check"><input id="wb-prepaid" type="checkbox"${editing ? (editing.prepaid ? ' checked' : '') : ' checked'} /> Already paid online</label>` +
-          '<div style="display:flex;gap:6px;">' +
-            '<button type="button" class="btn btn-sm" data-wiz-action="cancel-manual-booking">Cancel</button>' +
-            `<button type="submit" class="btn btn-sm btn-teal">${editing ? 'Save Changes' : 'Add Booking'}</button>` +
-          '</div>' +
-        '</div>' +
-      '</form>'
-    );
-  }
-
-  private renderStep3BudgetGroup(): string {
+  private renderBudgetPanel(inDrawer = false): string {
     const inferred = this.getInferred();
     const minNeeded = Math.max(1000, inferred.bookedTotal);
     const suggestedCap = Math.max(
       minNeeded,
       inferred.bookedTotal + inferred.totalDays * Math.max(1, this.draft.travelers.length) * 2500
     );
+    const comfortableCap = Math.round(suggestedCap * 1.25);
     const cap = Number(this.draft.budgetCap) || 0;
     const bookedPct = cap > 0 ? Math.min(100, Math.round((inferred.bookedTotal / cap) * 100)) : 0;
     const remaining = Math.max(0, cap - inferred.bookedTotal);
     const perPerson = Math.round(cap / Math.max(1, this.draft.travelers.length));
-    const showErrs = this.showAttemptedErrors.has(3);
-    const val = validateStep3BudgetGroup(this.draft, inferred);
-    const fe = showErrs ? val.fieldErrors : {};
-    const underBooked = inferred.bookedTotal > 0 && cap < inferred.bookedTotal;
-    const user = this.opts.getCurrentUser();
+    const underBooked = inferred.bookedTotal > 0 && cap > 0 && cap < inferred.bookedTotal;
+    const fe = this.showAttemptedErrors ? validateStep3BudgetGroup(this.draft, inferred).fieldErrors : {};
 
     return (
-      '<div class="wizard-section">' +
-        '<div class="wizard-card">' +
-          '<h3 class="wizard-card-title">Budget (in ₹ INR)</h3>' +
-          `<p class="wizard-muted-note m-0">Booked so far: <strong class="tabular">${escapeHtml(formatINR(inferred.bookedTotal))}</strong> across ${inferred.totalDays} days (${this.draft.travelers.length} ${this.draft.travelers.length === 1 ? 'person' : 'people'}).</p>` +
-          '<div class="wizard-budget-meter mt-sm" aria-hidden="true">' +
-            `<div class="wizard-budget-booked${underBooked ? ' is-over' : ''}" style="width:${bookedPct}%"></div>` +
-          '</div>' +
-          '<div class="wizard-budget-meta tabular">' +
-            `<span>Booked: <strong>${escapeHtml(formatINR(inferred.bookedTotal))}</strong></span>` +
-            `<span>Left for trip: <strong>${escapeHtml(formatINR(remaining))}</strong></span>` +
-            `<span>Per person: <strong>${escapeHtml(formatINR(perPerson))}</strong></span>` +
-          '</div>' +
-          '<div class="wizard-grid-2 mt-sm">' +
-            '<div class="form-field">' +
-              '<label for="wiz-budget-cap">Total Trip Budget Cap (₹) <span class="req-star" aria-hidden="true">*</span></label>' +
-              `<input id="wiz-budget-cap" type="number" min="1000" step="500" class="text-input tabular${fe['wiz-budget-cap'] || underBooked ? ' is-invalid' : ''}" value="${escapeHtml(String(this.draft.budgetCap))}" aria-invalid="${fe['wiz-budget-cap'] || underBooked ? 'true' : 'false'}" />` +
-              (fe['wiz-budget-cap'] || underBooked
-                ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-budget-cap'] || `Budget cap is below already-booked total (${formatINR(inferred.bookedTotal)}). Raise it to continue.`)}</p>`
-                : '') +
-            '</div>' +
-            '<div class="form-field">' +
-              '<label for="wiz-cash-buffer">Extra Cash Buffer (₹)</label>' +
-              `<input id="wiz-cash-buffer" type="number" min="0" step="500" class="text-input tabular${fe['wiz-cash-buffer'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.cashBuffer)}" />` +
-              (fe['wiz-cash-buffer'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-cash-buffer'])}</p>` : '') +
-            '</div>' +
-          '</div>' +
-          '<div class="wizard-chip-row mt-sm">' +
-            (inferred.bookedTotal > 0
-              ? `<button type="button" class="btn btn-sm" data-wiz-action="set-budget" data-val="${minNeeded}">Minimum: ${escapeHtml(formatINR(minNeeded))}</button>`
+      `<div class="${inDrawer ? 'wizard-drawer-inner' : 'wizard-hero-card'}">` +
+        '<div class="wizard-budget-hero tabular">' +
+          `<span class="wizard-budget-hero-num">${escapeHtml(formatINR(cap))}</span>` +
+          `<span class="wizard-budget-hero-sub">${escapeHtml(formatINR(perPerson))} / person · ${inferred.totalDays}D</span>` +
+        '</div>' +
+        '<div class="wizard-budget-meter mt-xs" aria-hidden="true">' +
+          `<div class="wizard-budget-booked${underBooked ? ' is-over' : ''}" style="width:${bookedPct}%"></div>` +
+        '</div>' +
+        '<div class="wizard-budget-meta tabular">' +
+          `<span>Booked: <strong>${escapeHtml(formatINR(inferred.bookedTotal))}</strong></span>` +
+          `<span>Left for trip: <strong>${escapeHtml(formatINR(remaining))}</strong></span>` +
+        '</div>' +
+        '<div class="wizard-grid-2 mt-sm">' +
+          '<div class="form-field">' +
+            '<label for="wiz-budget-cap">Trip budget cap (₹)</label>' +
+            `<input id="wiz-budget-cap" type="number" min="1000" step="500" class="text-input tabular${fe['wiz-budget-cap'] || underBooked ? ' is-invalid' : ''}" value="${escapeHtml(String(this.draft.budgetCap))}" />` +
+            (fe['wiz-budget-cap'] || underBooked
+              ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-budget-cap'] || `Below booked total (${formatINR(inferred.bookedTotal)}).`)}</p>`
               : '') +
-            `<button type="button" class="btn btn-sm" data-wiz-action="set-budget" data-val="${suggestedCap}">Suggested: ${escapeHtml(formatINR(suggestedCap))}</button>` +
-            `<button type="button" class="btn btn-sm" data-wiz-action="set-budget" data-val="${Math.round(suggestedCap * 1.25)}">Comfortable: ${escapeHtml(formatINR(Math.round(suggestedCap * 1.25)))}</button>` +
           '</div>' +
-          '<label class="wizard-inline-check mt-md">' +
-            `<input id="wiz-cash-heavy" type="checkbox"${this.draft.hasCashHeavyLeg ? ' checked' : ''} /> ` +
-            'Includes islands, mountains, or low-ATM areas (remind me to carry cash)' +
-          '</label>' +
+          '<div class="form-field">' +
+            '<label for="wiz-cash-buffer">Extra cash buffer (₹)</label>' +
+            `<input id="wiz-cash-buffer" type="number" min="0" step="500" class="text-input tabular${fe['wiz-cash-buffer'] ? ' is-invalid' : ''}" value="${escapeHtml(this.draft.cashBuffer)}" />` +
+            (fe['wiz-cash-buffer'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-cash-buffer'])}</p>` : '') +
+          '</div>' +
         '</div>' +
-
-        '<div class="wizard-card">' +
-          '<div class="wizard-subhead">' +
-            '<h3 class="wizard-card-title m-0">Who is going? <span class="req-star" aria-hidden="true">*</span></h3>' +
-            `<span class="wizard-char-count tabular">${this.draft.travelers.length} confirmed${(this.draft.pendingInviteEmails?.length || 0) > 0 ? ` · ${this.draft.pendingInviteEmails!.length} pending` : ''} / ${MAX_GROUP_MEMBERS}</span>` +
-          '</div>' +
-          '<p class="wizard-muted-note m-0 mt-xs">Add friends by their Google email — names alone cannot be verified. Invitees stay <strong>Pending</strong> until they confirm and join with Google.</p>' +
-          '<div class="wizard-traveler-list mt-sm">' +
-            this.draft.travelers
-              .map(
-                (t, idx) =>
-                  '<div class="wizard-traveler-chip">' +
-                    renderAvatar(t.name, t.color) +
-                    `<span>${escapeHtml(t.name)}${user && (t.uid === user.uid || idx === 0) ? ' <span class="me-pill">You · Verified</span>' : t.uid ? ' <span class="me-pill">Verified</span>' : ' <span class="guest-pill">Legacy</span>'}</span>` +
-                    (this.draft.travelers.length > 1 && idx > 0
-                      ? `<button type="button" class="chip-x" data-wiz-action="remove-traveler" data-id="${escapeHtml(t.id)}" aria-label="Remove ${escapeHtml(t.name)}">×</button>`
-                      : '') +
-                  '</div>'
-              )
-              .join('') +
-            (this.draft.pendingInviteEmails || [])
-              .map(
-                (em) =>
-                  '<div class="wizard-traveler-chip">' +
-                    renderAvatar(em, '#64748b') +
-                    `<span>${escapeHtml(em)} <span class="invite-status-pill is-pending">Pending</span></span>` +
-                    `<button type="button" class="chip-x" data-wiz-action="remove-pending-email" data-email="${escapeHtml(em)}" aria-label="Cancel invite for ${escapeHtml(em)}">×</button>` +
-                  '</div>'
-              )
-              .join('') +
-          '</div>' +
-          '<form class="wizard-add-traveler-row mt-sm" data-wiz-traveler-form novalidate>' +
-            '<input id="wiz-invite-email" type="email" list="wiz-suggested-emails" class="text-input" maxlength="320" autocomplete="email" placeholder="Invite by Google email (e.g., friend@gmail.com)…" />' +
-            '<datalist id="wiz-suggested-emails">' +
-              (user
-                ? loadSuggestedEmails(this.opts.storage, user.uid)
-                    .filter((em) => em !== normalizeInviteEmail(user.email || '') && !(this.draft.pendingInviteEmails || []).includes(em))
-                    .map((em) => `<option value="${escapeHtml(em)}"></option>`)
-                    .join('')
-                : '') +
-            '</datalist>' +
-            '<button type="submit" class="btn btn-sm btn-teal">+ Invite</button>' +
-          '</form>' +
-          (() => {
-            if (!user) return '';
-            const myEmail = normalizeInviteEmail(user.email || '');
-            const added = new Set(this.draft.pendingInviteEmails || []);
-            const suggestions = loadSuggestedEmails(this.opts.storage, user.uid)
-              .filter((em) => em !== myEmail && !added.has(em))
-              .slice(0, 6);
-            if (!suggestions.length) return '';
-            return (
-              '<div class="wizard-chip-row mt-xs">' +
-                '<span class="wizard-muted-note" style="font-size:12px;">Suggested:</span>' +
-                suggestions
-                  .map(
-                    (em) =>
-                      `<button type="button" class="btn btn-sm" data-wiz-action="add-suggested-email" data-email="${escapeHtml(em)}">+ ${escapeHtml(em)}</button>`
-                  )
-                  .join('') +
-              '</div>'
-            );
-          })() +
-          (this.inlineNotice?.target === 'traveler'
-            ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.inlineNotice.message)}</p>`
-            : fe['wiz-invite-email']
-              ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-invite-email'])}</p>`
-              : fe['wiz-traveler-name']
-                ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-traveler-name'])}</p>`
-                : '') +
+        '<div class="wizard-chip-row mt-sm">' +
+          (inferred.bookedTotal > 0
+            ? `<button type="button" class="filter-chip${cap === minNeeded ? ' is-active' : ''}" data-wiz-action="set-budget" data-val="${minNeeded}">Min ${escapeHtml(formatINR(minNeeded))}</button>`
+            : '') +
+          `<button type="button" class="filter-chip${cap === suggestedCap ? ' is-active' : ''}" data-wiz-action="set-budget" data-val="${suggestedCap}">Suggested ${escapeHtml(formatINR(suggestedCap))}</button>` +
+          `<button type="button" class="filter-chip${cap === comfortableCap ? ' is-active' : ''}" data-wiz-action="set-budget" data-val="${comfortableCap}">Comfortable ${escapeHtml(formatINR(comfortableCap))}</button>` +
         '</div>' +
+        '<label class="ui-check mt-md">' +
+          `<input id="wiz-cash-heavy" type="checkbox"${this.draft.hasCashHeavyLeg ? ' checked' : ''} />` +
+          '<span>Low-ATM destination (remind me to carry cash)</span>' +
+        '</label>' +
       '</div>'
     );
   }
 
-  private renderStep4Preferences(): string {
+  private renderFriendsPanel(inDrawer = false): string {
+    const user = this.opts.getCurrentUser();
+    const pending = this.draft.pendingInviteEmails || [];
+    const myEmail = user?.email ? normalizeInviteEmail(user.email) : '';
+    const suggestions = user
+      ? loadSuggestedEmails(this.opts.storage, user.uid)
+          .filter((em) => em !== myEmail && !pending.includes(em))
+          .slice(0, 6)
+      : [];
+
+    return (
+      `<div class="${inDrawer ? 'wizard-drawer-inner' : 'wizard-hero-card'}">` +
+        '<div class="wizard-subhead">' +
+          '<span class="wizard-sub-label">Who is going?</span>' +
+          `<span class="wizard-char-count tabular">${this.draft.travelers.length} confirmed${pending.length ? ` · ${pending.length} pending` : ''} / ${MAX_GROUP_MEMBERS}</span>` +
+        '</div>' +
+        '<div class="wizard-traveler-list mt-sm">' +
+          this.draft.travelers
+            .map(
+              (t, idx) =>
+                '<div class="wizard-traveler-chip">' +
+                  renderAvatar(t.name, t.color) +
+                  `<span>${escapeHtml(t.name)}${user && (t.uid === user.uid || idx === 0) ? ' <span class="me-pill">You</span>' : t.uid ? ' <span class="me-pill">Verified</span>' : ' <span class="guest-pill">Legacy</span>'}</span>` +
+                  (this.draft.travelers.length > 1 && idx > 0
+                    ? `<button type="button" class="chip-x" data-wiz-action="remove-traveler" data-id="${escapeHtml(t.id)}" aria-label="Remove ${escapeHtml(t.name)}">×</button>`
+                    : '') +
+                '</div>'
+            )
+            .join('') +
+          pending
+            .map(
+              (em) =>
+                '<div class="wizard-traveler-chip">' +
+                  renderAvatar(em, '#64748b') +
+                  `<span>${escapeHtml(em)} <span class="invite-status-pill is-pending">Pending</span></span>` +
+                  `<button type="button" class="chip-x" data-wiz-action="remove-pending-email" data-email="${escapeHtml(em)}" aria-label="Remove ${escapeHtml(em)}">×</button>` +
+                '</div>'
+            )
+            .join('') +
+        '</div>' +
+        '<form class="wizard-add-traveler-row mt-sm" data-wiz-traveler-form novalidate>' +
+          '<input id="wiz-invite-email" type="email" list="wiz-suggested-emails" class="text-input" maxlength="320" autocomplete="email" placeholder="Invite by Google email (friend@gmail.com)…" />' +
+          '<datalist id="wiz-suggested-emails">' +
+            suggestions.map((em) => `<option value="${escapeHtml(em)}"></option>`).join('') +
+          '</datalist>' +
+          '<button type="submit" class="btn btn-sm btn-primary">Invite</button>' +
+        '</form>' +
+        (suggestions.length
+          ? '<div class="wizard-chip-row mt-xs">' +
+              suggestions
+                .map((em) => `<button type="button" class="filter-chip" data-wiz-action="add-suggested-email" data-email="${escapeHtml(em)}">+ ${escapeHtml(em)}</button>`)
+                .join('') +
+            '</div>'
+          : '') +
+        (this.inlineNotice?.target === 'traveler'
+          ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.inlineNotice.message)}</p>`
+          : '') +
+      '</div>'
+    );
+  }
+
+  private renderStylePanel(inDrawer = false): string {
     const inferred = this.getInferred();
     const vibes = new Set(this.draft.preferences.vibes);
     const pace = this.draft.preferences.pace;
-    const showErrs = this.showAttemptedErrors.has(4);
-    const val = validateStep4Preferences(this.draft);
-    const fe = showErrs ? val.fieldErrors : {};
     const perLegNotes = this.draft.preferences.perLegNotes || {};
 
     return (
-      '<div class="wizard-section">' +
-        '<div class="wizard-card">' +
-          '<div class="wizard-subhead">' +
-            '<h3 class="wizard-card-title m-0">What vibe do you want? <span class="req-star" aria-hidden="true">*</span></h3>' +
-            `<span class="wizard-char-count tabular">${vibes.size} selected (min 1)</span>` +
-          '</div>' +
-          '<div class="wizard-chip-row mt-sm">' +
-            VIBE_OPTIONS.map(
-              (v) =>
-                `<button type="button" class="filter-pill${vibes.has(v.id) ? ' is-active' : ''}" data-wiz-action="toggle-vibe" data-vibe="${v.id}" aria-pressed="${vibes.has(v.id)}">${escapeHtml(v.label)}</button>`
-            ).join('') +
-          '</div>' +
-          (fe['wiz-vibes'] ? `<p class="wizard-field-error mt-xs" role="alert">${escapeHtml(fe['wiz-vibes'])}</p>` : '') +
-
-          '<div class="wizard-subhead mt-md"><span>Trip Pace <span class="req-star" aria-hidden="true">*</span></span></div>' +
-          '<div class="wizard-pace-grid mt-xs">' +
-            PACE_OPTIONS.map(
-              (p) =>
-                `<button type="button" class="wizard-pace-card${pace === p.id ? ' is-active' : ''}" data-wiz-action="set-pace" data-pace="${p.id}" aria-pressed="${pace === p.id}">` +
-                  `<strong>${escapeHtml(p.label)}</strong>` +
-                  `<span>${escapeHtml(p.desc)}</span>` +
-                '</button>'
-            ).join('') +
-          '</div>' +
+      `<div class="${inDrawer ? 'wizard-drawer-inner' : 'wizard-hero-card'}">` +
+        '<div class="wizard-subhead">' +
+          '<span class="wizard-sub-label">Vibes</span>' +
+          `<span class="wizard-char-count tabular">${vibes.size ? `${vibes.size} picked` : 'Optional'}</span>` +
+        '</div>' +
+        '<div class="wizard-chip-row mt-xs">' +
+          VIBE_OPTIONS.map(
+            (v) =>
+              `<button type="button" class="filter-chip wizard-vibe-chip${vibes.has(v.id) ? ' is-active' : ''}" data-wiz-action="toggle-vibe" data-vibe="${v.id}" aria-pressed="${vibes.has(v.id)}">` +
+                buildVibeIconSvg(v.id) +
+                `<span>${escapeHtml(v.label)}</span>` +
+              '</button>'
+          ).join('') +
         '</div>' +
 
-        '<div class="wizard-card">' +
-          '<div class="form-field">' +
-            '<div class="wizard-subhead"><label for="wiz-must-dos" class="m-0">Specific places or things to do</label><span class="wizard-char-count tabular" id="wiz-must-count">' + this.draft.preferences.mustDos.length + '/1200</span></div>' +
-            `<textarea id="wiz-must-dos" class="text-input" rows="3" maxlength="1200" placeholder="e.g., Sunrise at Hawa Mahal, sunset boat ride on Lake Pichola, try local cafes…">${escapeHtml(this.draft.preferences.mustDos)}</textarea>` +
+        '<div class="wizard-subhead mt-md"><span class="wizard-sub-label">Pace</span></div>' +
+        '<div class="wizard-pace-grid mt-xs">' +
+          PACE_OPTIONS.map(
+            (p) =>
+              `<button type="button" class="wizard-pace-card${pace === p.id ? ' is-active' : ''}" data-wiz-action="set-pace" data-pace="${p.id}" aria-pressed="${pace === p.id}">` +
+                '<span class="wizard-pace-bars" aria-hidden="true">' +
+                  Array.from({ length: 5 }, (_, i) => `<span class="wizard-pace-bar${i < p.bars ? ' is-on' : ''}"></span>`).join('') +
+                '</span>' +
+                `<strong>${escapeHtml(p.label)}</strong>` +
+                `<span>${escapeHtml(p.desc)}</span>` +
+              '</button>'
+          ).join('') +
+        '</div>' +
+
+        '<details class="wizard-more-details mt-md"' + (this.draft.preferences.mustDos || this.draft.preferences.constraints ? ' open' : '') + '>' +
+          '<summary class="wizard-more-summary">Must-dos, rules &amp; city notes (optional)</summary>' +
+          '<div class="form-field mt-xs">' +
+            `<div class="wizard-subhead"><label for="wiz-must-dos" class="m-0">Specific places</label><span class="wizard-char-count tabular" id="wiz-must-count">${this.draft.preferences.mustDos.length}/1200</span></div>` +
+            `<textarea id="wiz-must-dos" class="text-input" rows="2" maxlength="1200" placeholder="e.g., Sunset at Hawa Mahal, Lake Pichola boat ride…">${escapeHtml(this.draft.preferences.mustDos)}</textarea>` +
           '</div>' +
           '<div class="form-field mt-sm">' +
-            '<div class="wizard-subhead"><label for="wiz-constraints" class="m-0">Rules, closures, or constraints</label><span class="wizard-char-count tabular" id="wiz-con-count">' + this.draft.preferences.constraints.length + '/800</span></div>' +
-            `<textarea id="wiz-constraints" class="text-input" rows="2" maxlength="800" placeholder="e.g., Vegetarian only, avoid Mondays for palace museum, strict 15 kg baggage limit…">${escapeHtml(this.draft.preferences.constraints)}</textarea>` +
+            `<div class="wizard-subhead"><label for="wiz-constraints" class="m-0">Rules or constraints</label><span class="wizard-char-count tabular" id="wiz-con-count">${this.draft.preferences.constraints.length}/800</span></div>` +
+            `<textarea id="wiz-constraints" class="text-input" rows="2" maxlength="800" placeholder="e.g., Vegetarian only, avoid Mondays…">${escapeHtml(this.draft.preferences.constraints)}</textarea>` +
           '</div>' +
-        '</div>' +
-
-        (inferred.legs.length > 1
-          ? '<div class="wizard-card">' +
-              '<h3 class="wizard-card-title">Notes per destination (optional)</h3>' +
-              '<div class="wizard-leg-notes-list mt-xs">' +
+          (inferred.legs.length > 1
+            ? '<div class="wizard-leg-notes-list mt-sm">' +
                 inferred.legs
                   .map(
                     (l) =>
                       '<div class="form-field">' +
                         `<label for="wiz-leg-note-${escapeHtml(l.id)}">${escapeHtml(l.name)} (Days ${l.startDay}–${l.endDay})</label>` +
-                        `<input id="wiz-leg-note-${escapeHtml(l.id)}" data-wiz-leg-note="${escapeHtml(l.name)}" type="text" class="text-input" maxlength="240" placeholder="Specific vibe, area, or plans for ${escapeHtml(l.name)}…" value="${escapeHtml(perLegNotes[l.name] || '')}" />` +
+                        `<input id="wiz-leg-note-${escapeHtml(l.id)}" data-wiz-leg-note="${escapeHtml(l.name)}" type="text" class="text-input" maxlength="240" placeholder="Notes for ${escapeHtml(l.name)}…" value="${escapeHtml(perLegNotes[l.name] || '')}" />` +
                       '</div>'
                   )
                   .join('') +
-              '</div>' +
+              '</div>'
+            : '') +
+        '</details>' +
+      '</div>'
+    );
+  }
+
+  private renderOptionalPills(): string {
+    const inferred = this.getInferred();
+    const pendingCount = this.draft.pendingInviteEmails?.length || 0;
+    const friendLabel = pendingCount > 0 ? `Friends · +${pendingCount}` : 'Friends';
+    const vibeCount = this.draft.preferences.vibes.length;
+    const paceLabel = PACE_OPTIONS.find((p) => p.id === this.draft.preferences.pace)?.label || 'Balanced';
+    const styleBadge = vibeCount > 0 ? `${vibeCount} vibe${vibeCount === 1 ? '' : 's'} · ${paceLabel}` : paceLabel;
+    const budgetBadge = formatINR(this.draft.budgetCap || Math.max(50000, inferred.bookedTotal));
+
+    const pills: Array<{ id: OptionalDrawer; label: string; meta: string }> = [
+      { id: 'budget', label: 'Budget', meta: budgetBadge },
+      { id: 'friends', label: friendLabel, meta: '' },
+      { id: 'style', label: 'Vibe & Pace', meta: styleBadge },
+    ];
+    if (this.entryMode !== 'bookings') {
+      pills.push({
+        id: 'bookings',
+        label: 'Bookings',
+        meta: this.draft.bookings.length ? `${this.draft.bookings.length}` : '',
+      });
+    }
+
+    return (
+      '<div class="wizard-optional-section">' +
+        '<span class="wizard-optional-label">Customize (optional)</span>' +
+        '<div class="wizard-optional-pills">' +
+          pills
+            .map((p) => {
+              const open = this.activeDrawer === p.id;
+              return (
+                `<button type="button" class="wizard-optional-pill${open ? ' is-active' : ''}" data-wiz-action="toggle-drawer" data-drawer="${p.id}" aria-expanded="${open}">` +
+                  `<span>${escapeHtml(p.label)}</span>` +
+                  (p.meta ? `<span class="wizard-optional-meta tabular">${escapeHtml(p.meta)}</span>` : '') +
+                '</button>'
+              );
+            })
+            .join('') +
+        '</div>' +
+        (this.activeDrawer
+          ? '<div class="wizard-drawer-panel mt-sm">' +
+              (this.activeDrawer === 'budget'
+                ? this.renderBudgetPanel(true)
+                : this.activeDrawer === 'friends'
+                  ? this.renderFriendsPanel(true)
+                  : this.activeDrawer === 'style'
+                    ? this.renderStylePanel(true)
+                    : this.renderBookingsCard(true)) +
             '</div>'
           : '') +
       '</div>'
     );
   }
 
-  private renderStep5Review(): string {
-    const inferred = this.getInferred();
-    const preview = this.generatedPreview;
-    const hasImportedStops = Boolean(this.draft.importedDays?.some((d) => d.stops.length > 0));
-    const displayTitle = this.draft.title || inferred.legs.map((l) => l.name).join(' & ');
-
-    const summaryCard =
-      '<div class="wizard-card">' +
-        '<div class="wizard-subhead">' +
-          `<h3 class="wizard-card-title m-0">${escapeHtml(displayTitle)}</h3>` +
-          '<button type="button" class="inline-disclosure-btn" data-wiz-action="jump-step" data-step="2">Edit</button>' +
-        '</div>' +
-        '<div class="wizard-summary-grid mt-sm">' +
-          `<div><span class="wizard-sum-k">Route</span><strong>${escapeHtml(inferred.legs.map((l) => l.name).join(' → '))}</strong></div>` +
-          `<div><span class="wizard-sum-k">Dates</span><strong>${escapeHtml(formatDateRangeLabel(inferred.startDate, inferred.endDate, inferred.totalDays))}</strong></div>` +
-          `<div><span class="wizard-sum-k">Budget</span><strong>${escapeHtml(formatINR(this.draft.budgetCap))}</strong></div>` +
-          `<div><span class="wizard-sum-k">Group</span><strong>${this.draft.travelers.length} confirmed${(this.draft.pendingInviteEmails?.length || 0) > 0 ? ` · ${this.draft.pendingInviteEmails!.length} pending invite${this.draft.pendingInviteEmails!.length === 1 ? '' : 's'}` : ''} · ${escapeHtml(this.draft.preferences.pace)}</strong></div>` +
-        '</div>' +
-      '</div>';
-
-    if (!preview) {
-      const aiAvailable = this.aiConfigured !== false && navigator.onLine !== false;
-      return (
-        '<div class="wizard-section">' +
-          summaryCard +
-          '<div class="wizard-card wizard-gen-card">' +
-            '<h3>Generate your Trip Tracker</h3>' +
-            '<p class="wizard-muted-note">' +
-              (hasImportedStops
-                ? 'We found day-by-day stops from your pasted text. Build immediately to keep all your stops, or enrich them with AI.'
-                : 'Build full stop recommendations & rules with AI, or create a clean offline tracker immediately.') +
-            '</p>' +
-            '<div class="wizard-gen-actions">' +
-              (this.adaptSource
-                ? '<button type="button" class="btn btn-teal" data-wiz-action="generate-offline">Preview Adapted Plan</button>'
-                : hasImportedStops
-                  ? '<button type="button" class="btn btn-teal" data-wiz-action="generate-offline">Build from Imported Text</button>' +
-                    (aiAvailable ? '<button type="button" class="btn" data-wiz-action="generate-ai">Enrich with AI</button>' : '')
-                  : (aiAvailable
-                      ? '<button type="button" class="btn btn-teal" data-wiz-action="generate-ai">Generate with AI</button>' +
-                        '<button type="button" class="btn" data-wiz-action="generate-offline">Build Offline Template</button>'
-                      : '<button type="button" class="btn btn-teal" data-wiz-action="generate-offline">Build Offline Template</button>')) +
-            '</div>' +
-            (this.aiConfigured === false && !this.adaptSource
-              ? '<p class="wizard-muted-note mt-sm m-0" style="font-size:12px;">AI generation is not configured on this host — Offline Template &amp; Text Parser work immediately.</p>'
-              : '') +
-          '</div>' +
-        '</div>'
-      );
-    }
-
-    const totalChecklist = preview.phaseChecklists.reduce(
-      (sum, p) => sum + p.groups.reduce((gs, g) => gs + g.items.length, 0),
-      0
-    );
+  private renderAdaptTabs(diff: AdaptTripDiff | null): string {
+    const tabs: Array<{ id: AdaptTab; label: string; changed: boolean }> = [
+      {
+        id: 'bookings',
+        label: `Bookings (${this.draft.bookings.length})`,
+        changed: Boolean(diff && (diff.addedBookings.length || diff.removedBookings.length || diff.updatedBookings.length)),
+      },
+      {
+        id: 'dates',
+        label: 'Dates & Route',
+        changed: Boolean(diff && (diff.titleChanged || diff.dateRangeChanged || diff.addedLegNames.length || diff.removedLegNames.length)),
+      },
+      {
+        id: 'budget',
+        label: 'Budget',
+        changed: Boolean(diff && (diff.budgetDelta !== 0 || diff.cashBufferChanged)),
+      },
+      {
+        id: 'style',
+        label: 'Style',
+        changed: Boolean(diff && diff.prefsChanged),
+      },
+    ];
 
     return (
-      '<div class="wizard-section">' +
-        '<div class="wizard-card">' +
-          '<div class="wizard-subhead">' +
-            `<h3 class="wizard-card-title m-0">${escapeHtml(preview.title)}</h3>` +
-            `<span class="wizard-source-badge">${escapeHtml(this.generatedSourceLabel || 'Ready')}</span>` +
-          '</div>' +
-          `<p class="wizard-muted-note m-0 mt-xs">${escapeHtml(preview.dateLabel)} · ${preview.legs.map((l) => escapeHtml(l.name)).join(' → ')} · ${totalChecklist} checklist items · ${preview.rules.length} rules</p>` +
-          '<div class="wizard-preview-days mt-md">' +
-            preview.days
-              .map(
-                (d) =>
-                  '<div class="wizard-preview-day">' +
-                    `<strong>Day ${d.day} · ${escapeHtml(d.shortDate)} (${escapeHtml(d.region)})</strong>` +
-                    `<span>${d.stops.length} stop${d.stops.length === 1 ? '' : 's'}${d.stops.length ? ` — ${escapeHtml(d.stops.slice(0, 2).map((s) => s.title).join(', '))}${d.stops.length > 2 ? '…' : ''}` : ''}</span>` +
-                  '</div>'
-              )
-              .join('') +
-          '</div>' +
-          (!this.adaptSource
-            ? '<div class="wizard-gen-actions mt-md">' +
-                (this.aiConfigured !== false && navigator.onLine !== false
-                  ? '<button type="button" class="btn btn-sm" data-wiz-action="generate-ai">Regenerate with AI</button>'
-                  : '') +
-                '<button type="button" class="btn btn-sm" data-wiz-action="generate-offline">Rebuild Offline</button>' +
-              '</div>'
-            : '') +
-        '</div>' +
+      '<div class="segmented-bar wizard-adapt-tabs" role="tablist" aria-label="Edit trip sections">' +
+        tabs
+          .map(
+            (t) =>
+              `<button type="button" role="tab" aria-selected="${this.adaptTab === t.id}" class="segmented-btn${this.adaptTab === t.id ? ' is-active' : ''}" data-wiz-action="set-adapt-tab" data-tab="${t.id}">` +
+                escapeHtml(t.label) +
+                (t.changed ? '<span class="wizard-tab-dot" aria-label="Modified"></span>' : '') +
+              '</button>'
+          )
+          .join('') +
       '</div>'
     );
   }
 
-  private renderFooter(): string {
+  private renderDiffSummaryPills(diff: AdaptTripDiff): string {
+    const pills: string[] = [];
+    if (diff.addedBookings.length) pills.push(`<span class="wizard-diff-pill is-added">+${diff.addedBookings.length} booking${diff.addedBookings.length === 1 ? '' : 's'}</span>`);
+    if (diff.updatedBookings.length) pills.push(`<span class="wizard-diff-pill is-kept">${diff.updatedBookings.length} updated</span>`);
+    if (diff.removedBookings.length) pills.push(`<span class="wizard-diff-pill is-removed">−${diff.removedBookings.length} booking${diff.removedBookings.length === 1 ? '' : 's'}</span>`);
+    if (diff.dayDelta !== 0) pills.push(`<span class="wizard-diff-pill is-kept">${diff.dayDelta > 0 ? `+${diff.dayDelta}` : diff.dayDelta} day${Math.abs(diff.dayDelta) === 1 ? '' : 's'}</span>`);
+    if (diff.budgetDelta !== 0) pills.push(`<span class="wizard-diff-pill is-kept">Budget ${escapeHtml(formatDeltaINR(diff.budgetDelta))}</span>`);
+    if (diff.preservedStopsCount > 0) pills.push(`<span class="wizard-diff-pill is-added">${diff.preservedStopsCount} stop${diff.preservedStopsCount === 1 ? '' : 's'} kept</span>`);
+    if (diff.droppedStopsCount > 0) pills.push(`<span class="wizard-diff-pill is-warn">${diff.droppedStopsCount} stop${diff.droppedStopsCount === 1 ? '' : 's'} on removed dates</span>`);
+    if (diff.titleChanged) pills.push('<span class="wizard-diff-pill is-kept">Renamed</span>');
+    if (diff.prefsChanged) pills.push('<span class="wizard-diff-pill is-kept">Style updated</span>');
+    return pills.join('');
+  }
+
+  private renderCreateSummaryText(): string {
+    const inferred = this.getInferred();
+    const title = this.draft.title.trim() || (inferred.legs[0]?.name !== 'Main Destination' ? inferred.legs.map((l) => l.name).join(' → ') : '');
+    const datePart =
+      isValidIsoDate(inferred.startDate) && isValidIsoDate(inferred.endDate) && inferred.endDate >= inferred.startDate
+        ? `${inferred.totalDays}D · ${formatShortDate(inferred.startDate)}–${formatShortDate(inferred.endDate)}`
+        : '';
+    return [title, datePart].filter(Boolean).join(' · ') || 'Add a destination and dates';
+  }
+
+  private renderFooter(diff: AdaptTripDiff | null): string {
     const user = this.opts.getCurrentUser();
     const inferred = this.getInferred();
-    const stepVal = validateWizardStep(this.draft.step, this.draft, user, inferred, this.generatedPreview);
-    const blockersLine = !stepVal.valid && stepVal.blockers.length
-      ? `<div class="wizard-blocker-line" id="wizard-blocker-line">Required to continue: ${escapeHtml(stepVal.blockers.slice(0, 3).join(' · '))}${stepVal.blockers.length > 3 ? ` +${stepVal.blockers.length - 3}` : ''}</div>`
-      : '';
+    const isBusy = Boolean(this.busyMsg || this.isFinalizing);
 
-    const primaryBtn =
-      this.draft.step < 5
-        ? `<button type="button" class="btn btn-sm btn-teal${!stepVal.valid ? ' is-gated' : ''}" id="wizard-next-btn" data-wiz-action="next-step"${this.draft.step === 1 && !stepVal.valid ? ' disabled' : ''}>Next →</button>`
-        : this.generatedPreview
-          ? '<button type="button" class="btn btn-sm btn-teal" data-wiz-action="finalize-trip">' +
-            (this.adaptSource ? 'Apply Updates' : 'Create Trip Tracker') +
-            '</button>'
-          : '';
+    if (this.adaptSource && diff) {
+      const canSave = diff.hasChanges && !isBusy;
+      return (
+        '<footer class="wizard-bottom-bar">' +
+          (this.showDiffPanel && diff.hasChanges
+            ? '<div class="wizard-diff-panel">' +
+                '<div class="wizard-diff-head">' +
+                  '<strong>Summary of changes</strong>' +
+                  '<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="toggle-diff-panel">Hide</button>' +
+                '</div>' +
+                `<div class="wizard-diff-pills">${this.renderDiffSummaryPills(diff)}</div>` +
+                (diff.droppedStopsCount > 0
+                  ? `<p class="wizard-diff-warn m-0 mt-xs">${diff.droppedStopsCount} custom stop${diff.droppedStopsCount === 1 ? '' : 's'} sit on dates that will be removed.</p>`
+                  : '') +
+              '</div>'
+            : '') +
+          '<div class="wizard-bottom-inner">' +
+            '<div class="wizard-bottom-summary">' +
+              (diff.hasChanges
+                ? `<div class="wizard-bottom-diff-line">${this.renderDiffSummaryPills(diff)}</div>` +
+                  `<button type="button" class="inline-disclosure-btn" data-wiz-action="toggle-diff-panel">${this.showDiffPanel ? 'Hide details' : 'View changes'}</button>`
+                : '<span class="wizard-muted-note" style="font-size:13px;">No changes yet</span>') +
+            '</div>' +
+            '<div class="wizard-bottom-actions">' +
+              `<button type="button" class="btn btn-primary" data-wiz-action="save-adapt"${canSave ? '' : ' disabled'}>` +
+                (isBusy ? '<progress class="m3-spinner" aria-hidden="true"></progress><span>Saving…</span>' : 'Save changes') +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+        '</footer>'
+      );
+    }
+
+    const aiAvailable = this.aiConfigured !== false && navigator.onLine !== false;
+    const check = validateQuickCreate(this.draft, user, inferred);
+    const summaryText = this.renderCreateSummaryText();
 
     return (
-      '<div class="wizard-footer-wrap">' +
-        blockersLine +
-        '<div class="wizard-footer">' +
-          (this.draft.step > 1
-            ? '<button type="button" class="btn btn-sm" data-wiz-action="prev-step">← Back</button>'
-            : '<button type="button" class="btn btn-sm" data-wiz-action="close">Cancel</button>') +
-          primaryBtn +
+      '<footer class="wizard-bottom-bar">' +
+        '<div class="wizard-bottom-inner">' +
+          '<div class="wizard-bottom-summary">' +
+            `<span class="wizard-bottom-live-text" id="wizard-bottom-live-text">${escapeHtml(summaryText)}</span>` +
+            (!check.valid && this.showAttemptedErrors
+              ? `<span class="wizard-bottom-blocker">${escapeHtml(check.blockers[0] || '')}</span>`
+              : '') +
+          '</div>' +
+          '<div class="wizard-bottom-actions">' +
+            (aiAvailable && this.entryMode !== 'text'
+              ? `<button type="button" class="btn btn-sm" data-wiz-action="create-trip-ai"${isBusy ? ' disabled' : ''}>AI build</button>`
+              : '') +
+            `<button type="button" class="btn btn-primary" id="wizard-create-btn" data-wiz-action="create-trip"${isBusy ? ' disabled' : ''}>` +
+              (isBusy ? '<progress class="m3-spinner" aria-hidden="true"></progress><span>Creating…</span>' : 'Create trip') +
+            '</button>' +
+          '</div>' +
         '</div>' +
-      '</div>'
+      '</footer>'
     );
+  }
+
+  private renderTopbarChrome(): void {
+    const titleEl = document.getElementById('trip-wizard-title');
+    const subEl = document.getElementById('trip-wizard-subtitle');
+    const actionsEl = document.getElementById('trip-wizard-topbar-actions');
+    const progressEl = document.getElementById('trip-wizard-progress');
+
+    const isSignedIn = validateStep1Auth(this.opts.getCurrentUser()).valid;
+    if (titleEl) titleEl.textContent = this.adaptSource ? 'Edit Trip' : 'New Trip';
+    if (subEl) {
+      if (!isSignedIn) {
+        subEl.textContent = 'Sign in with Google to keep trips private and offline-ready.';
+      } else if (this.adaptSource) {
+        subEl.textContent = `${this.adaptSource.title} · existing stops stay safe`;
+      } else {
+        subEl.textContent = 'Just the basics to start — customize anytime.';
+      }
+    }
+    if (actionsEl) {
+      const showReset =
+        isSignedIn &&
+        !this.adaptSource &&
+        (this.resumedDraftBanner || this.draft.title || this.draft.bookings.length || this.draft.sourceText?.trim());
+      actionsEl.innerHTML = showReset
+        ? '<button type="button" class="btn btn-sm btn-ghost" data-wiz-action="start-fresh">Reset</button>'
+        : '';
+    }
+    if (progressEl) {
+      progressEl.classList.toggle('is-hidden', !this.busyMsg && !this.isFinalizing);
+    }
   }
 
   private render(): void {
     if (!this.bodyEl) return;
-    const titleEl = document.getElementById('trip-wizard-title');
-    if (titleEl) titleEl.textContent = this.adaptSource ? 'Adapt Trip Bookings' : 'Plan a New Trip';
+    const prevScroll = this.bodyEl.scrollTop;
+    this.renderTopbarChrome();
 
-    let content = '';
-    if (this.draft.step === 1) content = this.renderStep1Account();
-    else if (this.draft.step === 2) content = this.renderStep2Bookings();
-    else if (this.draft.step === 3) content = this.renderStep3BudgetGroup();
-    else if (this.draft.step === 4) content = this.renderStep4Preferences();
-    else content = this.renderStep5Review();
+    const user = this.opts.getCurrentUser();
+    if (!validateStep1Auth(user).valid) {
+      this.bodyEl.innerHTML = this.renderAuthGate();
+      return;
+    }
 
-    const resumeBanner =
-      this.resumedDraftBanner && !this.adaptSource
-        ? '<div class="wizard-resume-bar">' +
-            '<span>Resumed your saved draft.</span>' +
-            '<button type="button" class="inline-disclosure-btn" data-wiz-action="start-fresh">Start Fresh</button>' +
-          '</div>'
-        : '';
+    const busyBanner = this.busyMsg
+      ? `<div class="wizard-busy-bar" role="status" aria-live="polite"><progress class="m3-spinner" aria-hidden="true"></progress><span>${escapeHtml(this.busyMsg)}</span></div>`
+      : '';
+    const errBanner = this.errorMsg
+      ? `<div class="wizard-error-bar" role="alert">${escapeHtml(this.errorMsg)}</div>`
+      : '';
+
+    if (this.adaptSource) {
+      const preview = this.buildAdaptPreview();
+      const diff = preview ? computeAdaptDiff(this.adaptSource, preview) : null;
+      const tabBody =
+        this.adaptTab === 'bookings'
+          ? this.renderBookingsCard(false)
+          : this.adaptTab === 'dates'
+            ? this.renderDatesAndRouteCard()
+            : this.adaptTab === 'budget'
+              ? this.renderBudgetPanel(false)
+              : this.renderStylePanel(false);
+
+      this.bodyEl.innerHTML =
+        '<div class="wizard-canvas">' +
+          busyBanner +
+          errBanner +
+          this.renderAdaptTabs(diff) +
+          tabBody +
+        '</div>' +
+        this.renderFooter(diff);
+      this.bodyEl.scrollTop = prevScroll;
+      return;
+    }
+
+    const modeTabs =
+      '<div class="segmented-bar wizard-mode-bar" role="tablist" aria-label="How would you like to start?">' +
+        `<button type="button" role="tab" aria-selected="${this.entryMode === 'quick'}" class="segmented-btn${this.entryMode === 'quick' ? ' is-active' : ''}" data-wiz-action="set-entry-mode" data-mode="quick">Quick start</button>` +
+        `<button type="button" role="tab" aria-selected="${this.entryMode === 'bookings'}" class="segmented-btn${this.entryMode === 'bookings' ? ' is-active' : ''}" data-wiz-action="set-entry-mode" data-mode="bookings">Tickets / PDFs</button>` +
+        `<button type="button" role="tab" aria-selected="${this.entryMode === 'text'}" class="segmented-btn${this.entryMode === 'text' ? ' is-active' : ''}" data-wiz-action="set-entry-mode" data-mode="text">Paste notes</button>` +
+      '</div>';
+
+    const coreCard =
+      this.entryMode === 'bookings'
+        ? this.renderBookingsCard(false)
+        : this.entryMode === 'text'
+          ? this.renderTextNotesCard()
+          : this.renderQuickStartCard();
+
+    const resumePill = this.resumedDraftBanner
+      ? '<div class="wizard-resume-bar">' +
+          '<span>Resumed your saved draft.</span>' +
+          '<button type="button" class="inline-disclosure-btn" data-wiz-action="start-fresh">Start fresh</button>' +
+        '</div>'
+      : '';
 
     this.bodyEl.innerHTML =
-      this.renderStepper() +
-      resumeBanner +
-      (this.busyMsg ? `<div class="wizard-busy-bar" role="status">${escapeHtml(this.busyMsg)}</div>` : '') +
-      (this.errorMsg ? `<div class="wizard-error-bar" role="alert">${escapeHtml(this.errorMsg)}</div>` : '') +
-      content +
-      this.renderFooter();
+      '<div class="wizard-canvas">' +
+        resumePill +
+        busyBanner +
+        errBanner +
+        modeTabs +
+        coreCard +
+        this.renderOptionalPills() +
+      '</div>' +
+      this.renderFooter(null);
+    this.bodyEl.scrollTop = prevScroll;
   }
 
   private updateLiveStatusOnly(): void {
-    const blockerContainer = document.getElementById('wizard-blocker-line');
-    const nextBtn = document.getElementById('wizard-next-btn');
-    const inferredBar = document.getElementById('wizard-inferred-bar');
-    const inferred = this.getInferred();
-    if (inferredBar && this.draft.step === 2) {
-      inferredBar.innerHTML = this.renderInferredBarContent(inferred);
+    const liveEl = document.getElementById('wizard-bottom-live-text');
+    if (liveEl && !this.adaptSource) {
+      liveEl.textContent = this.renderCreateSummaryText();
     }
-    const stepVal = validateWizardStep(this.draft.step, this.draft, this.opts.getCurrentUser(), inferred, this.generatedPreview);
-    if (nextBtn) {
-      nextBtn.classList.toggle('is-gated', !stepVal.valid);
-    }
-    if (blockerContainer) {
-      if (stepVal.valid) {
-        blockerContainer.remove();
-      } else {
-        blockerContainer.textContent = `Required to continue: ${stepVal.blockers.slice(0, 3).join(' · ')}`;
+    if (this.adaptSource) {
+      const saveBtn = this.modal?.querySelector<HTMLButtonElement>('[data-wiz-action="save-adapt"]');
+      const preview = this.buildAdaptPreview();
+      if (saveBtn && preview) {
+        const diff = computeAdaptDiff(this.adaptSource, preview);
+        saveBtn.disabled = !diff.hasChanges || this.isBusy();
       }
     }
-  }
-
-  private scrollTop(): void {
-    const sheet = this.modal?.querySelector('.wizard-sheet') as HTMLElement | null;
-    if (sheet) sheet.scrollTop = 0;
+    this.renderTopbarChrome();
   }
 
   private focusFirstInvalidField(fieldErrors: Record<string, string>): void {
@@ -1565,41 +1826,39 @@ export class TripWizardController {
     }
   }
 
-  private syncStepInputsToDraft(): void {
-    if (this.draft.step === 2) {
-      const sourceTa = document.getElementById('wiz-source-text') as HTMLTextAreaElement | null;
-      const titleInput = document.getElementById('wiz-trip-title') as HTMLInputElement | null;
-      const startInput = document.getElementById('wiz-start-date') as HTMLInputElement | null;
-      const endInput = document.getElementById('wiz-end-date') as HTMLInputElement | null;
-      if (sourceTa) this.draft.sourceText = sourceTa.value;
-      if (titleInput) this.draft.title = titleInput.value.trim();
-      if (startInput) this.draft.startDate = startInput.value;
-      if (endInput) this.draft.endDate = endInput.value;
-    } else if (this.draft.step === 3) {
-      const capInput = document.getElementById('wiz-budget-cap') as HTMLInputElement | null;
-      const bufInput = document.getElementById('wiz-cash-buffer') as HTMLInputElement | null;
-      const cashCb = document.getElementById('wiz-cash-heavy') as HTMLInputElement | null;
-      if (capInput) this.draft.budgetCap = capInput.value === '' ? 0 : Math.round(Number(capInput.value));
-      if (bufInput) this.draft.cashBuffer = bufInput.value === '' ? '0' : String(Math.round(Number(bufInput.value)));
-      if (cashCb) this.draft.hasCashHeavyLeg = cashCb.checked;
-    } else if (this.draft.step === 4) {
-      const mustDos = document.getElementById('wiz-must-dos') as HTMLTextAreaElement | null;
-      const constraints = document.getElementById('wiz-constraints') as HTMLTextAreaElement | null;
-      if (mustDos) this.draft.preferences.mustDos = mustDos.value;
-      if (constraints) this.draft.preferences.constraints = constraints.value;
-      const legInputs = Array.from(document.querySelectorAll<HTMLInputElement>('[data-wiz-leg-note]'));
-      if (legInputs.length) {
-        const nextNotes: Record<string, string> = { ...(this.draft.preferences.perLegNotes || {}) };
-        for (const inp of legInputs) {
-          const legName = inp.getAttribute('data-wiz-leg-note') || '';
-          const v = inp.value.trim();
-          if (legName) {
-            if (v) nextNotes[legName] = v;
-            else delete nextNotes[legName];
-          }
+  private syncInputsToDraft(): void {
+    const sourceTa = document.getElementById('wiz-source-text') as HTMLTextAreaElement | null;
+    const titleInput = document.getElementById('wiz-trip-title') as HTMLInputElement | null;
+    const startInput = document.getElementById('wiz-start-date') as HTMLInputElement | null;
+    const endInput = document.getElementById('wiz-end-date') as HTMLInputElement | null;
+    const capInput = document.getElementById('wiz-budget-cap') as HTMLInputElement | null;
+    const bufInput = document.getElementById('wiz-cash-buffer') as HTMLInputElement | null;
+    const cashCb = document.getElementById('wiz-cash-heavy') as HTMLInputElement | null;
+    const mustDos = document.getElementById('wiz-must-dos') as HTMLTextAreaElement | null;
+    const constraints = document.getElementById('wiz-constraints') as HTMLTextAreaElement | null;
+
+    if (sourceTa) this.draft.sourceText = sourceTa.value;
+    if (titleInput) this.draft.title = titleInput.value.trim();
+    if (startInput) this.draft.startDate = startInput.value;
+    if (endInput) this.draft.endDate = endInput.value;
+    if (capInput) this.draft.budgetCap = capInput.value === '' ? 0 : Math.round(Number(capInput.value));
+    if (bufInput) this.draft.cashBuffer = bufInput.value === '' ? '0' : String(Math.round(Number(bufInput.value)));
+    if (cashCb) this.draft.hasCashHeavyLeg = cashCb.checked;
+    if (mustDos) this.draft.preferences.mustDos = mustDos.value;
+    if (constraints) this.draft.preferences.constraints = constraints.value;
+
+    const legInputs = Array.from(document.querySelectorAll<HTMLInputElement>('[data-wiz-leg-note]'));
+    if (legInputs.length) {
+      const nextNotes: Record<string, string> = { ...(this.draft.preferences.perLegNotes || {}) };
+      for (const inp of legInputs) {
+        const legName = inp.getAttribute('data-wiz-leg-note') || '';
+        const v = inp.value.trim();
+        if (legName) {
+          if (v) nextNotes[legName] = v;
+          else delete nextNotes[legName];
         }
-        this.draft.preferences.perLegNotes = nextNotes;
       }
+      this.draft.preferences.perLegNotes = nextNotes;
     }
     this.persistDraft();
   }
@@ -1617,6 +1876,9 @@ export class TripWizardController {
       if (!this.draft.manualLocations.some((l) => l.toLowerCase() === p.toLowerCase())) {
         this.draft.manualLocations.push(p.slice(0, 60));
       }
+    }
+    if (!this.draft.title.trim() && this.draft.manualLocations.length) {
+      this.draft.title = this.draft.manualLocations.join(' & ');
     }
     inp.value = '';
     this.persistDraft();
@@ -1636,22 +1898,21 @@ export class TripWizardController {
       }
       if (action === 'start-fresh') {
         void this.cleanupOrphanDraftDocs();
-        this.draft = createEmptyDraft(this.opts.getCurrentUser(), this.draft.inputMode || 'bookings');
-        if (validateStep1Auth(this.opts.getCurrentUser()).valid) this.draft.step = 2;
+        this.draft = createEmptyDraft(this.opts.getCurrentUser(), this.entryMode === 'text' ? 'text' : 'bookings');
         this.resumedDraftBanner = false;
-        this.showAttemptedErrors.clear();
+        this.activeDrawer = '';
+        this.showAttemptedErrors = false;
         this.errorMsg = '';
+        this.inlineNotice = null;
         this.persistDraft();
         this.render();
         return;
       }
       if (action === 'google-sign-in') {
         if (this.busyMsg) return;
-        this.advanceAfterSignIn = true;
         this.errorMsg = '';
         this.authError = null;
         this.busyMsg = 'Opening Google Sign-In…';
-        // Invoke requestGoogleSignIn synchronously BEFORE re-rendering/awaiting so popup user activation is preserved
         const signInPromise = this.opts.requestGoogleSignIn();
         this.render();
         void signInPromise
@@ -1662,8 +1923,6 @@ export class TripWizardController {
               const user = this.opts.getCurrentUser();
               if (user && validateStep1Auth(user).valid) {
                 this.syncUserToDraft(user);
-                this.draft.step = 2;
-                this.advanceAfterSignIn = false;
                 this.errorMsg = '';
                 this.persistDraft();
               }
@@ -1675,14 +1934,13 @@ export class TripWizardController {
           })
           .catch(() => {
             this.busyMsg = '';
-            this.errorMsg = 'Could not open Google Sign-In. Check your connection or ad blocker and try again.';
+            this.errorMsg = 'Could not open Google Sign-In. Check your connection and try again.';
             this.render();
           });
         return;
       }
       if (action === 'google-sign-in-redirect') {
         if (this.busyMsg || !this.opts.requestGoogleSignInRedirect) return;
-        this.advanceAfterSignIn = true;
         this.errorMsg = '';
         this.busyMsg = 'Redirecting to Google Sign-In…';
         const redirectPromise = this.opts.requestGoogleSignInRedirect();
@@ -1703,51 +1961,54 @@ export class TripWizardController {
           });
         return;
       }
-      if (action === 'google-sign-out') {
-        if (this.busyMsg) return;
-        this.advanceAfterSignIn = false;
-        this.errorMsg = '';
-        this.authError = null;
-        void this.opts.requestGoogleSignOut().then(() => {
-          this.render();
-        });
-        return;
-      }
-      if (action === 'google-switch') {
-        if (this.busyMsg) return;
-        this.advanceAfterSignIn = false;
-        this.errorMsg = '';
-        this.busyMsg = 'Opening Google account chooser…';
-        // Call sign-in directly (provider has prompt: 'select_account') without signing out first
-        const switchPromise = this.opts.requestGoogleSignIn();
-        this.render();
-        void switchPromise
-          .then((res) => {
-            this.busyMsg = '';
-            if (res.ok) {
-              this.authError = null;
-              const user = this.opts.getCurrentUser();
-              if (user && validateStep1Auth(user).valid) {
-                this.syncUserToDraft(user);
-                this.persistDraft();
-              }
-            } else if (res.error && !res.error.isCancellation) {
-              this.authError = res.error;
-              this.errorMsg = res.error.message;
-            }
-            this.render();
-          })
-          .catch(() => {
-            this.busyMsg = '';
-            this.errorMsg = 'Could not switch Google account right now.';
-            this.render();
-          });
-        return;
-      }
-      if (action === 'set-input-mode') {
-        this.syncStepInputsToDraft();
-        this.draft.inputMode = btn.getAttribute('data-mode') === 'text' ? 'text' : 'bookings';
+      if (action === 'set-entry-mode') {
+        this.syncInputsToDraft();
+        const mode = btn.getAttribute('data-mode');
+        this.entryMode = mode === 'bookings' ? 'bookings' : mode === 'text' ? 'text' : 'quick';
+        this.draft.inputMode = this.entryMode === 'text' ? 'text' : 'bookings';
+        if (this.entryMode === 'bookings' && this.activeDrawer === 'bookings') {
+          this.activeDrawer = '';
+        }
         this.inlineNotice = null;
+        this.errorMsg = '';
+        this.persistDraft();
+        this.render();
+        return;
+      }
+      if (action === 'set-adapt-tab') {
+        this.syncInputsToDraft();
+        const tab = btn.getAttribute('data-tab') as AdaptTab;
+        if (['bookings', 'dates', 'budget', 'style'].includes(tab)) {
+          this.adaptTab = tab;
+          this.errorMsg = '';
+          this.render();
+        }
+        return;
+      }
+      if (action === 'toggle-drawer') {
+        this.syncInputsToDraft();
+        const drawer = (btn.getAttribute('data-drawer') || '') as OptionalDrawer;
+        this.activeDrawer = this.activeDrawer === drawer ? '' : drawer;
+        this.render();
+        return;
+      }
+      if (action === 'toggle-diff-panel') {
+        this.showDiffPanel = !this.showDiffPanel;
+        this.render();
+        return;
+      }
+      if (action === 'toggle-snippet-paste') {
+        this.syncInputsToDraft();
+        this.showSnippetPaste = !this.showSnippetPaste;
+        this.render();
+        return;
+      }
+      if (action === 'set-duration') {
+        this.syncInputsToDraft();
+        const days = Math.max(1, Number(btn.getAttribute('data-days')) || 5);
+        const start = isValidIsoDate(this.draft.startDate) ? this.draft.startDate : addDaysIso(todayIsoDate(), 14);
+        this.draft.startDate = start;
+        this.draft.endDate = addDaysIso(start, days - 1);
         this.persistDraft();
         this.render();
         return;
@@ -1770,10 +2031,52 @@ export class TripWizardController {
         void this.handleParseTextOnlyTrip();
         return;
       }
+      if (action === 'fix-missing') {
+        const field = btn.getAttribute('data-field') || '';
+        const meta = MISSING_FIELD_META[field];
+        if (!meta) return;
+        if (meta.drawer) {
+          this.activeDrawer = meta.drawer;
+          this.render();
+        } else {
+          this.entryMode = 'quick';
+          this.render();
+        }
+        if (meta.focusId) {
+          setTimeout(() => document.getElementById(meta.focusId!)?.focus(), 30);
+        }
+        return;
+      }
+      if (action === 'set-booking-type') {
+        const t = btn.getAttribute('data-type') as BookingType;
+        if (BOOKING_TYPE_OPTIONS.includes(t)) {
+          this.manualBookingType = t;
+          const hidden = document.getElementById('wb-type') as HTMLInputElement | null;
+          if (hidden) hidden.value = t;
+          const isStay = t === 'stay';
+          const lbl = this.modal.querySelector('label[for="wb-label"]');
+          const toLbl = this.modal.querySelector('label[for="wb-to"]');
+          const dtLbl = this.modal.querySelector('label[for="wb-date"]');
+          const edLbl = this.modal.querySelector('label[for="wb-end-date"]');
+          const frLbl = this.modal.querySelector('label[for="wb-from"]');
+          if (lbl) lbl.textContent = isStay ? 'Hotel / property *' : 'Name / airline *';
+          if (toLbl) toLbl.textContent = isStay ? 'City *' : 'To / city';
+          if (dtLbl) dtLbl.textContent = isStay ? 'Check-in *' : 'Date *';
+          if (edLbl) edLbl.textContent = isStay ? 'Check-out' : 'End date (optional)';
+          if (frLbl) frLbl.textContent = isStay ? 'Area / landmark' : 'From';
+          this.modal.querySelectorAll('.wizard-type-chip').forEach((chip) => {
+            const active = chip.getAttribute('data-type') === t;
+            chip.classList.toggle('is-active', active);
+            chip.setAttribute('aria-checked', String(active));
+          });
+        }
+        return;
+      }
       if (action === 'toggle-manual-booking') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         this.editingBookingId = null;
         this.bookingFormErrors = {};
+        this.showBookingMore = false;
         this.showManualBookingForm = !this.showManualBookingForm;
         this.render();
         return;
@@ -1786,15 +2089,18 @@ export class TripWizardController {
         return;
       }
       if (action === 'edit-booking') {
-        this.syncStepInputsToDraft();
-        this.editingBookingId = btn.getAttribute('data-id') || null;
+        this.syncInputsToDraft();
+        const id = btn.getAttribute('data-id') || null;
+        this.editingBookingId = id;
+        const found = this.draft.bookings.find((b) => b.id === id);
+        this.manualBookingType = found?.type || 'flight';
         this.bookingFormErrors = {};
         this.showManualBookingForm = true;
         this.render();
         return;
       }
       if (action === 'remove-booking') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const id = btn.getAttribute('data-id');
         this.draft.bookings = this.draft.bookings.filter((b) => b.id !== id);
         if (this.editingBookingId === id) {
@@ -1817,12 +2123,12 @@ export class TripWizardController {
         return;
       }
       if (action === 'add-dest') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         this.addDestinationsFromInput();
         return;
       }
       if (action === 'remove-dest') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const idx = Number(btn.getAttribute('data-idx'));
         if (Number.isInteger(idx) && idx >= 0) {
           this.draft.manualLocations.splice(idx, 1);
@@ -1832,20 +2138,20 @@ export class TripWizardController {
         return;
       }
       if (action === 'parse-text') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const ta = document.getElementById('wizard-paste-text') as HTMLTextAreaElement | null;
         void this.handleParseBookingText(ta?.value || '');
         return;
       }
       if (action === 'set-budget') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         this.draft.budgetCap = Math.max(1000, Number(btn.getAttribute('data-val')) || 50000);
         this.persistDraft();
         this.render();
         return;
       }
       if (action === 'remove-traveler') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const id = btn.getAttribute('data-id');
         this.draft.travelers = this.draft.travelers.filter((t) => t.id !== id);
         this.persistDraft();
@@ -1853,7 +2159,7 @@ export class TripWizardController {
         return;
       }
       if (action === 'remove-pending-email') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const em = normalizeInviteEmail(btn.getAttribute('data-email') || '');
         if (em) {
           this.draft.pendingInviteEmails = (this.draft.pendingInviteEmails || []).filter((e) => e !== em);
@@ -1864,13 +2170,12 @@ export class TripWizardController {
         return;
       }
       if (action === 'add-suggested-email') {
-        this.syncStepInputsToDraft();
-        const em = btn.getAttribute('data-email') || '';
-        this.queuePendingInviteEmail(em);
+        this.syncInputsToDraft();
+        this.queuePendingInviteEmail(btn.getAttribute('data-email') || '');
         return;
       }
       if (action === 'toggle-vibe') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const vibe = btn.getAttribute('data-vibe') || '';
         const set = new Set(this.draft.preferences.vibes);
         if (set.has(vibe)) set.delete(vibe);
@@ -1881,102 +2186,27 @@ export class TripWizardController {
         return;
       }
       if (action === 'set-pace') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const pace = btn.getAttribute('data-pace') as TripPace;
         if (['relaxed', 'balanced', 'packed'].includes(pace)) this.draft.preferences.pace = pace;
         this.persistDraft();
         this.render();
         return;
       }
-      if (action === 'jump-step') {
-        this.syncStepInputsToDraft();
-        const target = Number(btn.getAttribute('data-step')) as WizardStep;
-        const user = this.opts.getCurrentUser();
-        const inferred = this.getInferred();
-        const maxUnlocked = getMaxUnlockedStep(this.draft, user, inferred);
-        if (target >= 1 && target <= 5 && target <= maxUnlocked) {
-          this.draft.step = target;
-          this.errorMsg = '';
-          this.persistDraft();
-          this.render();
-          this.scrollTop();
-        } else {
-          this.showAttemptedErrors.add(maxUnlocked);
-          const check = validateWizardStep(maxUnlocked, this.draft, user, inferred, this.generatedPreview);
-          this.errorMsg = `Complete Step ${maxUnlocked} first: ${check.blockers.join(', ')}.`;
-          this.draft.step = maxUnlocked;
-          this.render();
-          this.focusFirstInvalidField(check.fieldErrors);
-        }
+      if (action === 'create-trip') {
+        void this.handleCreateTrip(false);
         return;
       }
-      if (action === 'next-step') {
-        this.syncStepInputsToDraft();
-        // Usability: if user pasted text in Step 2 and tapped Next without clicking "Build from Text", auto-parse it offline first
-        if (
-          this.draft.step === 2 &&
-          this.draft.inputMode === 'text' &&
-          !this.draft.textParseSummary &&
-          !(this.draft.importedDays && this.draft.importedDays.length) &&
-          this.draft.sourceText &&
-          validateTextInput(this.draft.sourceText).valid
-        ) {
-          const parsed = parseTextOnlyTripOffline(this.draft.sourceText, todayIsoDate());
-          this.applyParsedTextResult(parsed);
-          this.opts.showToast('Extracted trip details from your text.');
-        }
-        const user = this.opts.getCurrentUser();
-        const inferred = this.getInferred();
-        const check = validateWizardStep(this.draft.step, this.draft, user, inferred, this.generatedPreview);
-        if (!check.valid) {
-          this.showAttemptedErrors.add(this.draft.step);
-          this.errorMsg = `Please complete before continuing: ${check.blockers.join(', ')}.`;
-          this.render();
-          this.focusFirstInvalidField(check.fieldErrors);
-          const btnEl = document.getElementById('wizard-next-btn');
-          if (btnEl) {
-            btnEl.classList.remove('is-shake');
-            void btnEl.offsetWidth;
-            btnEl.classList.add('is-shake');
-          }
-          return;
-        }
-        this.errorMsg = '';
-        this.inlineNotice = null;
-        if (this.draft.step < 5) {
-          this.draft.step = (this.draft.step + 1) as WizardStep;
-          this.generatedPreview = null;
-        }
-        this.persistDraft();
-        this.render();
-        this.scrollTop();
+      if (action === 'create-trip-ai') {
+        void this.handleCreateTrip(true);
         return;
       }
-      if (action === 'prev-step') {
-        this.syncStepInputsToDraft();
-        this.errorMsg = '';
-        this.inlineNotice = null;
-        if (this.draft.step > 1) this.draft.step = (this.draft.step - 1) as WizardStep;
-        this.persistDraft();
-        this.render();
-        this.scrollTop();
-        return;
-      }
-      if (action === 'generate-ai') {
-        void this.runGenerate(true);
-        return;
-      }
-      if (action === 'generate-offline') {
-        void this.runGenerate(false);
-        return;
-      }
-      if (action === 'finalize-trip') {
-        void this.finalizeTrip();
+      if (action === 'save-adapt') {
+        void this.handleSaveAdapt();
         return;
       }
     });
 
-    // Drag & drop support for booking files
     document.addEventListener('dragover', (e) => {
       const zone = (e.target as HTMLElement | null)?.closest('#wizard-dropzone');
       if (!zone) return;
@@ -1994,17 +2224,16 @@ export class TripWizardController {
       e.preventDefault();
       zone.classList.remove('is-dragover');
       if (e.dataTransfer?.files?.length) {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         void this.handleBookingFilesUpload(e.dataTransfer.files);
       }
     });
 
-    // Enter key in destination input adds chip instead of submitting modal
     document.addEventListener('keydown', (e) => {
       const el = e.target as HTMLInputElement | null;
       if (el?.id === 'wiz-dest-input' && e.key === 'Enter') {
         e.preventDefault();
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         this.addDestinationsFromInput();
       }
     });
@@ -2022,8 +2251,12 @@ export class TripWizardController {
         const c = this.modal.querySelector('.wizard-char-count');
         if (c) c.textContent = `${target.value.length}/${TEXT_ITINERARY_MAX_CHARS}`;
       }
-      if (['wiz-trip-title', 'wiz-start-date', 'wiz-end-date', 'wiz-budget-cap', 'wiz-cash-buffer', 'wiz-source-text'].includes(target.id)) {
-        this.syncStepInputsToDraft();
+      if (
+        ['wiz-trip-title', 'wiz-start-date', 'wiz-end-date', 'wiz-budget-cap', 'wiz-cash-buffer', 'wiz-source-text'].includes(
+          target.id
+        )
+      ) {
+        this.syncInputsToDraft();
         this.updateLiveStatusOnly();
       }
     });
@@ -2032,26 +2265,13 @@ export class TripWizardController {
       const target = e.target as HTMLInputElement | null;
       if (!target || !this.modal?.contains(target)) return;
       if (target.id === 'wizard-file-input' && target.files?.length) {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         void this.handleBookingFilesUpload(target.files);
         target.value = '';
         return;
       }
-      if (target.id === 'wb-type') {
-        // Re-label fields when user changes booking type
-        const isStay = target.value === 'stay';
-        const lbl = this.modal.querySelector('label[for="wb-label"]');
-        const toLbl = this.modal.querySelector('label[for="wb-to"]');
-        const dtLbl = this.modal.querySelector('label[for="wb-date"]');
-        const edLbl = this.modal.querySelector('label[for="wb-end-date"]');
-        if (lbl) lbl.textContent = isStay ? 'Property / Hotel Name *' : 'Name / Airline / Operator *';
-        if (toLbl) toLbl.textContent = isStay ? 'City / Destination *' : 'To / City / Destination';
-        if (dtLbl) dtLbl.textContent = isStay ? 'Check-in Date *' : 'Date *';
-        if (edLbl) edLbl.textContent = isStay ? 'Check-out Date' : 'End Date (optional)';
-        return;
-      }
       if (target.id === 'wiz-cash-heavy') {
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         this.render();
       }
     });
@@ -2062,8 +2282,8 @@ export class TripWizardController {
 
       if (form.hasAttribute('data-wiz-manual-form')) {
         e.preventDefault();
-        this.syncStepInputsToDraft();
-        const type = ((document.getElementById('wb-type') as HTMLSelectElement | null)?.value || 'flight') as BookingType;
+        this.syncInputsToDraft();
+        const type = ((document.getElementById('wb-type') as HTMLInputElement | null)?.value || this.manualBookingType || 'flight') as BookingType;
         const label = (document.getElementById('wb-label') as HTMLInputElement | null)?.value.trim() || '';
         const from = (document.getElementById('wb-from') as HTMLInputElement | null)?.value.trim() || '';
         const to = (document.getElementById('wb-to') as HTMLInputElement | null)?.value.trim() || '';
@@ -2078,6 +2298,9 @@ export class TripWizardController {
         const check = validateBookingDraft({ type, label, from, to, destination: to, date, endDate, startTime, endTime, cost: costRaw });
         if (!check.valid) {
           this.bookingFormErrors = check.fieldErrors;
+          if (check.fieldErrors['wb-start-time'] || check.fieldErrors['wb-end-time'] || check.fieldErrors['wb-cost']) {
+            this.showBookingMore = true;
+          }
           this.render();
           this.focusFirstInvalidField(check.fieldErrors);
           return;
@@ -2114,16 +2337,17 @@ export class TripWizardController {
           this.bookingFormErrors = {};
           this.editingBookingId = null;
           this.showManualBookingForm = false;
+          this.showBookingMore = false;
           this.persistDraft();
           this.render();
-          this.opts.showToast(wasEdit ? 'Booking updated.' : 'Booking saved.');
+          this.opts.showToast(wasEdit ? 'Booking updated.' : 'Booking added.');
         }
         return;
       }
 
       if (form.hasAttribute('data-wiz-traveler-form')) {
         e.preventDefault();
-        this.syncStepInputsToDraft();
+        this.syncInputsToDraft();
         const input = document.getElementById('wiz-invite-email') as HTMLInputElement | null;
         this.queuePendingInviteEmail(input?.value || '');
       }
@@ -2135,7 +2359,7 @@ export class TripWizardController {
     if (!email) {
       this.inlineNotice = {
         target: 'traveler',
-        message: 'Enter a valid Google email address (e.g., friend@gmail.com). Friends must confirm via Google — names alone cannot be verified.',
+        message: 'Enter a valid Google email address (e.g., friend@gmail.com).',
       };
       this.render();
       document.getElementById('wiz-invite-email')?.focus();
@@ -2144,37 +2368,26 @@ export class TripWizardController {
     const user = this.opts.getCurrentUser();
     const myEmail = user?.email ? normalizeInviteEmail(user.email) : null;
     if (myEmail && email === myEmail) {
-      this.inlineNotice = {
-        target: 'traveler',
-        message: 'You are already on this trip as the verified organizer.',
-      };
+      this.inlineNotice = { target: 'traveler', message: 'You are already the trip organizer.' };
       this.render();
       document.getElementById('wiz-invite-email')?.focus();
       return;
     }
     const pending = this.draft.pendingInviteEmails || [];
     if (pending.includes(email)) {
-      this.inlineNotice = {
-        target: 'traveler',
-        message: `"${email}" is already in your pending invite list.`,
-      };
+      this.inlineNotice = { target: 'traveler', message: `"${email}" is already invited.` };
       this.render();
       document.getElementById('wiz-invite-email')?.focus();
       return;
     }
     if (pending.length >= MAX_GROUP_MEMBERS - 1) {
-      this.inlineNotice = {
-        target: 'traveler',
-        message: `Maximum ${MAX_GROUP_MEMBERS - 1} collaborator invites allowed (${MAX_GROUP_MEMBERS} total Google accounts including you).`,
-      };
+      this.inlineNotice = { target: 'traveler', message: `Max ${MAX_GROUP_MEMBERS - 1} collaborator invites allowed.` };
       this.render();
       return;
     }
     this.inlineNotice = null;
     this.draft.pendingInviteEmails = [...pending, email];
-    if (user?.uid) {
-      saveSuggestedEmail(this.opts.storage, user.uid, email);
-    }
+    if (user?.uid) saveSuggestedEmail(this.opts.storage, user.uid, email);
     this.persistDraft();
     this.render();
     document.getElementById('wiz-invite-email')?.focus();

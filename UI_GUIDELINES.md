@@ -45,6 +45,7 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 - **Mobile Bottom Sheets (`src/shared/sheetSwipe.ts`):** `28px` expressive corners (`28px 28px 0 0` on mobile bottom sheets), spring entrance animation, touch swipe-down dismissal.
 - **Inputs & Selects (`.text-input`, `.form-select`):** `42px` min-height, `14px` radius (`--radius-md`), tonal `var(--md-surface-container-low)` fill, focus ring `var(--focus-ring)`.
 - **Cards (`.section-card`, `.group-card`, `.day-card`):** `18px` mobile / `22px` desktop padding, `20px` radius (`--radius-lg`), `var(--md-surface-container-lowest)` fill, tonal elevation `--md-elevation-1`.
+- **Full-Screen Trip Planner & Edit Trip (`.wizard-fullscreen-shell`):** Opens at `100dvh` with a minimal top bar, sticky `m3-linear-progress`, single centered canvas (`max-width: 700px`), and frosted bottom bar. **New Trip** has no stepper (`Quick start | Tickets / PDFs | Paste notes` + progressive optional pill drawers). **Edit / Adapt Trip** uses direct-jump pill tabs (`Bookings · Dates & Route · Budget · Style`) with a live diff summary bar.
 
 ---
 
