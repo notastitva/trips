@@ -11226,4 +11226,134 @@ html[data-theme="dark"] .theme-icon-sun {
   }
 }
 
+/* ==========================================================================
+   Zero-Flash Session Restore State
+   ========================================================================== */
+
+html[data-auth-restoring="1"] #empty-trip-welcome.is-hidden {
+  display: block;
+}
+
+html[data-auth-restoring="1"] #welcome-signed-out-view {
+  display: none;
+}
+
+html[data-auth-restoring="1"] #welcome-restoring-view.is-hidden {
+  display: flex;
+}
+
+.welcome-restoring-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  padding: 40px 24px;
+  margin: 12px auto;
+  max-width: 440px;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+.welcome-restoring-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.welcome-restoring-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Blocking Trip Space Setup Progress Overlay
+   ========================================================================== */
+
+body.trip-setup-locked {
+  overflow: hidden;
+}
+
+.trip-setup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.trip-setup-overlay.is-hidden {
+  display: none;
+}
+
+.trip-setup-card {
+  width: min(100%, 400px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 28px;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.14);
+  text-align: center;
+}
+
+.trip-setup-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in oklab, var(--teal) 14%, transparent);
+  color: var(--teal);
+  margin-bottom: 2px;
+}
+
+.trip-setup-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+
+.trip-setup-phase {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--teal);
+}
+
+.trip-setup-progress {
+  width: 100%;
+  margin: 6px 0 4px;
+}
+
+.trip-setup-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+@media (forced-colors: active) {
+  .trip-setup-card {
+    border: 2px solid CanvasText;
+  }
+}
+
 

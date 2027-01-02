@@ -872,6 +872,26 @@ import { TripWizardController } from './ui/tripWizard.ts';
     return ensureCloudSync().then((s) => startWith(s));
   }
 
+  let tripSetupBusy = false;
+
+  function setTripSetupOverlay(visible: boolean, title?: string, phase?: string, sub?: string): void {
+    const overlay = document.getElementById('trip-setup-overlay');
+    const titleEl = document.getElementById('trip-setup-title');
+    const phaseEl = document.getElementById('trip-setup-phase');
+    const subEl = document.getElementById('trip-setup-sub');
+    tripSetupBusy = visible;
+    if (titleEl && title) titleEl.textContent = title;
+    if (phaseEl && phase) phaseEl.textContent = phase;
+    if (subEl && sub) subEl.textContent = sub;
+    if (overlay) {
+      overlay.classList.toggle('is-hidden', !visible);
+      overlay.setAttribute('aria-busy', visible ? 'true' : 'false');
+    }
+    document.body.classList.toggle('trip-setup-locked', visible);
+    const appShell = document.querySelector('.app-shell') as (HTMLElement & { inert?: boolean }) | null;
+    if (appShell) appShell.inert = visible;
+  }
+
   const wizard = new TripWizardController({
     storage,
     getCurrentUser: () => cloudSync?.getCurrentUser() || null,
@@ -912,7 +932,15 @@ import { TripWizardController } from './ui/tripWizard.ts';
       currentMapScope = 'all';
       renderAll();
       void fetchAllLegWeather();
-      showToast(isAdapt ? 'Trip adapted to updated bookings!' : `Created "${trip.title}"!`);
+
+      const shouldBlockForSpace =
+        (!isAdapt && navigator.onLine !== false) ||
+        (isAdapt && pendingInviteEmails.length > 0 && navigator.onLine !== false);
+
+      if (!shouldBlockForSpace) {
+        showToast(isAdapt ? 'Trip adapted to updated bookings!' : `Created "${trip.title}"!`);
+        return;
+      }
 
       const sendQueuedInvites = async (s: GroupCloudSync, uid: string) => {
         if (!pendingInviteEmails.length) return;
@@ -921,7 +949,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
         let emailedCount = 0;
         const failedReasons: string[] = [];
         let lastEmailWarn = '';
-        for (const em of pendingInviteEmails) {
+        for (let idx = 0; idx < pendingInviteEmails.length; idx++) {
+          const em = pendingInviteEmails[idx];
+          setTripSetupOverlay(
+            true,
+            isAdapt ? 'Updating your trip…' : `Setting up "${trip.title}"`,
+            `Sending invitation ${idx + 1} of ${pendingInviteEmails.length}…`
+          );
           try {
             const res = await s.createEmailInvite(em);
             if (code) {
@@ -964,51 +998,65 @@ import { TripWizardController } from './ui/tripWizard.ts';
         }
       };
 
-      const ensureSpaceAndSendInvites = () => {
-        void ensureCloudSync().then((s) => {
+      const ensureSpaceAndSendInvites = async () => {
+        setTripSetupOverlay(
+          true,
+          isAdapt ? 'Updating your trip…' : `Setting up "${trip.title}"`,
+          'Connecting to cloud sync…',
+          'Please wait a moment while your private Trip Space finishes setting up before making changes.'
+        );
+        try {
+          const s = await ensureCloudSync();
           const u = s?.getCurrentUser();
-          if (!s || !u?.isGoogleVerified) return;
+          if (!s || !u?.isGoogleVerified) {
+            showToast(isAdapt ? 'Trip adapted to updated bookings!' : `Created "${trip.title}"!`);
+            return;
+          }
           const ownMeta = hubIndex.trips.find((t) => t.id === trip.id);
           // Strict per-trip isolation: only reuse a trip space when adapting an existing
           // trip that ALREADY owns its own cloudCode. Creating a new trip must ALWAYS
           // mint a brand-new Trip Space instead of leaking into the previously active trip.
           if (isAdapt && ownMeta?.cloudCode) {
-            const go = () => void sendQueuedInvites(s, u.uid);
-            if (s.getCurrentTripCode() === ownMeta.cloudCode) {
-              go();
-            } else {
-              void s.switchToTripSpace(ownMeta.cloudCode).then(go);
+            if (s.getCurrentTripCode() !== ownMeta.cloudCode) {
+              setTripSetupOverlay(true, 'Updating your trip…', 'Opening your Trip Space…');
+              await s.switchToTripSpace(ownMeta.cloudCode);
             }
+            await sendQueuedInvites(s, u.uid);
             return;
           }
-          s.createTripSpace(trip)
-            .then((code) => {
-              updateTripCloudCode(storage, trip.id, code);
-              updateTripOwnerUid(storage, trip.id, u.uid);
-              hubIndex = loadHubIndex(storage);
-              renderGroupUI();
+          setTripSetupOverlay(
+            true,
+            `Setting up "${trip.title}"`,
+            'Creating private Trip Space…',
+            'Please wait a moment while your itinerary and checklist sync before making changes.'
+          );
+          try {
+            const code = await s.createTripSpace(trip);
+            updateTripCloudCode(storage, trip.id, code);
+            updateTripOwnerUid(storage, trip.id, u.uid);
+            hubIndex = loadHubIndex(storage);
+            renderGroupUI();
+            if (pendingInviteEmails.length) {
+              await sendQueuedInvites(s, u.uid);
+            } else {
               showToast(`Created & synced "${trip.title}" (${code})!`);
-              void sendQueuedInvites(s, u.uid);
-            })
-            .catch(() => {
-              // Ensure we never keep sending edits/invites to another trip's space
-              s.detachActiveTrip();
-              renderGroupUI();
-              showToast(
-                pendingInviteEmails.length
-                  ? `Saved "${trip.title}" locally — reconnect to send ${pendingInviteEmails.length} pending invite${pendingInviteEmails.length === 1 ? '' : 's'}.`
-                  : `Saved "${trip.title}" locally — cloud sync paused.`
-              );
-            });
-        });
+            }
+          } catch {
+            // Ensure we never keep sending edits/invites to another trip's space
+            s.detachActiveTrip();
+            renderGroupUI();
+            showToast(
+              pendingInviteEmails.length
+                ? `Saved "${trip.title}" locally — reconnect to send ${pendingInviteEmails.length} pending invite${pendingInviteEmails.length === 1 ? '' : 's'}.`
+                : `Saved "${trip.title}" locally — cloud sync paused.`
+            );
+          }
+        } finally {
+          setTripSetupOverlay(false);
+        }
       };
 
-      // Automatically create a private Firestore Trip Space when online & signed in
-      if (!isAdapt && navigator.onLine !== false) {
-        ensureSpaceAndSendInvites();
-      } else if (isAdapt && pendingInviteEmails.length && navigator.onLine !== false) {
-        ensureSpaceAndSendInvites();
-      }
+      void ensureSpaceAndSendInvites();
     },
     showToast,
     refreshVaultList: () => refreshVaultList(),
@@ -1297,25 +1345,41 @@ import { TripWizardController } from './ui/tripWizard.ts';
       exportJsonBtn.disabled = !activeTrip;
     }
 
+    const authSettled = Boolean(latestCloudStatus?.authResolved) || cloudLoadFailed;
     const isSignedIn = Boolean(latestCloudStatus?.signedIn && latestCloudStatus?.isGoogleVerified);
+    const isRestoringSession = !isSignedIn && !authSettled && storage.get(CLOUD_HINT_KEY) === '1';
+    if (isSignedIn || authSettled) {
+      document.documentElement.removeAttribute('data-auth-restoring');
+    }
+
     const toolsName = document.getElementById('tools-account-name');
     const toolsEmail = document.getElementById('tools-account-email');
     const toolsSignIn = document.getElementById('btn-tools-sign-in');
     const toolsSwitch = document.getElementById('btn-tools-switch-account');
     const toolsSignOut = document.getElementById('btn-tools-sign-out');
-    if (toolsName) toolsName.textContent = isSignedIn ? latestCloudStatus?.displayName || 'Google User' : 'Not signed in';
+    if (toolsName) {
+      toolsName.textContent = isSignedIn
+        ? latestCloudStatus?.displayName || 'Google User'
+        : isRestoringSession
+          ? 'Restoring session…'
+          : 'Not signed in';
+    }
     if (toolsEmail) {
       toolsEmail.textContent = isSignedIn
         ? latestCloudStatus?.email || 'Verified Google Account'
-        : 'Sign in with Google to unlock trips';
+        : isRestoringSession
+          ? 'Checking your Google account'
+          : 'Sign in with Google to unlock trips';
     }
-    if (toolsSignIn) toolsSignIn.classList.toggle('is-hidden', isSignedIn);
+    if (toolsSignIn) toolsSignIn.classList.toggle('is-hidden', isSignedIn || isRestoringSession);
     if (toolsSwitch) toolsSwitch.classList.toggle('is-hidden', !isSignedIn);
     if (toolsSignOut) toolsSignOut.classList.toggle('is-hidden', !isSignedIn);
 
+    const welcomeRestoringView = document.getElementById('welcome-restoring-view');
     const welcomeOutView = document.getElementById('welcome-signed-out-view');
     const welcomeInView = document.getElementById('welcome-signed-in-view');
-    if (welcomeOutView) welcomeOutView.classList.toggle('is-hidden', isSignedIn);
+    if (welcomeRestoringView) welcomeRestoringView.classList.toggle('is-hidden', !isRestoringSession);
+    if (welcomeOutView) welcomeOutView.classList.toggle('is-hidden', isSignedIn || isRestoringSession);
     if (welcomeInView) welcomeInView.classList.toggle('is-hidden', !isSignedIn);
 
     const welcomeSignInBtn = document.getElementById('btn-welcome-sign-in') as HTMLButtonElement | null;
@@ -2925,6 +2989,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
           'error',
           cloudLoadErrorMsg
         );
+        renderHeader();
         renderGroupUI();
         showToast(cloudLoadErrorMsg);
         return null;
@@ -5769,6 +5834,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (tripSetupBusy) {
+        e.preventDefault();
+        return;
+      }
       document.getElementById('header-tools-popover')?.classList.remove('is-open');
       document.getElementById('tools-sheet-backdrop')?.classList.remove('is-open');
       document.getElementById('btn-tools-menu')?.setAttribute('aria-expanded', 'false');

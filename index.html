@@ -215,6 +215,13 @@
 
     <!-- Redesigned Dual-State Home Landing Page -->
     <section id="empty-trip-welcome" class="welcome-hub is-hidden" aria-label="Welcome to Trip Pocket Guide">
+      <!-- State 0: Restoring persisted Google session -->
+      <div id="welcome-restoring-view" class="welcome-restoring-card is-hidden" role="status" aria-live="polite">
+        <progress class="m3-spinner" aria-hidden="true"></progress>
+        <p class="welcome-restoring-title">Restoring your session…</p>
+        <p class="welcome-restoring-sub">Loading your saved trips securely on this device.</p>
+      </div>
+
       <!-- State A: Signed Out -->
       <div id="welcome-signed-out-view" class="welcome-signed-out-shell">
       <div class="welcome-landing-card">
@@ -1525,6 +1532,22 @@
       <h2 class="ios-install-title" id="ios-install-title">Add to Home Screen</h2>
       <p class="ios-install-desc">Tap <strong>Share</strong> in Safari, then choose <strong>Add to Home Screen</strong> so Trip Pocket Guide opens full-screen offline.</p>
       <button type="button" class="btn btn-primary w-full" data-app-action="close-ios-install">Got It</button>
+    </div>
+  </div>
+
+  <!-- Blocking Trip Space Setup Progress Overlay -->
+  <div class="trip-setup-overlay is-hidden no-print" id="trip-setup-overlay" role="dialog" aria-modal="true" aria-busy="true" aria-labelledby="trip-setup-title" aria-describedby="trip-setup-phase">
+    <div class="trip-setup-card">
+      <div class="trip-setup-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="m9 12 2 2 4-4"></path>
+        </svg>
+      </div>
+      <h2 class="trip-setup-title" id="trip-setup-title">Setting up your trip…</h2>
+      <p class="trip-setup-phase" id="trip-setup-phase" role="status" aria-live="polite">Preparing your private Trip Space…</p>
+      <progress class="m3-linear-progress trip-setup-progress" aria-label="Setting up trip space"></progress>
+      <p class="trip-setup-sub" id="trip-setup-sub">Please wait a moment while everything finishes syncing before making changes.</p>
     </div>
   </div>
 
