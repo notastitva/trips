@@ -9,6 +9,7 @@ import {
   sanitizeExpenseForFirestore,
   sanitizeProgressForFirestore,
   sanitizeSettlementForFirestore,
+  serializeExpenseForFirestore,
 } from '../src/shared/stateSchema.ts';
 
 describe('stateSchema (multi-trip v3)', () => {
@@ -89,5 +90,34 @@ describe('stateSchema (multi-trip v3)', () => {
     );
     const st = sanitizeSettlementForFirestore({ fromTravelerId: 't1', toTravelerId: 't2', amount: 500 });
     assert.ok(st && st.amount === 500);
+  });
+
+  it('serializes payers/participants as bounded JSON strings and decodes both new and legacy formats', () => {
+    const payers = Array.from({ length: 20 }, (_, i) => ({ travelerId: `tr_${i}`, amount: 1000 }));
+    const participants = Array.from({ length: 20 }, (_, i) => ({ travelerId: `tr_${i}`, amount: 1000, shares: 1 }));
+    const clean = sanitizeExpenseForFirestore({
+      id: 'ex_20',
+      title: 'Big group dinner',
+      day: 2,
+      category: 'dining',
+      paymentMode: 'upi',
+      amount: 20000,
+      payers,
+      splitMode: 'exact',
+      participants,
+    });
+    assert.ok(clean);
+    const wire = serializeExpenseForFirestore(clean);
+    assert.equal('payers' in wire, false);
+    assert.equal('participants' in wire, false);
+    assert.equal(typeof wire.payersJson, 'string');
+    assert.equal(typeof wire.participantsJson, 'string');
+    assert.ok((wire.payersJson as string).length >= 2 && (wire.payersJson as string).length <= 4000);
+    assert.ok((wire.participantsJson as string).length >= 2 && (wire.participantsJson as string).length <= 4000);
+
+    const decoded = sanitizeExpenseForFirestore(wire);
+    assert.ok(decoded);
+    assert.deepEqual(decoded.payers, payers);
+    assert.deepEqual(decoded.participants, participants);
   });
 });

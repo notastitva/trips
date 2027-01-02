@@ -74,8 +74,50 @@ export function sanitizeProgressForFirestore(raw: Record<string, unknown>): Reco
   return strict;
 }
 
+function parseJsonArrayField(raw: unknown): unknown[] | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeExpenseForFirestore(raw: unknown, maxDays = MAX_TRIP_DAYS): ExpenseEntry | null {
-  return sanitizeExpenseEntry(raw, maxDays);
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const decodedPayers = parseJsonArrayField(obj.payersJson);
+  const decodedParticipants = parseJsonArrayField(obj.participantsJson);
+  if (decodedPayers === null && decodedParticipants === null) {
+    return sanitizeExpenseEntry(raw, maxDays);
+  }
+  return sanitizeExpenseEntry(
+    {
+      ...obj,
+      ...(decodedPayers !== null ? { payers: decodedPayers } : {}),
+      ...(decodedParticipants !== null ? { participants: decodedParticipants } : {}),
+    },
+    maxDays
+  );
+}
+
+/**
+ * Serializes a sanitized ExpenseEntry for Firestore storage, replacing raw `payers` /
+ * `participants` arrays with bounded JSON strings (`payersJson` / `participantsJson`,
+ * 2..4000 chars each) so Firestore Rules enforce strict byte caps in O(1) CEL expressions.
+ */
+export function serializeExpenseForFirestore(clean: ExpenseEntry): Record<string, unknown> {
+  const { payers, participants, ...rest } = clean;
+  const payersJson = JSON.stringify(Array.isArray(payers) ? payers : []);
+  const participantsJson = JSON.stringify(Array.isArray(participants) ? participants : []);
+  return {
+    ...rest,
+    payersJson,
+    participantsJson,
+  };
 }
 
 export function sanitizeSettlementForFirestore(raw: unknown): SettlementEntry | null {

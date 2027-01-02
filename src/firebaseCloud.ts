@@ -82,6 +82,7 @@ import {
   sanitizeExpenseForFirestore,
   sanitizeProgressForFirestore,
   sanitizeSettlementForFirestore,
+  serializeExpenseForFirestore,
 } from './shared/stateSchema.ts';
 import {
   TRIP_DATA_SUBCOLLECTIONS,
@@ -1358,7 +1359,7 @@ export class GroupCloudSync {
         expMap.set(clean.id, clean.updatedAt);
         ops.push((b) =>
           b.set(doc(db, 'trips', code, 'expenses', clean.id), {
-            ...clean,
+            ...serializeExpenseForFirestore(clean),
             createdByUid: uid,
             updatedByUid: uid,
             serverCreatedAt: serverTimestamp(),
@@ -3865,7 +3866,17 @@ export class GroupCloudSync {
     if (!offlineMode) {
       try {
         const snap = await getDoc(this.getTargetDocRef(code, op.targetCollection, op.targetDocId));
-        remote = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+        if (snap.exists()) {
+          const rawRemote = snap.data() as Record<string, unknown>;
+          if (op.targetCollection === 'expenses') {
+            const decoded = sanitizeExpenseForFirestore({ ...rawRemote, id: op.targetDocId });
+            remote = decoded ? ({ ...decoded } as unknown as Record<string, unknown>) : rawRemote;
+          } else {
+            remote = rawRemote;
+          }
+        } else {
+          remote = null;
+        }
       } catch (err) {
         const rawCode =
           err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
@@ -3996,9 +4007,11 @@ export class GroupCloudSync {
         if (remote) {
           const prevUpdatedAt = typeof remote.updatedAt === 'number' ? remote.updatedAt : clean.createdAt;
           const nextUpdatedAt = Math.max(clean.updatedAt, prevUpdatedAt);
-          const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
+          const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = serializeExpenseForFirestore(clean);
           await updateDoc(ref, {
             ...mutable,
+            payers: deleteField(),
+            participants: deleteField(),
             updatedByUid: uid,
             updatedAt: nextUpdatedAt,
             serverUpdatedAt: serverTimestamp(),
@@ -4007,7 +4020,7 @@ export class GroupCloudSync {
           this.knownExpenseDocs.set(clean.id, { ...clean, updatedAt: nextUpdatedAt } as unknown as Record<string, unknown>);
         } else {
           await setDoc(ref, {
-            ...clean,
+            ...serializeExpenseForFirestore(clean),
             createdByUid: uid,
             updatedByUid: uid,
             serverCreatedAt: serverTimestamp(),
@@ -4254,16 +4267,18 @@ export class GroupCloudSync {
         const existing = this.knownExpenseDocs.get(req.targetDocId);
         if (existing) {
           const prevAt = typeof existing.updatedAt === 'number' ? existing.updatedAt : clean.createdAt;
-          const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = clean;
+          const { id: _id, createdByUid: _cby, createdAt: _cat, ...mutable } = serializeExpenseForFirestore(clean);
           batch.update(targetRef, {
             ...mutable,
+            payers: deleteField(),
+            participants: deleteField(),
             updatedByUid: uid,
             updatedAt: Math.max(clean.updatedAt, prevAt),
             serverUpdatedAt: serverTimestamp(),
           });
         } else {
           batch.set(targetRef, {
-            ...clean,
+            ...serializeExpenseForFirestore(clean),
             createdByUid: uid,
             updatedByUid: uid,
             serverCreatedAt: serverTimestamp(),
@@ -4381,7 +4396,7 @@ export class GroupCloudSync {
         );
         if (!clean) return { ok: false, error: 'Invalid expense payload.' };
         batch.set(doc(db, 'trips', code, 'expenses', copyId), {
-          ...clean,
+          ...serializeExpenseForFirestore(clean),
           createdByUid: uid,
           updatedByUid: uid,
           serverCreatedAt: serverTimestamp(),
