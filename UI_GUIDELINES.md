@@ -63,6 +63,7 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 | `--space-6` | `24px` | Desktop section breathing room and hero padding |
 
 - **One primary intent per card:** Don't bury an unrelated action (such as **Join Another Trip**) inside the active trip's member card as a collapsed row. Give it its own highlighted tonal card when it's a core flow.
+- **Balanced left-to-right button grids:** For fixed sets of 2–8 equal options (duration chips, optional customization pills, sample prompts, booking types, budget presets), use equal-width CSS grids (`grid-template-columns: repeat(2|3|4, minmax(0, 1fr))`) so rows span edge-to-edge without ragged empty space on the right.
 - **Separate destructive actions:** Actions like `Delete Space`, `Leave Trip`, or `Remove` must never sit flush beneath an input or unrelated control. Always place them in a footer row with `margin-top: var(--space-5)`, `padding-top: var(--space-4)`, and `border-top: 1px solid var(--border)`.
 - **No orphan borders:** Hide container wrappers (like `#cloud-space-actions`) whenever their action button is hidden.
 

@@ -1375,7 +1375,7 @@ export class TripWizardController {
             (fe['wiz-cash-buffer'] ? `<p class="wizard-field-error" role="alert">${escapeHtml(fe['wiz-cash-buffer'])}</p>` : '') +
           '</div>' +
         '</div>' +
-        '<div class="wizard-chip-row mt-sm">' +
+        '<div class="wizard-budget-presets mt-sm">' +
           (inferred.bookedTotal > 0
             ? `<button type="button" class="filter-chip${cap === minNeeded ? ' is-active' : ''}" data-wiz-action="set-budget" data-val="${minNeeded}">Min ${escapeHtml(formatINR(minNeeded))}</button>`
             : '') +
@@ -1463,7 +1463,7 @@ export class TripWizardController {
           '<span class="wizard-sub-label">Vibes</span>' +
           `<span class="wizard-char-count tabular">${vibes.size ? `${vibes.size} picked` : 'Optional'}</span>` +
         '</div>' +
-        '<div class="wizard-chip-row mt-xs">' +
+        '<div class="wizard-vibe-grid mt-xs">' +
           VIBE_OPTIONS.map(
             (v) =>
               `<button type="button" class="filter-chip wizard-vibe-chip${vibes.has(v.id) ? ' is-active' : ''}" data-wiz-action="toggle-vibe" data-vibe="${v.id}" aria-pressed="${vibes.has(v.id)}">` +
@@ -1518,7 +1518,6 @@ export class TripWizardController {
   private renderOptionalPills(): string {
     const inferred = this.getInferred();
     const pendingCount = this.draft.pendingInviteEmails?.length || 0;
-    const friendLabel = pendingCount > 0 ? `Friends · +${pendingCount}` : 'Friends';
     const vibeCount = this.draft.preferences.vibes.length;
     const paceLabel = PACE_OPTIONS.find((p) => p.id === this.draft.preferences.pace)?.label || 'Balanced';
     const styleBadge = vibeCount > 0 ? `${vibeCount} vibe${vibeCount === 1 ? '' : 's'} · ${paceLabel}` : paceLabel;
@@ -1526,14 +1525,14 @@ export class TripWizardController {
 
     const pills: Array<{ id: OptionalDrawer; label: string; meta: string }> = [
       { id: 'budget', label: 'Budget', meta: budgetBadge },
-      { id: 'friends', label: friendLabel, meta: '' },
-      { id: 'style', label: 'Vibe & Pace', meta: styleBadge },
+      { id: 'friends', label: 'Friends', meta: pendingCount > 0 ? `+${pendingCount}` : 'Solo' },
+      { id: 'style', label: 'Style', meta: styleBadge },
     ];
     if (this.entryMode !== 'bookings') {
       pills.push({
         id: 'bookings',
         label: 'Bookings',
-        meta: this.draft.bookings.length ? `${this.draft.bookings.length}` : '',
+        meta: this.draft.bookings.length ? `${this.draft.bookings.length}` : 'None',
       });
     }
 
