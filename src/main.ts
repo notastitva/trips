@@ -1041,14 +1041,16 @@ import { TripWizardController } from './ui/tripWizard.ts';
             } else {
               showToast(`Created & synced "${trip.title}" (${code})!`);
             }
-          } catch {
+          } catch (err: unknown) {
             // Ensure we never keep sending edits/invites to another trip's space
             s.detachActiveTrip();
             renderGroupUI();
+            const reason = err instanceof Error && err.message ? err.message.slice(0, 120) : '';
             showToast(
               pendingInviteEmails.length
-                ? `Saved "${trip.title}" locally — reconnect to send ${pendingInviteEmails.length} pending invite${pendingInviteEmails.length === 1 ? '' : 's'}.`
-                : `Saved "${trip.title}" locally — cloud sync paused.`
+                ? `Saved "${trip.title}" locally — cloud sync failed${reason ? `: ${reason}` : ''}. Reconnect to send invites.`
+                : `Saved "${trip.title}" locally — cloud sync failed${reason ? `: ${reason}` : ''}.`,
+              { duration: 6000 }
             );
           }
         } finally {
@@ -4965,7 +4967,57 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     if (action === 'cloud-publish-trip') {
-      void ensureCloudSync().then((s) => s?.createTripSpace());
+      const trip = activeTrip;
+      if (!trip) return;
+      if (navigator.onLine === false) {
+        showToast('Connect to the internet to sync this trip.');
+        return;
+      }
+      const ownMeta = hubIndex.trips.find((t) => t.id === trip.id);
+      if (ownMeta?.cloudCode) {
+        showToast(`"${trip.title}" is already synced (${ownMeta.cloudCode}).`);
+        return;
+      }
+      void (async () => {
+        setTripSetupOverlay(
+          true,
+          `Syncing "${trip.title}"`,
+          'Connecting to cloud sync…',
+          'Please wait a moment while your trip finishes syncing before making changes.'
+        );
+        try {
+          const s = await ensureCloudSync();
+          const u = s?.getCurrentUser();
+          if (!s || !u?.isGoogleVerified) {
+            showToast('Sign in with Google to sync this trip to the cloud.');
+            return;
+          }
+          setTripSetupOverlay(
+            true,
+            `Syncing "${trip.title}"`,
+            'Syncing trip to cloud…',
+            'Please wait a moment while your itinerary and checklist sync before making changes.'
+          );
+          try {
+            const code = await s.createTripSpace(trip);
+            updateTripCloudCode(storage, trip.id, code);
+            updateTripOwnerUid(storage, trip.id, u.uid);
+            hubIndex = loadHubIndex(storage);
+            renderGroupUI();
+            showToast(`Synced "${trip.title}" (${code})!`);
+          } catch (err: unknown) {
+            s.detachActiveTrip();
+            renderGroupUI();
+            const reason = err instanceof Error && err.message ? err.message.slice(0, 120) : '';
+            showToast(
+              `Could not sync "${trip.title}"${reason ? `: ${reason}` : ''}.`,
+              { duration: 6000 }
+            );
+          }
+        } finally {
+          setTripSetupOverlay(false);
+        }
+      })();
       return;
     }
     if (action === 'cloud-leave-space') {

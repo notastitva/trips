@@ -290,6 +290,10 @@ service cloud.firestore {
     }
 
     // Reusable hardened primitives
+    function isVerifiedGoogleEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 320;
+    }
+
     function isVerifiedGoogleUser() {
       return request.auth != null
         && request.auth.token.get('email_verified', false) == true
@@ -297,9 +301,7 @@ service cloud.firestore {
         && request.auth.token.firebase is map
         && 'sign_in_provider' in request.auth.token.firebase
         && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.get('email', '') is string
-        && request.auth.token.get('email', '').size() >= 3
-        && request.auth.token.get('email', '').size() <= 320;
+        && isVerifiedGoogleEmail(request.auth.token.get('email', ''));
     }
 
     function incoming() {
@@ -320,6 +322,20 @@ service cloud.firestore {
 
     function isBoundedStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen && (minLen == 0 || val.trim().size() >= minLen);
+    }
+
+    // Lean CEL string helpers for high-cardinality validators and unrolled list checks:
+    // avoid redundant minLen == 0 branches, size() >= 0 checks, and repeated .trim() calls.
+    function isLeanStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
 
     function isValidTripCode(code) {
@@ -343,39 +359,78 @@ service cloud.firestore {
       return hashing.sha256('tpg-inbox-v1:' + email.lower()).toHexString().lower();
     }
 
+    function isValidOptStrList4Core(list, n, maxLen) {
+      return n == 0 || (
+        isOptStr(list[0], maxLen)
+        && (n < 2 || isOptStr(list[1], maxLen))
+        && (n < 3 || isOptStr(list[2], maxLen))
+        && (n < 4 || isOptStr(list[3], maxLen))
+      );
+    }
+
+    function isValidOptStrList4(list, maxLen) {
+      return list is list
+        && list.size() <= 4
+        && isValidOptStrList4Core(list, list.size(), maxLen);
+    }
+
+    function isValidStrList4Core(list, n, minLen, maxLen) {
+      return n == 0 || (
+        isLeanStr(list[0], minLen, maxLen)
+        && (n < 2 || isLeanStr(list[1], minLen, maxLen))
+        && (n < 3 || isLeanStr(list[2], minLen, maxLen))
+        && (n < 4 || isLeanStr(list[3], minLen, maxLen))
+      );
+    }
+
     function isValidStrList4(list, minLen, maxLen) {
       return list is list
         && list.size() <= 4
-        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
-        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
-        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
-        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen));
+        && isValidStrList4Core(list, list.size(), minLen, maxLen);
+    }
+
+    function isValidStrList6Core(list, n, minLen, maxLen) {
+      return n == 0 || (
+        isLeanStr(list[0], minLen, maxLen)
+        && (n < 2 || isLeanStr(list[1], minLen, maxLen))
+        && (n < 3 || isLeanStr(list[2], minLen, maxLen))
+        && (n < 4 || isLeanStr(list[3], minLen, maxLen))
+        && (n < 5 || (
+          isLeanStr(list[4], minLen, maxLen)
+          && (n < 6 || isLeanStr(list[5], minLen, maxLen))
+        ))
+      );
     }
 
     function isValidStrList6(list, minLen, maxLen) {
       return list is list
         && list.size() <= 6
-        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
-        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
-        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
-        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen))
-        && (list.size() < 5 || isBoundedStr(list[4], minLen, maxLen))
-        && (list.size() < 6 || isBoundedStr(list[5], minLen, maxLen));
+        && isValidStrList6Core(list, list.size(), minLen, maxLen);
+    }
+
+    function isValidStrList10Core(list, n, minLen, maxLen) {
+      return n == 0 || (
+        isLeanStr(list[0], minLen, maxLen)
+        && (n < 2 || isLeanStr(list[1], minLen, maxLen))
+        && (n < 3 || isLeanStr(list[2], minLen, maxLen))
+        && (n < 4 || isLeanStr(list[3], minLen, maxLen))
+        && (n < 5 || (
+          isLeanStr(list[4], minLen, maxLen)
+          && (n < 6 || isLeanStr(list[5], minLen, maxLen))
+          && (n < 7 || isLeanStr(list[6], minLen, maxLen))
+          && (n < 8 || isLeanStr(list[7], minLen, maxLen))
+          && (n < 9 || (
+            isLeanStr(list[8], minLen, maxLen)
+            && (n < 10 || isLeanStr(list[9], minLen, maxLen))
+          ))
+        ))
+      );
     }
 
     function isValidStrList10(list, minLen, maxLen) {
       return list is list
         && list.size() <= 10
-        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
-        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
-        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
-        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen))
-        && (list.size() < 5 || isBoundedStr(list[4], minLen, maxLen))
-        && (list.size() < 6 || isBoundedStr(list[5], minLen, maxLen))
-        && (list.size() < 7 || isBoundedStr(list[6], minLen, maxLen))
-        && (list.size() < 8 || isBoundedStr(list[7], minLen, maxLen))
-        && (list.size() < 9 || isBoundedStr(list[8], minLen, maxLen))
-        && (list.size() < 10 || isBoundedStr(list[9], minLen, maxLen));
+        && isValidStrList10Core(list, list.size(), minLen, maxLen);
     }
 
     function isValidMemberUids(list) {
@@ -397,30 +452,50 @@ service cloud.firestore {
         && (list.size() < 12 || isValidId(list[11]));
     }
 
+    // RE2 full-string match with bounded quantifier {6,32} is equivalent to size() in 6..32
+    // plus ^[A-Z0-9-]+$ and rejects >32 chars without scanning the whole string.
+    function isValidTripCodeElem(code) {
+      return code is string && code.matches('^[A-Z0-9-]{6,32}$');
+    }
+
+    function isValidTripIdsCore(list, n) {
+      return n == 0 || (
+        isValidTripCodeElem(list[0])
+        && (n < 2 || isValidTripCodeElem(list[1]))
+        && (n < 3 || isValidTripCodeElem(list[2]))
+        && (n < 4 || isValidTripCodeElem(list[3]))
+        && (n < 5 || (
+          isValidTripCodeElem(list[4])
+          && (n < 6 || isValidTripCodeElem(list[5]))
+          && (n < 7 || isValidTripCodeElem(list[6]))
+          && (n < 8 || isValidTripCodeElem(list[7]))
+          && (n < 9 || (
+            isValidTripCodeElem(list[8])
+            && (n < 10 || isValidTripCodeElem(list[9]))
+            && (n < 11 || isValidTripCodeElem(list[10]))
+            && (n < 12 || isValidTripCodeElem(list[11]))
+            && (n < 13 || (
+              isValidTripCodeElem(list[12])
+              && (n < 14 || isValidTripCodeElem(list[13]))
+              && (n < 15 || isValidTripCodeElem(list[14]))
+              && (n < 16 || isValidTripCodeElem(list[15]))
+              && (n < 17 || (
+                isValidTripCodeElem(list[16])
+                && (n < 18 || isValidTripCodeElem(list[17]))
+                && (n < 19 || isValidTripCodeElem(list[18]))
+                && (n < 20 || isValidTripCodeElem(list[19]))
+              ))
+            ))
+          ))
+        ))
+      );
+    }
+
     function isValidTripIds(list) {
       return list is list
         && list.size() <= 20
         && list.toSet().size() == list.size()
-        && (list.size() < 1 || isValidTripCode(list[0]))
-        && (list.size() < 2 || isValidTripCode(list[1]))
-        && (list.size() < 3 || isValidTripCode(list[2]))
-        && (list.size() < 4 || isValidTripCode(list[3]))
-        && (list.size() < 5 || isValidTripCode(list[4]))
-        && (list.size() < 6 || isValidTripCode(list[5]))
-        && (list.size() < 7 || isValidTripCode(list[6]))
-        && (list.size() < 8 || isValidTripCode(list[7]))
-        && (list.size() < 9 || isValidTripCode(list[8]))
-        && (list.size() < 10 || isValidTripCode(list[9]))
-        && (list.size() < 11 || isValidTripCode(list[10]))
-        && (list.size() < 12 || isValidTripCode(list[11]))
-        && (list.size() < 13 || isValidTripCode(list[12]))
-        && (list.size() < 14 || isValidTripCode(list[13]))
-        && (list.size() < 15 || isValidTripCode(list[14]))
-        && (list.size() < 16 || isValidTripCode(list[15]))
-        && (list.size() < 17 || isValidTripCode(list[16]))
-        && (list.size() < 18 || isValidTripCode(list[17]))
-        && (list.size() < 19 || isValidTripCode(list[18]))
-        && (list.size() < 20 || isValidTripCode(list[19]));
+        && isValidTripIdsCore(list, list.size());
     }
 
     function isValidMemberProfile(profile) {
@@ -451,14 +526,36 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
     }
 
+    function isCreatorInitTripAfter(tripAfter, uid) {
+      return tripAfter.ownerUid == uid && uid in tripAfter.memberUids;
+    }
+
+    function isCreatorInitTripCore(tripId) {
+      return existsAfter(/databases/$(database)/documents/trips/$(tripId))
+        && isCreatorInitTripAfter(
+          getAfter(/databases/$(database)/documents/trips/$(tripId)).data,
+          request.auth.uid
+        );
+    }
+
     function isCreatorInitTrip(tripId) {
       return isVerifiedGoogleUser()
         && isValidTripCode(tripId)
         && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
         && !exists(/databases/$(database)/documents/trips/$(tripId))
-        && existsAfter(/databases/$(database)/documents/trips/$(tripId))
-        && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid
-        && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids;
+        && isCreatorInitTripCore(tripId);
+    }
+
+    function canOwnerOrCreatorInitTripCore(tripId, tripExists) {
+      return (tripExists && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid)
+        || (!tripExists && isCreatorInitTripCore(tripId));
+    }
+
+    function canOwnerOrCreatorInitTrip(tripId) {
+      return isVerifiedGoogleUser()
+        && isValidTripCode(tripId)
+        && !exists(/databases/$(database)/documents/deletedTrips/$(tripId))
+        && canOwnerOrCreatorInitTripCore(tripId, exists(/databases/$(database)/documents/trips/$(tripId)));
     }
 
     function isValidChangeRequestId(id) {
@@ -469,29 +566,43 @@ service cloud.firestore {
       return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]{4,128}$');
     }
 
-    function isValidStrList20(list, minLen, maxLen) {
+    function isValidStrList20Core(list, n, maxLen) {
+      return n == 0 || (
+        isNonEmptyStr(list[0], maxLen)
+        && (n < 2 || isNonEmptyStr(list[1], maxLen))
+        && (n < 3 || isNonEmptyStr(list[2], maxLen))
+        && (n < 4 || isNonEmptyStr(list[3], maxLen))
+        && (n < 5 || (
+          isNonEmptyStr(list[4], maxLen)
+          && (n < 6 || isNonEmptyStr(list[5], maxLen))
+          && (n < 7 || isNonEmptyStr(list[6], maxLen))
+          && (n < 8 || isNonEmptyStr(list[7], maxLen))
+          && (n < 9 || (
+            isNonEmptyStr(list[8], maxLen)
+            && (n < 10 || isNonEmptyStr(list[9], maxLen))
+            && (n < 11 || isNonEmptyStr(list[10], maxLen))
+            && (n < 12 || isNonEmptyStr(list[11], maxLen))
+            && (n < 13 || (
+              isNonEmptyStr(list[12], maxLen)
+              && (n < 14 || isNonEmptyStr(list[13], maxLen))
+              && (n < 15 || isNonEmptyStr(list[14], maxLen))
+              && (n < 16 || isNonEmptyStr(list[15], maxLen))
+              && (n < 17 || (
+                isNonEmptyStr(list[16], maxLen)
+                && (n < 18 || isNonEmptyStr(list[17], maxLen))
+                && (n < 19 || isNonEmptyStr(list[18], maxLen))
+                && (n < 20 || isNonEmptyStr(list[19], maxLen))
+              ))
+            ))
+          ))
+        ))
+      );
+    }
+
+    function isValidStrList20(list, maxLen) {
       return list is list
         && list.size() <= 20
-        && (list.size() < 1 || isBoundedStr(list[0], minLen, maxLen))
-        && (list.size() < 2 || isBoundedStr(list[1], minLen, maxLen))
-        && (list.size() < 3 || isBoundedStr(list[2], minLen, maxLen))
-        && (list.size() < 4 || isBoundedStr(list[3], minLen, maxLen))
-        && (list.size() < 5 || isBoundedStr(list[4], minLen, maxLen))
-        && (list.size() < 6 || isBoundedStr(list[5], minLen, maxLen))
-        && (list.size() < 7 || isBoundedStr(list[6], minLen, maxLen))
-        && (list.size() < 8 || isBoundedStr(list[7], minLen, maxLen))
-        && (list.size() < 9 || isBoundedStr(list[8], minLen, maxLen))
-        && (list.size() < 10 || isBoundedStr(list[9], minLen, maxLen))
-        && (list.size() < 11 || isBoundedStr(list[10], minLen, maxLen))
-        && (list.size() < 12 || isBoundedStr(list[11], minLen, maxLen))
-        && (list.size() < 13 || isBoundedStr(list[12], minLen, maxLen))
-        && (list.size() < 14 || isBoundedStr(list[13], minLen, maxLen))
-        && (list.size() < 15 || isBoundedStr(list[14], minLen, maxLen))
-        && (list.size() < 16 || isBoundedStr(list[15], minLen, maxLen))
-        && (list.size() < 17 || isBoundedStr(list[16], minLen, maxLen))
-        && (list.size() < 18 || isBoundedStr(list[17], minLen, maxLen))
-        && (list.size() < 19 || isBoundedStr(list[18], minLen, maxLen))
-        && (list.size() < 20 || isBoundedStr(list[19], minLen, maxLen));
+        && isValidStrList20Core(list, list.size(), maxLen);
     }
 
     function hasValidUserDeviceFields(data) {
@@ -510,9 +621,10 @@ service cloud.firestore {
         && (!('activeDeviceUpdatedAt' in data) || data.activeDeviceUpdatedAt is timestamp);
     }
 
+    // All 6 required keys (uid, activeTripCode, displayName, tripIds, createdAt, updatedAt)
+    // are accessed directly in the flat && chain; hasOnly guards the 3 optional device fields.
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'activeTripCode', 'displayName', 'tripIds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'uid',
           'activeTripCode',
           'displayName',
@@ -523,10 +635,8 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
-        && data.uid is string
         && data.uid == userId
         && data.uid == request.auth.uid
-        && isValidId(data.uid)
         && (data.activeTripCode == '' || isValidTripCode(data.activeTripCode))
         && data.displayName is string
         && data.displayName.trim().size() >= 1
@@ -535,6 +645,30 @@ service cloud.firestore {
         && hasValidUserDeviceFields(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserUpdate(next, changed, userId) {
+      return isValidUserProfile(next, userId)
+        && next.updatedAt == request.time
+        && changed.hasOnly([
+          'activeTripCode',
+          'displayName',
+          'tripIds',
+          'activeDeviceId',
+          'activeDeviceLabel',
+          'activeDeviceUpdatedAt',
+          'updatedAt'
+        ])
+        && (
+          !changed.hasAny(['activeDeviceId', 'activeDeviceLabel', 'activeDeviceUpdatedAt'])
+          || !('activeDeviceUpdatedAt' in next)
+          || next.activeDeviceUpdatedAt == request.time
+        )
+        && (
+          !changed.hasAny(['activeDeviceId'])
+          || !('activeDeviceId' in next)
+          || ('activeDeviceUpdatedAt' in next && next.activeDeviceUpdatedAt == request.time)
+        );
     }
 
     function isValidTripMeta(data, tripId) {
@@ -939,64 +1073,19 @@ service cloud.firestore {
         );
     }
 
+    // All 22 required keys are accessed directly in the flat && chain below;
+    // data.size() == 22 enforces exact schema without hasAll/hasOnly list overhead.
     function isValidPlanCoreDoc(data) {
-      return data.keys().hasAll([
-          'id',
-          'schemaVersion',
-          'title',
-          'shortTitle',
-          'dateLabel',
-          'startDate',
-          'endDate',
-          'totalDays',
-          'defaultBudgetCap',
-          'defaultCashBuffer',
-          'weatherBackupNote',
-          'calendarName',
-          'calendarProdId',
-          'calendarUidPrefix',
-          'pace',
-          'vibes',
-          'mustDos',
-          'constraints',
-          'createdAt',
-          'updatedAt',
-          'updatedBy',
-          'updatedAtServer'
-        ])
-        && data.keys().hasOnly([
-          'id',
-          'schemaVersion',
-          'title',
-          'shortTitle',
-          'dateLabel',
-          'startDate',
-          'endDate',
-          'totalDays',
-          'defaultBudgetCap',
-          'defaultCashBuffer',
-          'weatherBackupNote',
-          'calendarName',
-          'calendarProdId',
-          'calendarUidPrefix',
-          'pace',
-          'vibes',
-          'mustDos',
-          'constraints',
-          'createdAt',
-          'updatedAt',
-          'updatedBy',
-          'updatedAtServer'
-        ])
+      return data.size() == 22
         && isValidId(data.id)
         && data.schemaVersion is int
         && data.schemaVersion == 3
         && isBoundedStr(data.title, 1, 100)
-        && isBoundedStr(data.shortTitle, 0, 60)
-        && isBoundedStr(data.dateLabel, 0, 80)
-        && isBoundedStr(data.startDate, 0, 16)
+        && isOptStr(data.shortTitle, 60)
+        && isOptStr(data.dateLabel, 80)
+        && isOptStr(data.startDate, 16)
         && data.startDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')
-        && isBoundedStr(data.endDate, 0, 16)
+        && isOptStr(data.endDate, 16)
         && data.endDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}|)$')
         && data.totalDays is int
         && data.totalDays >= 1
@@ -1004,17 +1093,17 @@ service cloud.firestore {
         && data.defaultBudgetCap is int
         && data.defaultBudgetCap >= 0
         && data.defaultBudgetCap <= 50000000
-        && isBoundedStr(data.defaultCashBuffer, 0, 16)
+        && isOptStr(data.defaultCashBuffer, 16)
         && data.defaultCashBuffer.matches('^[0-9]*$')
-        && isBoundedStr(data.weatherBackupNote, 0, 400)
-        && isBoundedStr(data.calendarName, 0, 120)
-        && isBoundedStr(data.calendarProdId, 0, 120)
-        && isBoundedStr(data.calendarUidPrefix, 0, 64)
+        && isOptStr(data.weatherBackupNote, 400)
+        && isOptStr(data.calendarName, 120)
+        && isOptStr(data.calendarProdId, 120)
+        && isOptStr(data.calendarUidPrefix, 64)
         && data.pace is string
         && data.pace in ['relaxed', 'balanced', 'packed']
         && isValidStrList10(data.vibes, 1, 28)
-        && isBoundedStr(data.mustDos, 0, 1200)
-        && isBoundedStr(data.constraints, 0, 800)
+        && isOptStr(data.mustDos, 1200)
+        && isOptStr(data.constraints, 800)
         && isValidEpochMs(data.createdAt)
         && isValidEpochMs(data.updatedAt)
         && data.updatedAt >= data.createdAt
@@ -1085,49 +1174,10 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    // All 19 required keys are accessed directly in the flat && chain below;
+    // data.size() == 19 enforces exact schema without hasAll/hasOnly list overhead.
     function isValidPlanStopDoc(data, stopId) {
-      return data.keys().hasAll([
-          'id',
-          'day',
-          'sortOrder',
-          'slot',
-          'time',
-          'title',
-          'desc',
-          'highlights',
-          'tags',
-          'mapLabels',
-          'mapQueries',
-          'est',
-          'estNote',
-          'transitAfter',
-          'bookingId',
-          'legId',
-          'isCustom',
-          'updatedBy',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id',
-          'day',
-          'sortOrder',
-          'slot',
-          'time',
-          'title',
-          'desc',
-          'highlights',
-          'tags',
-          'mapLabels',
-          'mapQueries',
-          'est',
-          'estNote',
-          'transitAfter',
-          'bookingId',
-          'legId',
-          'isCustom',
-          'updatedBy',
-          'updatedAt'
-        ])
+      return data.size() == 19
         && data.id == stopId
         && isValidId(data.id)
         && data.day is int
@@ -1138,21 +1188,21 @@ service cloud.firestore {
         && data.sortOrder <= 100
         && data.slot is string
         && data.slot in ['Morning', 'Afternoon', 'Evening', 'Night']
-        && isBoundedStr(data.time, 0, 36)
+        && isOptStr(data.time, 36)
         && isBoundedStr(data.title, 1, 140)
-        && isBoundedStr(data.desc, 0, 360)
+        && isOptStr(data.desc, 360)
         && isValidStrList6(data.highlights, 1, 140)
         && isValidStrList4(data.tags, 1, 28)
-        && isValidStrList4(data.mapLabels, 0, 40)
-        && isValidStrList4(data.mapQueries, 0, 200)
+        && isValidOptStrList4(data.mapLabels, 40)
+        && isValidOptStrList4(data.mapQueries, 200)
         && data.mapLabels.size() == data.mapQueries.size()
         && data.est is int
         && data.est >= 0
         && data.est <= 50000000
-        && isBoundedStr(data.estNote, 0, 160)
-        && isBoundedStr(data.transitAfter, 0, 140)
-        && isBoundedStr(data.bookingId, 0, 40)
-        && isBoundedStr(data.legId, 0, 40)
+        && isOptStr(data.estNote, 160)
+        && isOptStr(data.transitAfter, 140)
+        && isOptStr(data.bookingId, 40)
+        && isOptStr(data.legId, 40)
         && data.isCustom is bool
         && data.updatedBy == request.auth.uid
         && data.updatedAt == request.time;
@@ -1178,41 +1228,10 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    // All 15 required keys are accessed directly in the flat && chain below;
+    // data.size() == 15 enforces exact schema without hasAll/hasOnly list overhead.
     function isValidCustomStopDoc(data, stopId) {
-      return data.keys().hasAll([
-          'id',
-          'day',
-          'slot',
-          'time',
-          'title',
-          'desc',
-          'highlights',
-          'tags',
-          'mapQuery',
-          'est',
-          'estNote',
-          'transitAfter',
-          'legId',
-          'updatedBy',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id',
-          'day',
-          'slot',
-          'time',
-          'title',
-          'desc',
-          'highlights',
-          'tags',
-          'mapQuery',
-          'est',
-          'estNote',
-          'transitAfter',
-          'legId',
-          'updatedBy',
-          'updatedAt'
-        ])
+      return data.size() == 15
         && data.id == stopId
         && isValidId(data.id)
         && data.day is int
@@ -1220,18 +1239,18 @@ service cloud.firestore {
         && data.day <= 60
         && data.slot is string
         && data.slot in ['Morning', 'Afternoon', 'Evening', 'Night']
-        && isBoundedStr(data.time, 0, 36)
+        && isOptStr(data.time, 36)
         && isBoundedStr(data.title, 1, 140)
-        && isBoundedStr(data.desc, 0, 360)
+        && isOptStr(data.desc, 360)
         && isValidStrList6(data.highlights, 1, 140)
         && isValidStrList4(data.tags, 1, 28)
-        && isBoundedStr(data.mapQuery, 0, 200)
+        && isOptStr(data.mapQuery, 200)
         && data.est is int
         && data.est >= 0
         && data.est <= 50000000
-        && isBoundedStr(data.estNote, 0, 160)
-        && isBoundedStr(data.transitAfter, 0, 140)
-        && isBoundedStr(data.legId, 0, 40)
+        && isOptStr(data.estNote, 160)
+        && isOptStr(data.transitAfter, 140)
+        && isOptStr(data.legId, 40)
         && data.updatedBy == request.auth.uid
         && data.updatedAt == request.time;
     }
@@ -1482,44 +1501,12 @@ service cloud.firestore {
         && data.serverUpdatedAt is timestamp;
     }
 
-    function isValidChangeRequestDoc(data, reqId) {
+    // All 16 required keys are accessed directly across isValidChangeRequestCommon
+    // + either isValidChangeRequestDoc (update) or isValidChangeRequestCreate (create);
+    // data.size() == 16 enforces exact schema without hasAll/hasOnly list overhead.
+    function isValidChangeRequestCommon(data, reqId) {
       return isValidChangeRequestId(reqId)
-        && data.keys().hasAll([
-          'id',
-          'kind',
-          'targetCollection',
-          'targetDocId',
-          'summary',
-          'baseJson',
-          'currentJson',
-          'proposedJson',
-          'conflictFields',
-          'status',
-          'proposedByUid',
-          'proposedByName',
-          'resolvedByUid',
-          'resolutionNote',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id',
-          'kind',
-          'targetCollection',
-          'targetDocId',
-          'summary',
-          'baseJson',
-          'currentJson',
-          'proposedJson',
-          'conflictFields',
-          'status',
-          'proposedByUid',
-          'proposedByName',
-          'resolvedByUid',
-          'resolutionNote',
-          'createdAt',
-          'updatedAt'
-        ])
+        && data.size() == 16
         && data.id == reqId
         && data.kind is string
         && data.kind in [
@@ -1546,31 +1533,49 @@ service cloud.firestore {
         ]
         && isValidId(data.targetDocId)
         && isBoundedStr(data.summary, 1, 160)
-        && isBoundedStr(data.baseJson, 0, 8000)
+        && isOptStr(data.baseJson, 8000)
         && data.baseJson.matches('^([{].*[}]|)$')
-        && isBoundedStr(data.currentJson, 0, 8000)
+        && isOptStr(data.currentJson, 8000)
         && data.currentJson.matches('^([{].*[}]|)$')
-        && isBoundedStr(data.proposedJson, 0, 8000)
+        && isOptStr(data.proposedJson, 8000)
         && data.proposedJson.matches('^([{].*[}]|)$')
-        && isValidStrList20(data.conflictFields, 1, 40)
+        && isValidStrList20(data.conflictFields, 40)
+        && isValidId(data.proposedByUid)
+        && isBoundedStr(data.proposedByName, 1, 80);
+    }
+
+    function isValidChangeRequestDoc(data, reqId) {
+      return isValidChangeRequestCommon(data, reqId)
         && data.status is string
         && data.status in ['pending', 'accepted', 'rejected', 'kept_both']
-        && isValidId(data.proposedByUid)
-        && isBoundedStr(data.proposedByName, 1, 80)
         && (data.resolvedByUid == '' || isValidId(data.resolvedByUid))
-        && isBoundedStr(data.resolutionNote, 0, 240)
+        && isOptStr(data.resolutionNote, 240)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidChangeRequestCreate(data, reqId) {
-      return isValidChangeRequestDoc(data, reqId)
+      return isValidChangeRequestCommon(data, reqId)
         && data.status == 'pending'
         && data.proposedByUid == request.auth.uid
         && data.resolvedByUid == ''
         && data.resolutionNote == ''
         && data.createdAt == request.time
         && data.updatedAt == request.time;
+    }
+
+    // Lean update validator: affectedKeys().hasOnly(...) mathematically locks all 12 immutable fields
+    // (including up to 20 conflictFields) without re-evaluating them and hitting the 1,000-expr CEL cap.
+    function isValidChangeRequestResolve(next, prev, reqId, uid) {
+      return isValidChangeRequestId(reqId)
+        && prev.status == 'pending'
+        && next.size() == 16
+        && next.status in ['accepted', 'rejected', 'kept_both']
+        && next.diff(prev).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolutionNote', 'updatedAt'])
+        && next.resolvedByUid == uid
+        && next.resolutionNote is string
+        && next.resolutionNote.size() <= 240
+        && next.updatedAt == request.time;
     }
 
     function isValidActivityEventDoc(data, eventId) {
@@ -1626,27 +1631,10 @@ service cloud.firestore {
       allow update: if isVerifiedGoogleUser()
         && isValidId(userId)
         && request.auth.uid == userId
-        && isValidUserProfile(incoming(), userId)
-        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'activeTripCode',
-          'displayName',
-          'tripIds',
-          'activeDeviceId',
-          'activeDeviceLabel',
-          'activeDeviceUpdatedAt',
-          'updatedAt'
-        ])
-        && (
-          !incoming().diff(existing()).affectedKeys().hasAny(['activeDeviceId', 'activeDeviceLabel', 'activeDeviceUpdatedAt'])
-          || !('activeDeviceUpdatedAt' in incoming())
-          || incoming().activeDeviceUpdatedAt == request.time
-        )
-        && (
-          !incoming().diff(existing()).affectedKeys().hasAny(['activeDeviceId'])
-          || !('activeDeviceId' in incoming())
-          || ('activeDeviceUpdatedAt' in incoming() && incoming().activeDeviceUpdatedAt == request.time)
+        && isValidUserUpdate(
+          incoming(),
+          incoming().diff(existing()).affectedKeys(),
+          userId
         );
 
       allow delete: if isVerifiedGoogleUser()
@@ -1833,9 +1821,11 @@ service cloud.firestore {
         allow get: if isTripMember(tripId) && docId in ['plan', 'progress'];
         allow list: if false;
 
-        allow create: if (isTripOwner(tripId) || isCreatorInitTrip(tripId))
+        // Combined isTripOwner(tripId) || isCreatorInitTrip(tripId) helper evaluates
+        // isVerifiedGoogleUser(), isValidTripCode(), and deletedTrips tombstone once.
+        allow create: if canOwnerOrCreatorInitTrip(tripId)
           && (
-            (docId == 'plan' && isValidPlanCoreDoc(incoming()))
+            (docId == 'plan' && isValidPlanCoreDoc(incoming()) && incoming().updatedAt <= request.time.toMillis() + 86400000)
             || (docId == 'progress' && isValidProgressCoreDoc(incoming()))
           );
 
@@ -1869,7 +1859,7 @@ service cloud.firestore {
       // Subcollection: Flat plan entries (owner-managed; non-owners submit /changeRequests)
       match /planEntries/{entryId} {
         allow get, list: if isTripMember(tripId);
-        allow create: if (isTripOwner(tripId) || isCreatorInitTrip(tripId))
+        allow create: if canOwnerOrCreatorInitTrip(tripId)
           && isValidPlanEntryDoc(incoming(), entryId);
         allow update: if isTripOwner(tripId)
           && isValidPlanEntryDoc(incoming(), entryId)
@@ -1880,7 +1870,7 @@ service cloud.firestore {
       // Subcollection: Flat itinerary stops (owner-managed; non-owners submit /changeRequests)
       match /planStops/{stopId} {
         allow get, list: if isTripMember(tripId);
-        allow create: if (isTripOwner(tripId) || isCreatorInitTrip(tripId))
+        allow create: if canOwnerOrCreatorInitTrip(tripId)
           && isValidPlanStopDoc(incoming(), stopId);
         allow update: if isTripOwner(tripId)
           && isValidPlanStopDoc(incoming(), stopId);
@@ -1895,28 +1885,7 @@ service cloud.firestore {
           && isValidChangeRequestCreate(incoming(), reqId);
 
         allow update: if isTripOwner(tripId)
-          && isValidChangeRequestDoc(incoming(), reqId)
-          && existing().status == 'pending'
-          && incoming().status in ['accepted', 'rejected', 'kept_both']
-          && areImmutableFieldsUnchanged([
-            'id',
-            'kind',
-            'targetCollection',
-            'targetDocId',
-            'summary',
-            'baseJson',
-            'currentJson',
-            'proposedJson',
-            'conflictFields',
-            'proposedByUid',
-            'proposedByName',
-            'createdAt'
-          ])
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolutionNote', 'updatedAt'])
-          && incoming().resolvedByUid == request.auth.uid
-          && incoming().resolutionNote is string
-          && incoming().resolutionNote.size() <= 240
-          && incoming().updatedAt == request.time;
+          && isValidChangeRequestResolve(incoming(), existing(), reqId, request.auth.uid);
 
         allow delete: if isTripOwner(tripId)
           || (

@@ -984,7 +984,7 @@ export class GroupCloudSync {
     this.resetSubcollectionCaches();
     this.emit(
       'idle',
-      this.user ? 'Local trip (not synced live yet). Tap Share Active Trip Live to sync.' : 'Signed out.'
+      this.user ? 'Not synced to the cloud yet. Tap Sync Trip Live to enable live sync.' : 'Signed out.'
     );
   }
 
@@ -1259,7 +1259,7 @@ export class GroupCloudSync {
     const legsSummary = plan.legs.map((l) => l.name).join(' → ').slice(0, 160);
     const myColor = TRAVELER_COLORS[0];
 
-    this.emit('saving', 'Creating private Group Trip Space…');
+    this.emit('saving', 'Syncing trip to cloud…');
 
     try {
       const splitPlan = splitPlanForSubcollections(plan);
