@@ -31,10 +31,6 @@ export function parseActualValue(raw: unknown): number | null {
   return Math.round(val);
 }
 
-export function mapsUrl(query: string): string {
-  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(query);
-}
-
 export function formatCapBadge(cap: number): string {
   if (cap >= 100000) {
     const lakhs = cap / 100000;

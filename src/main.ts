@@ -36,16 +36,10 @@ import {
 } from './shared/tripSchedule.ts';
 import { StopEditorViewController, type StopEditorSavePayload } from './ui/stopEditorView.ts';
 import {
-  CURRENCY_SYMBOL,
-  TRAVELER_COLORS,
-  addDaysIso,
-  createTraveler,
   formatShortDate,
   isValidIsoDate,
   makeSafeId,
   pruneUnreferencedGuestTravelers,
-  sanitizeTripDefinition,
-  type BookingItem,
   type ExpenseEntry,
   type SettlementEntry,
   type SplitMode,

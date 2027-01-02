@@ -1,7 +1,4 @@
 export const CURRENCY_SYMBOL = '₹';
-export const CURRENCY_CODE = 'INR';
-export const CURRENCY_LOCALE = 'en-IN';
-export const MAX_COLLABORATORS = 12;
 export const MAX_TRAVELERS = 20;
 export const MAX_TRIP_DAYS = 60;
 export const DEFAULT_BUDGET_CAP = 50000;
@@ -563,11 +560,11 @@ const VALID_BOOKING_TYPES = new Set<BookingType>([
 const VALID_SLOTS = new Set<StopSlot>(['Morning', 'Afternoon', 'Evening', 'Night']);
 const VALID_SPLIT_MODES = new Set<SplitMode>(['equal', 'selected', 'exact', 'shares']);
 
-function clampStr(v: unknown, maxLen: number): string {
+export function clampStr(v: unknown, maxLen: number): string {
   return String(v == null ? '' : v).trim().slice(0, maxLen);
 }
 
-function clampInt(v: unknown, min: number, max: number, fallback = min): number {
+export function clampInt(v: unknown, min: number, max: number, fallback = min): number {
   const n = Math.round(Number(v));
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));

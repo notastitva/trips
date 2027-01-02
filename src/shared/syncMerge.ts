@@ -362,7 +362,7 @@ export function buildChangeRequestId(opId: string): string {
   return `cr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function toMs(val: unknown): number {
+export function toMs(val: unknown): number {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
   if (val && typeof val === 'object') {
     const obj = val as { toMillis?: () => number; seconds?: number };

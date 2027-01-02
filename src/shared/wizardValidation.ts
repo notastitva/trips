@@ -3,7 +3,6 @@ import {
   MAX_TRIP_DAYS,
   diffDaysIso,
   isValidIsoDate,
-  type BookingItem,
   type BookingType,
   type TripDefinition,
   type TripWizardDraft,
@@ -423,23 +422,6 @@ export function validateStep5Create(
   }
 
   return { valid: blockers.length === 0, blockers, fieldErrors };
-}
-
-/**
- * Returns validation result for a specific wizard step (1..5).
- */
-export function validateWizardStep(
-  step: WizardStep,
-  draft: TripWizardDraft,
-  user: WizardAuthUser | null | undefined,
-  inferred: InferredPlanSummary,
-  preview: TripDefinition | null = null
-): StepValidationResult {
-  if (step === 1) return validateStep1Auth(user);
-  if (step === 2) return validateStep2Bookings(draft, inferred);
-  if (step === 3) return validateStep3BudgetGroup(draft, inferred);
-  if (step === 4) return validateStep4Preferences(draft);
-  return validateStep5Create(draft, user, inferred, preview);
 }
 
 /**

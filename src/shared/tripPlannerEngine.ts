@@ -523,7 +523,7 @@ export function generateMilestonesForDraft(startDate: string, endDate: string, l
 
 function buildStopsForDayOffline(
   dayNum: number,
-  isoDate: string,
+  _isoDate: string,
   leg: TripLeg,
   dayBookings: BookingItem[],
   dayStays: StayItem[],

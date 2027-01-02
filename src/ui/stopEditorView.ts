@@ -76,7 +76,6 @@ export class StopEditorViewController {
   // Online-only Mappls Autosuggest availability + ephemeral search state
   private placesConfigured: boolean | null = null;
   private placesCheckPromise: Promise<boolean> | null = null;
-  private searchQuery = '';
   private searchSuggestions: PlaceSuggestion[] = [];
   private searchStatus = '';
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -168,7 +167,6 @@ export class StopEditorViewController {
   private resetSearchState(): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);
     this.searchAbort?.abort();
-    this.searchQuery = '';
     this.searchSuggestions = [];
     this.searchStatus = '';
   }
@@ -425,7 +423,6 @@ export class StopEditorViewController {
   }
 
   private scheduleAutocomplete(raw: string): void {
-    this.searchQuery = raw;
     if (this.searchTimer) clearTimeout(this.searchTimer);
     this.searchAbort?.abort();
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
@@ -521,7 +518,6 @@ export class StopEditorViewController {
     this.syncFields();
     this.title = suggestion.title;
     this.mapQuery = suggestion.mapQuery || suggestion.title;
-    this.searchQuery = this.title;
     this.searchSuggestions = [];
     this.searchStatus = 'Location filled — set timings below if needed.';
 

@@ -1,3 +1,6 @@
+import { pad2 } from '../core/calendar.ts';
+import { addDaysIso } from './tripModel.ts';
+
 export type TripScheduleBucket = 'ongoing' | 'upcoming' | 'past' | 'unscheduled';
 
 export type TripArtVariant = 'mountains' | 'coast' | 'heritage' | 'city';
@@ -46,10 +49,6 @@ const MONTH_MAP: Record<string, number> = {
   december: 12,
 };
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
 function toIsoDate(year: number, month: number, day: number): string {
   if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return '';
   if (month < 1 || month > 12 || day < 1 || day > 31) return '';
@@ -68,13 +67,6 @@ function isoToEpochDay(iso: string): number {
   if (!ISO_DATE_RE.test(iso)) return Number.NaN;
   const [y, m, d] = iso.split('-').map(Number);
   return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
-}
-
-function addDaysIso(iso: string, days: number): string {
-  const epochDay = isoToEpochDay(iso);
-  if (!Number.isFinite(epochDay)) return '';
-  const dt = new Date((epochDay + days) * 86_400_000);
-  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
 }
 
 export function getLocalTodayIso(now: Date = new Date()): string {

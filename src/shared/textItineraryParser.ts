@@ -1,7 +1,5 @@
 import {
-  TRAVELER_COLORS,
   addDaysIso,
-  createTraveler,
   isValidIsoDate,
   makeSafeId,
   todayIsoDate,

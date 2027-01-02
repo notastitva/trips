@@ -1,4 +1,5 @@
 import { TRIP_CODE_RE, normalizeTripCode } from './stateSchema.ts';
+import { toMs } from './syncMerge.ts';
 
 export type InviteKind = 'email';
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
@@ -7,7 +8,6 @@ export const INVITE_ID_RE = /^e_[a-f0-9]{64}$/;
 export const INVITE_TOKEN_RE = /^[a-f0-9]{64}$/;
 export const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}$/;
 export const INVITE_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-export const INVITE_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const MAX_PENDING_INVITES = 30;
 export const MAX_GROUP_MEMBERS = 12;
 export const SUGGESTED_EMAILS_KEY_PREFIX = 'tpg_suggested_emails_v1_';
@@ -173,16 +173,6 @@ export function sanitizeInviteLabel(raw: string): string {
     .trim()
     .replace(/\s+/g, ' ')
     .slice(0, 40);
-}
-
-function toMs(val: unknown): number {
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (val && typeof val === 'object') {
-    const obj = val as { toMillis?: () => number; seconds?: number };
-    if (typeof obj.toMillis === 'function') return obj.toMillis();
-    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
-  }
-  return 0;
 }
 
 export function sanitizeInviteDoc(id: string, raw: unknown): TripInviteRecord | null {

@@ -9,16 +9,6 @@ export interface VaultDocument {
   addedAt: number;
 }
 
-export interface VaultSummary {
-  id: string;
-  tripId?: string;
-  name: string;
-  category: VaultDocument['category'];
-  mimeType: string;
-  sizeBytes: number;
-  addedAt: number;
-}
-
 const DB_NAME = 'trip_pocket_guide_vault_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'documents';

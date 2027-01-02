@@ -82,11 +82,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  /* Network-first for bundled JS/CSS assets so production deploys never serve stale bundles */
-  const isCodeAsset =
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.css');
+  /* Cache-first for Vite content-hashed /assets/* bundles (immutable by filename;
+     CACHE_NAME rotates automatically via generate-sw-precache.mjs). */
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  /* Network-first for non-hashed JS/CSS assets so updates apply immediately */
+  const isCodeAsset = url.pathname.endsWith('.js') || url.pathname.endsWith('.css');
   if (isCodeAsset) {
     event.respondWith(
       fetch(req)

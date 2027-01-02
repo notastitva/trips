@@ -1,4 +1,5 @@
 import type { TripDefinition, TripProgress } from './tripModel.ts';
+import { toMs } from './syncMerge.ts';
 
 export type ActivityCategory = 'people' | 'expenses' | 'plan' | 'conflicts' | 'sync';
 
@@ -56,16 +57,6 @@ export function makeActivityEventId(): string {
     rand = Math.random().toString(16).slice(2, 14);
   }
   return `act_${Date.now().toString(36)}_${rand}`;
-}
-
-function toMs(val: unknown): number {
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (val && typeof val === 'object') {
-    const obj = val as { toMillis?: () => number; seconds?: number };
-    if (typeof obj.toMillis === 'function') return obj.toMillis();
-    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
-  }
-  return 0;
 }
 
 export function sanitizeActivityEventDoc(id: string, raw: unknown): ActivityEvent | null {

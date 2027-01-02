@@ -196,10 +196,6 @@ export function recordClientError(
   return entry;
 }
 
-export function getDiagnosticEntries(): TelemetryEntry[] {
-  return ring.list();
-}
-
 export function installGlobalErrorHandlers(): void {
   if (globalsInstalled || typeof window === 'undefined') return;
   globalsInstalled = true;

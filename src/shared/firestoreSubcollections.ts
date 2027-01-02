@@ -1,6 +1,8 @@
 import {
   DEFAULT_BUDGET_CAP,
   MAX_TRIP_DAYS,
+  clampInt,
+  clampStr,
   sanitizeTripDefinition,
   type BookingItem,
   type ExperienceFilter,
@@ -47,16 +49,6 @@ export function toSafeDocId(prefix: string, raw: string): string {
     .slice(0, 100);
   const candidate = body ? `${cleanPrefix}_${body}` : `${cleanPrefix}_x`;
   return candidate.slice(0, 128);
-}
-
-function clampStr(v: unknown, max: number): string {
-  return String(v == null ? '' : v).trim().slice(0, max);
-}
-
-function clampInt(v: unknown, min: number, max: number, fallback: number): number {
-  const n = Math.round(Number(v));
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
 }
 
 function clampStrList(raw: unknown, maxItems: number, maxLen: number): string[] {
