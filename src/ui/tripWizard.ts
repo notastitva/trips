@@ -216,6 +216,7 @@ export class TripWizardController {
   private opts: WizardControllerOptions;
   private modal: HTMLElement | null;
   private bodyEl: HTMLElement | null;
+  private footerEl: HTMLElement | null;
   private draft: TripWizardDraft;
   private adaptSource: TripDefinition | null = null;
   private entryMode: EntryMode = 'quick';
@@ -245,6 +246,7 @@ export class TripWizardController {
     this.opts = opts;
     this.modal = document.getElementById('trip-wizard-modal');
     this.bodyEl = document.getElementById('trip-wizard-body');
+    this.footerEl = document.getElementById('trip-wizard-footer');
     const saved = loadWizardDraft(opts.storage);
     this.draft = saved || createEmptyDraft(opts.getCurrentUser());
     this.wireEvents();
@@ -1732,6 +1734,7 @@ export class TripWizardController {
     const user = this.opts.getCurrentUser();
     if (!validateStep1Auth(user).valid) {
       this.bodyEl.innerHTML = this.renderAuthGate();
+      if (this.footerEl) this.footerEl.innerHTML = '';
       return;
     }
 
@@ -1760,8 +1763,8 @@ export class TripWizardController {
           errBanner +
           this.renderAdaptTabs(diff) +
           tabBody +
-        '</div>' +
-        this.renderFooter(diff);
+        '</div>';
+      if (this.footerEl) this.footerEl.innerHTML = this.renderFooter(diff);
       this.bodyEl.scrollTop = prevScroll;
       return;
     }
@@ -1795,8 +1798,8 @@ export class TripWizardController {
         modeTabs +
         coreCard +
         this.renderOptionalPills() +
-      '</div>' +
-      this.renderFooter(null);
+      '</div>';
+    if (this.footerEl) this.footerEl.innerHTML = this.renderFooter(null);
     this.bodyEl.scrollTop = prevScroll;
   }
 

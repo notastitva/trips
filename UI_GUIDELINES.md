@@ -25,6 +25,8 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 | `.btn-ghost` | Transparent fill, `var(--md-state-hover)` hover fill, `var(--muted)` / `var(--ink)` text | Low-emphasis controls (`Edit`, `Undo`, `Close`, `Copy Code`, `Cancel` in dense rows). |
 | `.btn-danger` / `.btn-danger-outline` | Solid `var(--danger)` fill (`var(--md-on-danger)` text) or danger text + soft border (`var(--md-error-container)` hover) | Destructive actions only. Use `.is-busy` + disabled state during async deletion. |
 
+- **Uniform Back Button:** Every full-screen or top-level sub-view (such as **New Trip**, **Edit Trip**, and **Group, Roles & Sync** when opened from Home) uses a **left-aligned** `.btn.btn-icon.btn-ghost` button with the same `20×20` left-arrow SVG (`stroke-width="2.2"`, `aria-label`, `title="Back"`). Never use a right-aligned text-only `Back` button.
+
 ---
 
 ## 3. Checkbox & Progress Controls
@@ -49,8 +51,26 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 
 ---
 
-## 5. Theme Token Hygiene
+## 5. Spacing, Padding & Separation Scale (`4px` base grid)
 
-- Always use defined CSS custom properties from `:root` / `html[data-theme="dark"]` (`--ink`, `--surface`, `--surface-soft`, `--surface-warm`, `--md-surface-container-*`, `--md-primary-container`, `--md-on-primary-container`, `--md-error-container`, `--md-on-error-container`, `--muted`, `--subtle`, `--border`, `--border-strong`, `--teal`, `--teal-dark`, `--on-teal`, `--amber`, `--danger`, `--focus-ring`, `--md-spring-spatial-fast`, `--md-spring-spatial-default`, `--md-spring-effects`).
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--space-1` | `4px` | Icon-to-label nudge, tight inline badge gaps |
+| `--space-2` | `8px` | Sibling buttons, input + submit button gap, chip row gap |
+| `--space-3` | `12px` | Form label/helper-to-field spacing, stacked list rows |
+| `--space-4` | `16px` | Between cards, section top padding below a divider, compact card padding |
+| `--space-5` | `20px` | Margin above a separated card footer or destructive action row |
+| `--space-6` | `24px` | Desktop section breathing room and hero padding |
+
+- **One primary intent per card:** Don't bury an unrelated action (such as **Join Another Trip**) inside the active trip's member card as a collapsed row. Give it its own highlighted tonal card when it's a core flow.
+- **Separate destructive actions:** Actions like `Delete Space`, `Leave Trip`, or `Remove` must never sit flush beneath an input or unrelated control. Always place them in a footer row with `margin-top: var(--space-5)`, `padding-top: var(--space-4)`, and `border-top: 1px solid var(--border)`.
+- **No orphan borders:** Hide container wrappers (like `#cloud-space-actions`) whenever their action button is hidden.
+
+---
+
+## 6. Theme Token Hygiene
+
+- Always use defined CSS custom properties from `:root` / `html[data-theme="dark"]` (`--ink`, `--surface`, `--surface-soft`, `--surface-warm`, `--md-surface-container-*`, `--md-primary-container`, `--md-on-primary-container`, `--md-error-container`, `--md-on-error-container`, `--muted`, `--subtle`, `--border`, `--border-strong`, `--teal`, `--teal-dark`, `--on-teal`, `--amber`, `--danger`, `--focus-ring`, `--space-1`…`--space-6`, `--md-spring-spatial-fast`, `--md-spring-spatial-default`, `--md-spring-effects`).
 - Never use undefined aliases like `var(--text)` or `var(--card)`, and never hardcode `#0d9488` for brand accents.
+
 

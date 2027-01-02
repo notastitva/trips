@@ -204,6 +204,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let groupSubTab: 'members' | 'conflicts' | 'history' | 'offline' = 'members';
   let historyFilter: 'all' | ActivityCategory = 'all';
   let groupPanelOpenWithoutTrip = false;
+  let pendingAutoOpenTripOnLoad = false;
   let pendingOfflineImportBundle: OfflineUpdateBundle | null = null;
   let cloudTripSummaries: CloudTripSummary[] = [];
   let cloudTripSummariesUid = '';
@@ -234,6 +235,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     pendingTransferOwnerUid = '';
     pendingOfflineImportBundle = null;
     groupPanelOpenWithoutTrip = false;
+    pendingAutoOpenTripOnLoad = false;
     bookingsSubTab = 'passes';
     budgetSubTab = 'expenses';
     expenseListFilter = 'all';
@@ -2671,13 +2673,23 @@ import { TripWizardController } from './ui/tripWizard.ts';
           applyRemotePlan: (plan, code) => {
             const uid = latestCloudStatus?.signedIn && latestCloudStatus?.isGoogleVerified ? latestCloudStatus.uid : '';
             if (!uid) return;
+            const shouldAutoOpen = pendingAutoOpenTripOnLoad;
+            pendingAutoOpenTripOnLoad = false;
             activeTrip = plan;
             unlockedForUid = uid;
             saveTripPlan(storage, plan, code, uid);
             setActiveTripId(storage, plan.id);
             progress = loadTripProgress(storage, plan);
+            if (shouldAutoOpen) {
+              groupPanelOpenWithoutTrip = false;
+              progress.activeTab = 'itinerary';
+              saveTripProgress(storage, plan.id, progress);
+            }
             hubIndex = loadHubIndex(storage);
             renderAll();
+            if (shouldAutoOpen) {
+              showToast(`Opened ${plan.title}.`);
+            }
             void fetchAllLegWeather();
           },
           applyRemoteProgress: (remoteProg) => {
@@ -2815,6 +2827,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
       tripDetailsDisclosure.open = true;
     }
     const leaveBtn = document.getElementById('btn-cloud-leave-space');
+    const spaceActionsWrap = document.getElementById('cloud-space-actions');
+    const spaceMetaEl = document.getElementById('cloud-space-meta');
+    const joinCard = document.getElementById('cloud-join-card');
     const invitesSection = document.getElementById('cloud-invites-section');
     const invitesList = document.getElementById('cloud-invites-list');
 
@@ -2910,6 +2925,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     updateBudgetSyncPill(status);
     if (signedOutPane) signedOutPane.classList.toggle('is-hidden', Boolean(status?.signedIn));
     if (signedInPane) signedInPane.classList.toggle('is-hidden', !status?.signedIn);
+    if (joinCard) joinCard.classList.toggle('is-hidden', !status?.signedIn);
 
     const incomingSection = document.getElementById('cloud-incoming-invites-section');
     const incomingList = document.getElementById('cloud-incoming-invites-list');
@@ -2989,6 +3005,14 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (publishBtn) {
       publishBtn.classList.toggle('is-hidden', Boolean(!activeTrip || status?.tripCode));
       publishBtn.disabled = navigator.onLine === false || status?.syncState === 'connecting' || status?.syncState === 'saving';
+    }
+    if (spaceActionsWrap) spaceActionsWrap.classList.toggle('is-hidden', !status?.tripCode);
+    if (spaceMetaEl) {
+      spaceMetaEl.textContent = status?.isOwner
+        ? (status.memberCount || 0) <= 1
+          ? 'Only you are in this space'
+          : 'Shared trip sync'
+        : 'Shared trip membership';
     }
     if (leaveBtn) {
       leaveBtn.classList.toggle('is-hidden', !status?.tripCode);
@@ -4486,6 +4510,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (action === 'open-cloud-trip') {
       const code = btn.getAttribute('data-code') || '';
       if (!code) return;
+      pendingAutoOpenTripOnLoad = true;
       closeManagedModal(document.getElementById('trip-switcher-modal'));
       void ensureCloudSync().then((s) => s?.switchToTripSpace(code));
       showToast(`Opening synced trip ${code}…`);
@@ -4495,6 +4520,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
       const code = btn.getAttribute('data-code') || '';
       const inviteId = btn.getAttribute('data-invite-id') || undefined;
       if (!code) return;
+      pendingAutoOpenTripOnLoad = true;
       (btn as HTMLButtonElement).disabled = true;
       void ensureCloudSync()
         .then((s) => s?.acceptInboxInvite(code, inviteId))
@@ -4503,7 +4529,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
             closeManagedModal(document.getElementById('trip-switcher-modal'));
             showToast(`Joined trip ${code}!`);
           } else if (res?.error) {
+            pendingAutoOpenTripOnLoad = false;
             showToast(res.error);
+          } else if (!res?.ok) {
+            pendingAutoOpenTripOnLoad = false;
           }
         })
         .finally(() => {
@@ -5209,7 +5238,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
         inp?.focus();
         return;
       }
-      if (submitBtn) submitBtn.disabled = true;
+      const prevBtnHtml = submitBtn?.innerHTML || 'Join';
+      pendingAutoOpenTripOnLoad = true;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('is-busy');
+        submitBtn.innerHTML = '<progress class="m3-spinner" aria-hidden="true"></progress><span>Joining…</span>';
+      }
       void ensureCloudSync()
         .then((s) => {
           if (!s) return { ok: false, error: cloudLoadErrorMsg || 'Cloud sync unavailable right now.' };
@@ -5219,13 +5254,24 @@ import { TripWizardController } from './ui/tripWizard.ts';
           if (res.ok) {
             if (inp) inp.value = '';
             setErr('');
+            showToast('Joined trip — opening space…');
           } else {
+            pendingAutoOpenTripOnLoad = false;
             setErr(res.error || 'Could not join that trip.');
             inp?.focus();
           }
         })
+        .catch(() => {
+          pendingAutoOpenTripOnLoad = false;
+          setErr('Could not join that trip.');
+          inp?.focus();
+        })
         .finally(() => {
-          if (submitBtn) submitBtn.disabled = false;
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.classList.remove('is-busy');
+            submitBtn.innerHTML = prevBtnHtml;
+          }
         });
       return;
     }

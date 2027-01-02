@@ -877,12 +877,17 @@
       <!-- ==================== TAB 4: GROUP (MEMBERS, ROLES, CONFLICTS, OFFLINE) ==================== -->
       <section id="panel-group" class="tab-panel no-print" role="tabpanel" aria-labelledby="tab-btn-group">
         <div class="group-tab-header">
-          <div>
+          <button type="button" class="btn btn-icon btn-ghost is-hidden" id="btn-group-back-welcome" data-app-action="close-sync-sheet" aria-label="Back to home" title="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="group-tab-header-copy">
             <h2 class="section-heading m-0">Group, Roles &amp; Sync</h2>
             <p class="section-sub m-0">Manage verified Google members, ownership, conflicts, history, and offline update sharing.</p>
             <div class="group-trip-context is-hidden" id="group-active-trip-context"></div>
           </div>
-          <button type="button" class="btn btn-sm btn-ghost is-hidden" id="btn-group-back-welcome" data-app-action="close-sync-sheet">Back</button>
         </div>
 
         <div class="group-subtabs" role="tablist" aria-label="Group sections">
@@ -950,20 +955,22 @@
 
               <div id="cloud-members-list" class="member-list mt-sm"></div>
 
-              <details class="group-disclosure">
-                <summary class="group-disclosure-summary">Join another trip with a code</summary>
-                <form class="cloud-join-form mt-xs" data-cloud-join-form novalidate>
-                  <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
-                  <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code or ?join= link" maxlength="320" autocomplete="off" aria-invalid="false" />
-                  <button type="submit" class="btn btn-sm" id="btn-cloud-join">Join</button>
-                </form>
-                <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
-              </details>
-
-              <div class="cloud-space-actions">
+              <div class="cloud-space-actions is-hidden" id="cloud-space-actions">
+                <span class="cloud-space-meta" id="cloud-space-meta">Cloud sync space</span>
                 <button type="button" class="btn btn-sm btn-danger-outline is-hidden" id="btn-cloud-leave-space" data-app-action="cloud-leave-space">Leave Trip</button>
               </div>
             </div>
+          </div>
+
+          <div class="card group-card join-trip-card is-hidden" id="cloud-join-card">
+            <p class="cloud-code-label join-trip-eyebrow m-0">Join Another Trip</p>
+            <p class="cloud-helper-note m-0 mt-xs">Have a private trip code or invite link? Enter it below to join.</p>
+            <form class="cloud-join-form" data-cloud-join-form novalidate>
+              <label for="cloud-join-input" class="sr-only">Invited trip code or invite link</label>
+              <input type="text" id="cloud-join-input" class="text-input" placeholder="Trip code or ?join= link" maxlength="320" autocomplete="off" aria-invalid="false" />
+              <button type="submit" class="btn btn-sm btn-primary" id="btn-cloud-join">Join</button>
+            </form>
+            <p class="cloud-invite-error is-hidden" id="cloud-join-error" role="alert"></p>
           </div>
 
           <div class="card group-card mt-md">
@@ -1210,6 +1217,7 @@
         <progress class="m3-linear-progress wizard-topbar-progress is-hidden" id="trip-wizard-progress" aria-label="Working on trip plan"></progress>
       </header>
       <div class="wizard-fullscreen-body" id="trip-wizard-body"></div>
+      <div id="trip-wizard-footer"></div>
     </div>
   </div>
 
