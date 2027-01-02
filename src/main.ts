@@ -174,7 +174,12 @@ import { TripWizardController } from './ui/tripWizard.ts';
     fields: Array<{ key: string; value: string; note: string }>;
   } | null = null;
   let deferredInstallPrompt: { prompt: () => Promise<void> } | null = null;
-  let undoStack: Array<{ label: string; progress: TripProgress; expenses: Record<string, ExpenseEntry> }> = [];
+  let undoStack: Array<{
+    label: string;
+    progress: TripProgress;
+    expenses: Record<string, ExpenseEntry>;
+    plan?: TripDefinition;
+  }> = [];
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingDeleteTripId = '';
   let pendingDeleteCloudCode = '';
@@ -335,6 +340,49 @@ import { TripWizardController } from './ui/tripWizard.ts';
       .join('');
   }
 
+  const removingCloudCodes = new Set<string>();
+
+  async function removeLocalTripByCloudCode(code: string): Promise<void> {
+    if (!code || removingCloudCodes.has(code)) return;
+    const uid = latestCloudStatus?.uid || '';
+    hubIndex = loadHubIndex(storage);
+    const matches = hubIndex.trips.filter((t) => t.cloudCode === code && t.id !== deletingTripId);
+    cloudTripSummaries = cloudTripSummaries.filter((c) => c.code !== code);
+    if (!matches.length) {
+      renderTripSwitcher();
+      renderHeader();
+      return;
+    }
+    removingCloudCodes.add(code);
+    try {
+      const removedTitles: string[] = [];
+      let activeRemoved = false;
+      for (const meta of matches) {
+        removedTitles.push(meta.title);
+        if (uid) clearTripSentInviteDrafts(storage, uid, code);
+        await deleteVaultDocumentsForTrip(meta.id).catch(() => undefined);
+        const idx = deleteTripData(storage, meta.id);
+        hubIndex = idx;
+        if (activeTrip?.id === meta.id) activeRemoved = true;
+      }
+      if (activeRemoved) {
+        const nextId = hubIndex.activeTripId;
+        activeTrip = nextId ? loadTripPlan(storage, nextId) : null;
+        progress = activeTrip ? loadTripProgress(storage, activeTrip) : null;
+        expensesMap = activeTrip ? loadTripExpenses(storage, activeTrip.id, activeTrip.totalDays) : {};
+        settlementsMap = activeTrip ? loadTripSettlements(storage, activeTrip.id) : {};
+        openStopIds.clear();
+      }
+      renderTripSwitcher();
+      renderAll();
+      void refreshVaultList();
+      const label = removedTitles.length === 1 ? `"${removedTitles[0]}"` : `${removedTitles.length} trips`;
+      showToast(`${label} was deleted on another device and removed here.`, { duration: 4800 });
+    } finally {
+      removingCloudCodes.delete(code);
+    }
+  }
+
   async function refreshCloudTripSummaries(): Promise<void> {
     if (!cloudSync || !latestCloudStatus?.signedIn) {
       cloudTripSummaries = [];
@@ -342,8 +390,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
       return;
     }
     const uid = latestCloudStatus.uid;
+    const localCodes = hubIndex.trips
+      .map((t) => t.cloudCode || '')
+      .filter((c) => Boolean(c) && c !== deletingCloudCode);
     try {
-      const list = await cloudSync.listCloudTripSummaries();
+      const list = await cloudSync.listCloudTripSummaries(localCodes);
       if (latestCloudStatus?.uid === uid) {
         cloudTripSummaries = list;
         cloudTripSummariesUid = uid;
@@ -370,12 +421,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }, canUndo ? 7500 : opts?.duration || 3200);
   }
 
-  function pushUndo(label: string): void {
+  function pushUndo(label: string, includePlan = false): void {
     if (!progress) return;
     undoStack.push({
       label,
       progress: JSON.parse(JSON.stringify(progress)) as TripProgress,
       expenses: JSON.parse(JSON.stringify(expensesMap)) as Record<string, ExpenseEntry>,
+      ...(includePlan && activeTrip ? { plan: JSON.parse(JSON.stringify(activeTrip)) as TripDefinition } : {}),
     });
     if (undoStack.length > 10) undoStack.shift();
   }
@@ -402,6 +454,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
   function performUndo(): void {
     const entry = undoStack.pop();
     if (!entry || !activeTrip) return;
+    if (entry.plan) {
+      activeTrip = entry.plan;
+      persistPlan();
+    }
     progress = entry.progress;
     expensesMap = entry.expenses;
     persistProgress();
@@ -711,6 +767,65 @@ import { TripWizardController } from './ui/tripWizard.ts';
     showToast('Stop & estimate updated.');
   }
 
+  function removeStopById(stopId: string, dayNum?: number): void {
+    if (!activeTrip || !progress || !stopId) return;
+
+    const customStop = progress.customStops.find((s) => s.id === stopId);
+    if (customStop) {
+      pushUndo('remove stop');
+      progress.customStops = progress.customStops.filter((s) => s.id !== stopId);
+      delete progress.skippedStops[stopId];
+      const dayKey = String(dayNum || customStop.day);
+      if (progress.stopOrder[dayKey]) {
+        progress.stopOrder[dayKey] = progress.stopOrder[dayKey].filter((id) => id !== stopId);
+      }
+      persistProgress();
+      renderItinerary();
+      renderBudgetTab();
+      showToast('Stop removed.', { undoable: true });
+      return;
+    }
+
+    // Already-created planned stop
+    let plannedStop: TripStop | undefined;
+    let plannedDay = dayNum || 0;
+    for (const d of activeTrip.days) {
+      const found = d.stops.find((s) => s.id === stopId);
+      if (found) {
+        plannedStop = found;
+        plannedDay = d.day;
+        break;
+      }
+    }
+    if (!plannedStop) return;
+
+    if (isCollaboratorNonOwner() && cloudSync) {
+      void cloudSync.proposePlanStopDelete(stopId, plannedStop.title).then((outcome) => {
+        if (outcome === 'queued') {
+          showToast('Offline — proposed stop removal queued for owner review.');
+        } else if (outcome === 'submitted') {
+          showToast('Stop removal sent to the trip owner for review (Group → Conflicts).');
+        }
+      });
+      return;
+    }
+
+    pushUndo('remove stop', true);
+    activeTrip.days = activeTrip.days.map((d) =>
+      d.day === plannedDay ? { ...d, stops: d.stops.filter((s) => s.id !== stopId) } : d
+    );
+    delete progress.skippedStops[stopId];
+    const dayKey = String(plannedDay);
+    if (progress.stopOrder[dayKey]) {
+      progress.stopOrder[dayKey] = progress.stopOrder[dayKey].filter((id) => id !== stopId);
+    }
+    persistPlan();
+    persistProgress();
+    renderItinerary();
+    renderBudgetTab();
+    showToast('Stop removed.', { undoable: true });
+  }
+
   const stopEditorView = new StopEditorViewController({
     getTrip: () => activeTrip,
     getIdToken: async () => {
@@ -719,14 +834,8 @@ import { TripWizardController } from './ui/tripWizard.ts';
     },
     isCollaboratorNonOwner,
     saveStop: handleSaveStopFromEditor,
-    deleteCustomStop: (stopId: string) => {
-      if (!progress) return;
-      pushUndo('remove stop');
-      progress.customStops = progress.customStops.filter((s) => s.id !== stopId);
-      persistProgress();
-      renderItinerary();
-      renderBudgetTab();
-      showToast('Stop removed.', { undoable: true });
+    deleteStop: (stopId: string, day: number) => {
+      removeStopById(stopId, day);
     },
     showToast,
   });
@@ -1964,9 +2073,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
                   '</div>' +
                   '<div class="stop-detail-actions-group">' +
                     `<button type="button" class="btn btn-sm btn-ghost" data-app-action="skip-stop" data-stop-id="${escapeHtml(st.id)}">${skipped ? 'Restore' : 'Skip'}</button>` +
-                    (st.isCustom
-                      ? `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="delete-custom-stop" data-stop-id="${escapeHtml(st.id)}">Remove</button>`
-                      : '') +
+                    `<button type="button" class="btn btn-sm btn-danger-outline" data-app-action="remove-stop" data-stop-id="${escapeHtml(st.id)}" data-day="${dayNum}">${!st.isCustom && isCollaboratorNonOwner() ? 'Propose Removal' : 'Remove'}</button>` +
                   '</div>' +
                 '</div>' +
               '</div>'
@@ -2723,9 +2830,13 @@ import { TripWizardController } from './ui/tripWizard.ts';
           onNotice: (msg) => {
             showToast(msg, { duration: 4800 });
           },
+          onTripDeletedRemotely: (tripCode) => {
+            void removeLocalTripByCloudCode(tripCode);
+          },
           onStatus: (status) => {
             const prevUid = latestCloudStatus?.uid || '';
             const prevTripIdsKey = (latestCloudStatus?.tripIds || []).join(',');
+            const prevPaused = Boolean(latestCloudStatus?.deviceSessionPaused);
             latestCloudStatus = status;
             if (returningFromRedirect && status.authResolved) {
               returningFromRedirect = false;
@@ -2750,7 +2861,11 @@ import { TripWizardController } from './ui/tripWizard.ts';
               if (unlockedForUid !== status.uid || (!activeTrip && getVisibleTrips().length)) {
                 unlockActiveTripForUser(status.uid);
               }
-              if (status.uid !== prevUid || status.tripIds.join(',') !== prevTripIdsKey) {
+              if (
+                status.uid !== prevUid ||
+                status.tripIds.join(',') !== prevTripIdsKey ||
+                (prevPaused && !status.deviceSessionPaused)
+              ) {
                 void refreshCloudTripSummaries();
               }
             }
@@ -4141,13 +4256,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
       }
       return;
     }
-    if (action === 'delete-custom-stop' && progress) {
+    if ((action === 'remove-stop' || action === 'delete-custom-stop') && progress) {
       const sid = btn.getAttribute('data-stop-id') || '';
-      pushUndo('remove stop');
-      progress.customStops = progress.customStops.filter((s) => s.id !== sid);
-      persistProgress();
-      renderItinerary();
-      showToast('Stop removed.', { undoable: true });
+      const day = Number(btn.getAttribute('data-day')) || undefined;
+      removeStopById(sid, day);
       return;
     }
     if (action === 'log-stop-spend' && activeTrip) {

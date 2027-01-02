@@ -22,7 +22,7 @@ export interface StopEditorViewOptions {
   getIdToken: () => Promise<string>;
   isCollaboratorNonOwner: () => boolean;
   saveStop: (payload: StopEditorSavePayload) => void;
-  deleteCustomStop: (stopId: string) => void;
+  deleteStop: (stopId: string, day: number) => void;
   showToast: (msg: string) => void;
 }
 
@@ -303,7 +303,8 @@ export class StopEditorViewController {
       )
       .join('');
 
-    const isCustomEdit = this.mode === 'edit_custom';
+    const canDelete = this.mode === 'edit_custom' || this.mode === 'edit_plan';
+    const deleteLabel = isProposal ? 'Propose Removal' : 'Delete';
     const saveLabel = this.mode === 'create' ? 'Save Stop' : isProposal ? 'Propose Change' : 'Save Changes';
     const startVal = minutesToHHMM(this.startMin);
     const endVal = minutesToHHMM(this.endMin);
@@ -368,8 +369,8 @@ export class StopEditorViewController {
         '</details>' +
 
         '<div class="wizard-footer expense-editor-footer">' +
-          (isCustomEdit
-            ? '<button type="button" class="btn btn-sm btn-danger-outline" data-stop-ed-action="delete">Delete</button>'
+          (canDelete
+            ? `<button type="button" class="btn btn-sm btn-danger-outline" data-stop-ed-action="delete">${escapeHtml(deleteLabel)}</button>`
             : '<span></span>') +
           '<div class="expense-editor-footer-right">' +
             '<button type="button" class="btn btn-sm btn-ghost" data-stop-ed-action="close">Cancel</button>' +
@@ -553,10 +554,11 @@ export class StopEditorViewController {
         this.close();
         return;
       }
-      if (action === 'delete' && this.origStop && this.mode === 'edit_custom') {
+      if (action === 'delete' && this.origStop && (this.mode === 'edit_custom' || this.mode === 'edit_plan')) {
         const id = this.origStop.id;
+        const day = this.origDay;
         this.close();
-        this.opts.deleteCustomStop(id);
+        this.opts.deleteStop(id, day);
         return;
       }
       if (action === 'pick-place') {

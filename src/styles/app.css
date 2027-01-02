@@ -6253,13 +6253,24 @@ html[data-theme="dark"] .tools-popover {
 /* ---------- Route Map Compact Day Select ---------- */
 .route-map-day-select {
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 32px 0 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  appearance: none;
+  -webkit-appearance: none;
   color: var(--ink);
   font-size: 12.5px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+html[data-theme="dark"] .route-map-day-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23c7bfb4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 }
 
 /* ---------- Daily Spend SVG Bar Chart ---------- */
@@ -13536,7 +13547,7 @@ progress.m3-spinner:indeterminate {
   .form-select,
   .search-input {
     border-radius: var(--radius-md);
-    background: var(--md-surface-container-low);
+    background-color: var(--md-surface-container-low);
     border-color: var(--border-strong);
     transition: border-color var(--md-dur-fast) var(--md-spring-effects), box-shadow var(--md-dur-fast) var(--md-spring-effects), background-color var(--md-dur-fast) var(--md-spring-effects);
   }
@@ -13544,7 +13555,7 @@ progress.m3-spinner:indeterminate {
   .text-input:focus,
   .form-select:focus,
   .search-input:focus {
-    background: var(--md-surface-container-lowest);
+    background-color: var(--md-surface-container-lowest);
     border-color: var(--teal);
     box-shadow: 0 0 0 3px var(--focus-ring);
     outline: none;
@@ -14679,6 +14690,197 @@ progress.m3-spinner:indeterminate {
 @media (max-width: 768px) {
   .card.group-card.join-trip-card {
     padding: var(--space-4);
+  }
+}
+
+/* ==========================================================================
+   Material 3 Expressive — Custom Branded Select Pickers (appearance: base-select)
+   Gracefully degrades to styled native selects with SVG chevrons on unsupported browsers.
+   ========================================================================== */
+@supports (appearance: base-select) {
+  .form-select,
+  .form-select::picker(select),
+  .route-map-day-select,
+  .route-map-day-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .form-select,
+  .route-map-day-select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background-image: none;
+    cursor: pointer;
+  }
+
+  .form-select {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    font-weight: 500;
+  }
+
+  .route-map-day-select {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 132px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    background-color: var(--md-surface-container-low);
+  }
+
+  .form-select:hover:not(:disabled),
+  .route-map-day-select:hover:not(:disabled) {
+    background-color: var(--md-surface-container);
+    border-color: var(--teal);
+  }
+
+  .form-select:open,
+  .route-map-day-select:open {
+    background-color: var(--md-surface-container-lowest);
+    border-color: var(--teal);
+    box-shadow: 0 0 0 3px var(--focus-ring);
+  }
+
+  .form-select:disabled,
+  .route-map-day-select:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+    background-color: var(--md-surface-container);
+  }
+
+  .form-select::picker-icon,
+  .route-map-day-select::picker-icon {
+    content: "";
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    background-color: var(--muted);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition:
+      transform var(--md-dur-default) var(--md-spring-spatial-default),
+      background-color var(--md-dur-fast) var(--md-spring-effects);
+  }
+
+  .form-select:open::picker-icon,
+  .route-map-day-select:open::picker-icon {
+    transform: rotate(180deg);
+    background-color: var(--teal);
+  }
+
+  .form-select::picker(select),
+  .route-map-day-select::picker(select) {
+    background-color: var(--md-surface-container-lowest);
+    color: var(--ink);
+    border: 1px solid color-mix(in oklab, var(--border-strong) 78%, transparent);
+    border-radius: 18px;
+    padding: 6px;
+    margin-block: 6px;
+    box-shadow: var(--md-elevation-3);
+    min-width: anchor-size(width);
+    max-width: min(calc(100vw - 24px), 400px);
+    max-height: min(320px, 50dvh);
+    overflow-y: auto;
+    transform-origin: top center;
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+    transition:
+      display var(--md-dur-default),
+      overlay var(--md-dur-default),
+      opacity var(--md-dur-fast) var(--md-spring-effects),
+      transform var(--md-dur-default) var(--md-spring-spatial-default);
+    transition-behavior: allow-discrete;
+  }
+
+  .form-select:open::picker(select),
+  .route-map-day-select:open::picker(select) {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    .form-select:open::picker(select),
+    .route-map-day-select:open::picker(select) {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.97);
+    }
+  }
+
+  .form-select option,
+  .route-map-day-select option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--ink);
+    cursor: pointer;
+    transition:
+      background-color var(--md-dur-fast) var(--md-spring-effects),
+      color var(--md-dur-fast) var(--md-spring-effects);
+  }
+
+  .route-map-day-select option {
+    min-height: 40px;
+    font-size: 13.5px;
+  }
+
+  .form-select option + option,
+  .route-map-day-select option + option {
+    margin-top: 2px;
+  }
+
+  .form-select option:hover,
+  .form-select option:focus-visible,
+  .route-map-day-select option:hover,
+  .route-map-day-select option:focus-visible {
+    background-color: var(--md-state-hover);
+    outline: none;
+  }
+
+  .form-select option:checked,
+  .route-map-day-select option:checked {
+    background-color: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+    font-weight: 700;
+  }
+
+  .form-select option::checkmark,
+  .route-map-day-select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--teal);
+    font-weight: 700;
+  }
+
+  .form-select option:checked::checkmark,
+  .route-map-day-select option:checked::checkmark {
+    color: var(--md-on-primary-container);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .form-select::picker(select),
+    .form-select::picker-icon,
+    .route-map-day-select::picker(select),
+    .route-map-day-select::picker-icon {
+      transition: none !important;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .form-select::picker-icon,
+    .route-map-day-select::picker-icon {
+      background-color: ButtonText;
+    }
   }
 }
 

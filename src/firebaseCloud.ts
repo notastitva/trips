@@ -20,6 +20,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getFirestore,
   initializeFirestore,
@@ -330,12 +331,14 @@ export interface GroupCloudCallbacks {
   applyRemoteTravelers: (travelers: Traveler[]) => void;
   onStatus: (status: CloudSyncStatus) => void;
   onNotice?: (message: string) => void;
+  onTripDeletedRemotely?: (tripCode: string) => void;
 }
 
 export class GroupCloudSync {
   private cb: GroupCloudCallbacks;
   private user: User | null = null;
   private activeTripCode = '';
+  private creatingTripCodes = new Set<string>();
   private ownerUid = '';
   private memberUids: string[] = [];
   private memberProfiles: Record<string, { displayName: string; color: string }> = {};
@@ -667,6 +670,88 @@ export class GroupCloudSync {
     }
   }
 
+  private isPermissionOrNotFound(err: unknown): boolean {
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    if (code === 'permission-denied' || code === 'not-found') return true;
+    const msg = err instanceof Error ? err.message : String(err || '');
+    return /permission[-_\s]?denied|missing or insufficient permissions|not[-_\s]?found|no document to update/i.test(msg);
+  }
+
+  /**
+   * Returns 'exists' with snapshot if accessible, 'missing' if confirmed deleted or access revoked
+   * (remember: firestore.rules denies `get` on tombstoned deletedTrips, surfacing permission-denied),
+   * or 'unknown' on offline/transient failures so callers never falsely prune local data.
+   */
+  private async checkTripDocOnServer(
+    code: string
+  ): Promise<{ state: 'exists'; data: Record<string, unknown> } | { state: 'missing' } | { state: 'unknown' }> {
+    if (!code || !TRIP_CODE_RE.test(code)) return { state: 'missing' };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { state: 'unknown' };
+    try {
+      const snap = await getDocFromServer(doc(db, 'trips', code));
+      if (!snap.exists()) return { state: 'missing' };
+      return { state: 'exists', data: snap.data() as Record<string, unknown> };
+    } catch (err) {
+      if (this.isPermissionOrNotFound(err)) return { state: 'missing' };
+      return { state: 'unknown' };
+    }
+  }
+
+  private async handleUnavailableTrip(code: string, message: string, updateUserDoc = true): Promise<void> {
+    if (!code || !TRIP_CODE_RE.test(code) || this.creatingTripCodes.has(code)) return;
+    const uid = this.user?.uid || '';
+    const wasActive = this.activeTripCode === code;
+    if (wasActive) {
+      this.cleanupListeners();
+      this.activeTripCode = '';
+      this.ownerUid = '';
+      this.memberUids = [];
+      this.memberProfiles = {};
+      this.resetSubcollectionCaches();
+    }
+    if (uid) {
+      clearOutbox(this.outboxStorage, uid, code);
+      this.outboxStorage.remove?.(appliedOpsStorageKey(code));
+    }
+    this.tripIds = this.tripIds.filter((c) => c !== code);
+    if (updateUserDoc && uid && this.user && !this.deviceSessionPaused) {
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (isOnline) {
+        await this.upsertUserProfile(this.activeTripCode, undefined, code).catch(() => undefined);
+      }
+    }
+    this.cb.onTripDeletedRemotely?.(code);
+    if (wasActive) {
+      this.emit('idle', message);
+    }
+  }
+
+  private async reconcileActiveTripBeforeResume(serverTripIds: string[] | null): Promise<string> {
+    const candidate = this.activeTripCode;
+    if (!candidate) return '';
+    if (serverTripIds && !serverTripIds.includes(candidate)) {
+      await this.handleUnavailableTrip(
+        candidate,
+        'This trip was deleted on another device.',
+        false
+      );
+      return '';
+    }
+    const check = await this.checkTripDocOnServer(candidate);
+    if (check.state === 'missing') {
+      await this.handleUnavailableTrip(
+        candidate,
+        'This trip was deleted or is no longer accessible.',
+        false
+      );
+      return '';
+    }
+    return candidate;
+  }
+
   private attachUserLeaseListener(uid: string): void {
     this.cleanupUserLeaseListener();
     this.userLeaseUnsub = onSnapshot(
@@ -674,6 +759,13 @@ export class GroupCloudSync {
       (snap) => {
         if (!this.user || this.user.uid !== uid || !snap.exists()) return;
         const data = snap.data();
+        const serverTripIds =
+          !snap.metadata.fromCache && Array.isArray(data.tripIds)
+            ? data.tripIds.filter((c): c is string => typeof c === 'string' && TRIP_CODE_RE.test(c))
+            : null;
+        if (serverTripIds && this.creatingTripCodes.size === 0) {
+          this.tripIds = serverTripIds;
+        }
         const check = evaluateDeviceLease(this.localDeviceId, {
           activeDeviceId: typeof data.activeDeviceId === 'string' ? data.activeDeviceId : '',
           activeDeviceLabel: typeof data.activeDeviceLabel === 'string' ? data.activeDeviceLabel : '',
@@ -696,12 +788,16 @@ export class GroupCloudSync {
         if (this.deviceSessionPaused && check.status === 'owned') {
           this.deviceSessionPaused = false;
           this.pausedByDeviceLabel = '';
-          if (this.activeTripCode) {
-            this.attachTripListeners(this.activeTripCode);
-            void this.flushOutboxNow();
-          } else {
-            this.emit('idle', 'Active on this device.');
-          }
+          void (async () => {
+            const nextCode = await this.reconcileActiveTripBeforeResume(serverTripIds);
+            if (!this.user || this.user.uid !== uid || this.deviceSessionPaused) return;
+            if (nextCode) {
+              this.attachTripListeners(nextCode);
+              void this.flushOutboxNow();
+            } else {
+              this.emit('idle', 'Active on this device.');
+            }
+          })();
         }
       },
       () => {
@@ -717,15 +813,38 @@ export class GroupCloudSync {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { ok: false, error: 'Connect to the internet to switch active syncing to this device.' };
     }
+    const uid = this.user.uid;
     try {
-      await this.upsertUserProfile(this.activeTripCode, undefined, undefined, { claimDevice: true });
+      // Pull authoritative tripIds from server BEFORE writing back so deleted trips are never resurrected
+      let serverTripIds: string[] | null = null;
+      try {
+        const userSnap = await getDocFromServer(doc(db, 'users', uid));
+        const rawTripIds = userSnap.exists() ? userSnap.data().tripIds : null;
+        if (Array.isArray(rawTripIds)) {
+          const fetchedTripIds = rawTripIds.filter(
+            (c: unknown): c is string => typeof c === 'string' && TRIP_CODE_RE.test(c)
+          );
+          serverTripIds = fetchedTripIds;
+          if (this.creatingTripCodes.size === 0) {
+            this.tripIds = fetchedTripIds;
+          }
+        }
+      } catch {
+        /* Proceed with best available check below */
+      }
+
+      const staleCode = this.activeTripCode;
+      const verifiedCode = await this.reconcileActiveTripBeforeResume(serverTripIds);
+      const removedCode = staleCode && !verifiedCode ? staleCode : undefined;
+
+      await this.upsertUserProfile(verifiedCode, undefined, removedCode, { claimDevice: true });
       this.deviceSessionPaused = false;
       this.pausedByDeviceLabel = '';
-      if (this.activeTripCode) {
-        this.attachTripListeners(this.activeTripCode);
+      if (verifiedCode) {
+        this.attachTripListeners(verifiedCode);
         await this.flushOutboxNow();
       } else {
-        this.emit('idle', 'Syncing is now active on this device.');
+        this.emit('idle', removedCode ? 'Syncing resumed. Deleted trip was removed from this device.' : 'Syncing is now active on this device.');
       }
       return { ok: true };
     } catch (err) {
@@ -1010,13 +1129,17 @@ export class GroupCloudSync {
     const displayName = (this.user.displayName || this.user.email || 'Traveler').trim().slice(0, 80) || 'Traveler';
 
     try {
-      const existing = await getDoc(userRef);
-      const nextTripIds = new Set<string>(this.tripIds);
-      if (existing.exists() && Array.isArray(existing.data().tripIds)) {
-        for (const c of existing.data().tripIds) {
-          if (typeof c === 'string' && TRIP_CODE_RE.test(c)) nextTripIds.add(c);
-        }
-      }
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      const existing = isOnline
+        ? await getDocFromServer(userRef).catch(() => getDoc(userRef))
+        : await getDoc(userRef);
+      const nextTripIds = new Set<string>(
+        existing.exists() && Array.isArray(existing.data().tripIds)
+          ? existing
+              .data()
+              .tripIds.filter((c: unknown): c is string => typeof c === 'string' && TRIP_CODE_RE.test(c))
+          : this.tripIds
+      );
       if (addTripCode && TRIP_CODE_RE.test(addTripCode)) nextTripIds.add(addTripCode);
       if (removeTripCode) nextTripIds.delete(removeTripCode);
       const tripIdsArr = Array.from(nextTripIds).slice(0, 20);
@@ -1132,6 +1255,7 @@ export class GroupCloudSync {
     const uid = this.user.uid;
     const displayName = (this.user.displayName || this.user.email || 'Organizer').trim().slice(0, 60) || 'Organizer';
     const code = generateTripCode(slugifyPrefix(plan.title));
+    this.creatingTripCodes.add(code);
     const legsSummary = plan.legs.map((l) => l.name).join(' → ').slice(0, 160);
     const myColor = TRAVELER_COLORS[0];
 
@@ -1289,12 +1413,17 @@ export class GroupCloudSync {
       this.knownExpenseUpdatedAt = expMap;
       this.knownSettlementIds = stIds;
     } catch (err) {
+      this.creatingTripCodes.delete(code);
       handleFirestoreError(err, OperationType.CREATE, `trips/${code}`);
     }
 
-    await this.upsertUserProfile(code, code);
-    this.attachTripListeners(code);
-    return code;
+    try {
+      await this.upsertUserProfile(code, code);
+      this.attachTripListeners(code);
+      return code;
+    } finally {
+      this.creatingTripCodes.delete(code);
+    }
   }
 
   public async sendInviteEmailViaApi(
@@ -1628,38 +1757,69 @@ export class GroupCloudSync {
     await deleteDoc(doc(db, 'emailInboxes', inboxHash, 'invites', cleanCode)).catch(() => undefined);
   }
 
-  public async listCloudTripSummaries(): Promise<CloudTripSummary[]> {
-    if (!this.user || !this.tripIds.length) return [];
+  public async listCloudTripSummaries(extraLocalCodes: string[] = []): Promise<CloudTripSummary[]> {
+    if (!this.user) return [];
     const uid = this.user.uid;
-    const codes = this.tripIds.slice(0, 20);
-    const results = await Promise.allSettled(
-      codes.map(async (code): Promise<CloudTripSummary | null> => {
-        const snap = await getDoc(doc(db, 'trips', code));
-        if (!snap.exists()) return null;
-        const d = snap.data();
-        const members = Array.isArray(d.memberUids) ? d.memberUids : [];
-        return {
-          code,
-          title: typeof d.title === 'string' ? d.title : code,
-          dateLabel: typeof d.dateLabel === 'string' ? d.dateLabel : '',
-          legsSummary: typeof d.legsSummary === 'string' ? d.legsSummary : '',
-          totalDays: typeof d.totalDays === 'number' ? d.totalDays : 1,
-          travelerCount: typeof d.travelerCount === 'number' ? d.travelerCount : 1,
-          memberCount: members.length || 1,
-          isOwner: d.ownerUid === uid,
-        };
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const knownCodes = this.tripIds.slice(0, 20);
+    const knownSet = new Set(knownCodes);
+    const extraClean = isOnline && !this.deviceSessionPaused
+      ? Array.from(
+          new Set(
+            extraLocalCodes.filter(
+              (c) => TRIP_CODE_RE.test(c) && !knownSet.has(c) && !this.creatingTripCodes.has(c)
+            )
+          )
+        ).slice(0, 20)
+      : [];
+
+    if (!knownCodes.length && !extraClean.length) return [];
+
+    const allCodes = [...knownCodes, ...extraClean];
+    const results = await Promise.all(
+      allCodes.map(async (code) => {
+        if (this.creatingTripCodes.has(code)) return { code, state: 'unknown' as const };
+        if (isOnline) {
+          const check = await this.checkTripDocOnServer(code);
+          return { code, ...check };
+        }
+        try {
+          const snap = await getDoc(doc(db, 'trips', code));
+          if (!snap.exists()) return { code, state: 'unknown' as const };
+          return { code, state: 'exists' as const, data: snap.data() as Record<string, unknown> };
+        } catch {
+          return { code, state: 'unknown' as const };
+        }
       })
     );
+
     const out: CloudTripSummary[] = [];
-    const missingCodes: string[] = [];
-    results.forEach((r, idx) => {
-      if (r.status === 'fulfilled') {
-        if (r.value) out.push(r.value);
-        else missingCodes.push(codes[idx]);
+    const missingKnownCodes: string[] = [];
+    const missingExtraCodes: string[] = [];
+    for (const r of results) {
+      if (r.state === 'exists') {
+        if (knownSet.has(r.code)) {
+          const d = r.data;
+          const members = Array.isArray(d.memberUids) ? d.memberUids : [];
+          out.push({
+            code: r.code,
+            title: typeof d.title === 'string' ? d.title : r.code,
+            dateLabel: typeof d.dateLabel === 'string' ? d.dateLabel : '',
+            legsSummary: typeof d.legsSummary === 'string' ? d.legsSummary : '',
+            totalDays: typeof d.totalDays === 'number' ? d.totalDays : 1,
+            travelerCount: typeof d.travelerCount === 'number' ? d.travelerCount : 1,
+            memberCount: members.length || 1,
+            isOwner: d.ownerUid === uid,
+          });
+        }
+      } else if (r.state === 'missing' && isOnline && !this.deviceSessionPaused) {
+        if (knownSet.has(r.code)) missingKnownCodes.push(r.code);
+        else missingExtraCodes.push(r.code);
       }
-    });
-    if (missingCodes.length) {
-      const next = this.tripIds.filter((c) => !missingCodes.includes(c));
+    }
+
+    if (missingKnownCodes.length) {
+      const next = this.tripIds.filter((c) => !missingKnownCodes.includes(c));
       if (next.length !== this.tripIds.length) {
         this.tripIds = next;
         void updateDoc(doc(db, 'users', uid), {
@@ -1667,6 +1827,14 @@ export class GroupCloudSync {
           updatedAt: serverTimestamp(),
         }).catch(() => undefined);
       }
+    }
+
+    for (const code of [...missingKnownCodes, ...missingExtraCodes]) {
+      void this.handleUnavailableTrip(
+        code,
+        'This trip was deleted or is no longer accessible.',
+        false
+      );
     }
     return out;
   }
@@ -2146,8 +2314,34 @@ export class GroupCloudSync {
     const uid = this.user.uid;
     const code = this.activeTripCode;
 
-    if (this.ownerUid === uid && this.memberUids.length <= 1) {
+    // Check server first so already-deleted/tombstoned trips never fail on missing doc or deletedTrips rule
+    const serverCheck = await this.checkTripDocOnServer(code);
+    if (serverCheck.state === 'missing') {
       this.cleanupListeners();
+      clearOutbox(this.outboxStorage, uid, code);
+      this.outboxStorage.remove?.(appliedOpsStorageKey(code));
+      await this.upsertUserProfile('', undefined, code).catch(() => undefined);
+      this.activeTripCode = '';
+      this.ownerUid = '';
+      this.memberUids = [];
+      this.memberProfiles = {};
+      this.resetSubcollectionCaches();
+      this.emit('idle', `Trip Space ${code} was already deleted or removed.`);
+      return;
+    }
+
+    const remoteOwnerUid =
+      serverCheck.state === 'exists' && typeof serverCheck.data.ownerUid === 'string'
+        ? serverCheck.data.ownerUid
+        : this.ownerUid;
+    const remoteMemberCount =
+      serverCheck.state === 'exists' && Array.isArray(serverCheck.data.memberUids)
+        ? serverCheck.data.memberUids.length
+        : this.memberUids.length;
+
+    if (remoteOwnerUid === uid && remoteMemberCount <= 1) {
+      this.cleanupListeners();
+      let alreadyGone = false;
       try {
         // Delete known emailInbox pointers BEFORE deleting the trip doc (while isTripOwner is still true)
         const cleanHashes = knownInboxHashes.filter((h) => INVITE_TOKEN_RE.test(h));
@@ -2182,20 +2376,35 @@ export class GroupCloudSync {
         finalBatch.delete(doc(db, 'trips', code));
         await finalBatch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `trips/${code}`);
+        if (this.isPermissionOrNotFound(err)) {
+          const recheck = await this.checkTripDocOnServer(code);
+          if (recheck.state === 'missing') {
+            alreadyGone = true;
+          } else {
+            handleFirestoreError(err, OperationType.DELETE, `trips/${code}`);
+          }
+        } else {
+          handleFirestoreError(err, OperationType.DELETE, `trips/${code}`);
+        }
       }
       clearOutbox(this.outboxStorage, uid, code);
       this.outboxStorage.remove?.(appliedOpsStorageKey(code));
-      await this.upsertUserProfile('', undefined, code);
+      await this.upsertUserProfile('', undefined, code).catch(() => undefined);
       this.activeTripCode = '';
       this.ownerUid = '';
       this.memberUids = [];
+      this.memberProfiles = {};
       this.resetSubcollectionCaches();
-      this.emit('idle', `Permanently deleted Trip Space ${code}. Local copy stays saved on this device.`);
+      this.emit(
+        'idle',
+        alreadyGone
+          ? `Trip Space ${code} was already deleted.`
+          : `Permanently deleted Trip Space ${code}. Local copy stays saved on this device.`
+      );
       return;
     }
 
-    if (this.ownerUid === uid) {
+    if (remoteOwnerUid === uid) {
       this.cleanupListeners();
       await this.upsertUserProfile('');
       this.activeTripCode = '';
@@ -2213,14 +2422,22 @@ export class GroupCloudSync {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `trips/${code}`);
+      if (this.isPermissionOrNotFound(err)) {
+        const recheck = await this.checkTripDocOnServer(code);
+        if (recheck.state !== 'missing') {
+          handleFirestoreError(err, OperationType.UPDATE, `trips/${code}`);
+        }
+      } else {
+        handleFirestoreError(err, OperationType.UPDATE, `trips/${code}`);
+      }
     }
     clearOutbox(this.outboxStorage, uid, code);
     this.outboxStorage.remove?.(appliedOpsStorageKey(code));
-    await this.upsertUserProfile('', undefined, code);
+    await this.upsertUserProfile('', undefined, code).catch(() => undefined);
     this.activeTripCode = '';
     this.ownerUid = '';
     this.memberUids = [];
+    this.memberProfiles = {};
     this.resetSubcollectionCaches();
     this.emit('idle', 'Left that shared trip.');
   }
@@ -2239,29 +2456,51 @@ export class GroupCloudSync {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { ok: false, error: 'Connect to the internet to delete or leave a cloud trip.' };
     }
-    if (code === this.activeTripCode) {
-      const wasSoloOwner = this.ownerUid === this.user.uid && this.memberUids.length <= 1;
-      const wasMultiOwner = this.ownerUid === this.user.uid && this.memberUids.length > 1;
-      if (wasMultiOwner) {
-        return {
-          ok: false,
-          error: 'Transfer ownership to another member in Group → Members before leaving or deleting this shared trip.',
-        };
-      }
-      await this.leaveTripSpace(knownInboxHashes);
-      return { ok: true, action: wasSoloOwner ? 'deleted' : 'left' };
-    }
 
     const uid = this.user.uid;
     try {
-      const tripSnap = await getDoc(doc(db, 'trips', code));
-      if (!tripSnap.exists()) {
+      const serverCheck = await this.checkTripDocOnServer(code);
+      if (serverCheck.state === 'missing') {
+        if (code === this.activeTripCode) {
+          this.cleanupListeners();
+          this.activeTripCode = '';
+          this.ownerUid = '';
+          this.memberUids = [];
+          this.memberProfiles = {};
+          this.resetSubcollectionCaches();
+        }
         clearOutbox(this.outboxStorage, uid, code);
         this.outboxStorage.remove?.(appliedOpsStorageKey(code));
-        await this.upsertUserProfile(this.activeTripCode, undefined, code);
+        await this.upsertUserProfile(this.activeTripCode, undefined, code).catch(() => undefined);
+        this.emit(this.activeTripCode ? 'synced' : 'idle', `Trip Space ${code} was already removed.`);
         return { ok: true, action: 'left' };
       }
-      const data = tripSnap.data();
+
+      if (code === this.activeTripCode) {
+        const remoteOwner =
+          serverCheck.state === 'exists' && typeof serverCheck.data.ownerUid === 'string'
+            ? serverCheck.data.ownerUid
+            : this.ownerUid;
+        const remoteMembers =
+          serverCheck.state === 'exists' && Array.isArray(serverCheck.data.memberUids)
+            ? serverCheck.data.memberUids
+            : this.memberUids;
+        const wasSoloOwner = remoteOwner === uid && remoteMembers.length <= 1;
+        const wasMultiOwner = remoteOwner === uid && remoteMembers.length > 1;
+        if (wasMultiOwner) {
+          return {
+            ok: false,
+            error: 'Transfer ownership to another member in Group → Members before leaving or deleting this shared trip.',
+          };
+        }
+        await this.leaveTripSpace(knownInboxHashes);
+        return { ok: true, action: wasSoloOwner ? 'deleted' : 'left' };
+      }
+
+      const data = serverCheck.state === 'exists' ? serverCheck.data : null;
+      if (!data) {
+        return { ok: false, error: 'Could not verify trip status on the server. Please try again.' };
+      }
       const ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid : '';
       const members = Array.isArray(data.memberUids)
         ? data.memberUids.filter((m): m is string => typeof m === 'string')
@@ -2688,6 +2927,44 @@ export class GroupCloudSync {
     return 'submitted';
   }
 
+  public async proposePlanStopDelete(
+    stopId: string,
+    titleHint = ''
+  ): Promise<'submitted' | 'queued' | 'ignored'> {
+    if (!this.user || !this.activeTripCode || !stopId) return 'ignored';
+    const uid = this.user.uid;
+    const code = this.activeTripCode;
+    const prevStop = this.lastPlanStops[stopId] || null;
+    const label = (titleHint || prevStop?.title || stopId).slice(0, 80);
+    const op: OutboxOp = {
+      opId: makeOutboxOpId(),
+      opType: 'delete',
+      targetCollection: 'planStops',
+      targetDocId: stopId,
+      summary: `Remove stop "${label}"`,
+      baseValue: prevStop ? ({ ...prevStop } as unknown as Record<string, unknown>) : null,
+      proposedValue: null,
+      authorUid: uid,
+      authorName: (this.user.displayName || this.user.email || 'Collaborator').slice(0, 80),
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    enqueueOutboxOp(this.outboxStorage, uid, code, op);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline || this.deviceSessionPaused) {
+      const count = loadOutbox(this.outboxStorage, uid, code).length;
+      this.emit(
+        'offline',
+        this.deviceSessionPaused
+          ? `Syncing paused — active on ${this.pausedByDeviceLabel || 'another device'}.`
+          : `Offline — ${count} change${count === 1 ? '' : 's'} queued.`
+      );
+      return 'queued';
+    }
+    await this.flushOutboxNow();
+    return 'submitted';
+  }
+
   public async pushExpense(expense: ExpenseEntry): Promise<void> {
     if (!this.user || !this.activeTripCode) return;
     const plan = this.cb.getLocalPlan();
@@ -2922,7 +3199,12 @@ export class GroupCloudSync {
         doc(db, 'trips', code),
         (snap) => {
           if (!snap.exists()) {
-            this.emit('error', `Trip Space ${code} no longer exists.`);
+            if (!snap.metadata.fromCache && !this.deviceSessionPaused && !this.creatingTripCodes.has(code)) {
+              void this.handleUnavailableTrip(
+                code,
+                `Trip Space ${code} was deleted on another device.`
+              );
+            }
             return;
           }
           const data = snap.data();
@@ -2969,6 +3251,24 @@ export class GroupCloudSync {
           }
         },
         (error) => {
+          if (
+            this.isPermissionOrNotFound(error) &&
+            !this.deviceSessionPaused &&
+            !this.creatingTripCodes.has(code) &&
+            this.activeTripCode === code
+          ) {
+            void this.checkTripDocOnServer(code).then((check) => {
+              if (check.state === 'missing' && this.activeTripCode === code) {
+                void this.handleUnavailableTrip(
+                  code,
+                  `Trip Space ${code} was deleted or is no longer accessible.`
+                );
+              } else {
+                this.emit('error', this.friendlyError(error));
+              }
+            });
+            return;
+          }
           this.emit('error', this.friendlyError(error));
         }
       )
