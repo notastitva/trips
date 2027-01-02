@@ -11356,4 +11356,16 @@ body.trip-setup-locked {
   }
 }
 
+/* Unified full-screen Add/Edit Stop & Expense page refinements */
+.editor-capture-card {
+  gap: 8px;
+}
 
+.editor-footer-inner {
+  justify-content: space-between;
+}
+
+.wizard-dropzone .btn.is-disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}

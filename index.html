@@ -834,24 +834,15 @@
         <!-- Sub-Tab 1: Expenses (Splitwise ledger + Quick Add) -->
         <div id="budget-subtab-expenses" class="budget-subtab-panel is-active" role="tabpanel" aria-labelledby="budget-subtab-btn-expenses">
           <article class="section-card">
-            <form id="ai-expense-form" class="budget-quick-form no-print" data-ai-expense-form novalidate>
-              <div class="quick-expense-row">
-                <label for="ai-expense-note" class="sr-only">Quick add expense</label>
-                <input type="text" id="ai-expense-note" class="text-input" maxlength="400" placeholder="Quick add: e.g., Dinner 3400 UPI paid by Rohan" />
-                <label class="btn btn-icon" for="ai-receipt-input" title="Attach receipt photo" aria-label="Attach receipt photo">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                    <circle cx="12" cy="13" r="4"></circle>
-                  </svg>
-                </label>
-                <input type="file" id="ai-receipt-input" accept="image/jpeg,image/png,image/webp" class="sr-only" />
-                <button type="submit" class="btn btn-sm">Add</button>
+            <div class="wallet-head-row no-print">
+              <div class="section-head">
+                <h2 class="section-title">Expenses</h2>
+                <p class="section-subtitle">Track bills, scan receipts, or paste UPI/SMS text in one place</p>
               </div>
-              <div class="ai-file-meta" id="ai-receipt-meta">
-                <span id="ai-receipt-name"></span>
+              <div class="wallet-top-actions hide-mobile-fab-dup">
+                <button type="button" class="btn btn-sm btn-primary" data-app-action="open-expense-modal">+ Add Expense</button>
               </div>
-              <p class="ai-status-msg" id="ai-expense-status" role="status" aria-live="polite"></p>
-            </form>
+            </div>
 
             <div class="expense-filter-row no-print" role="group" aria-label="Filter expenses">
               <button type="button" class="filter-chip is-active" data-app-action="filter-expenses" data-expense-filter="all">All</button>
@@ -1253,43 +1244,51 @@
     </div>
   </div>
 
-  <!-- Full Expense Split Editor Modal -->
-  <div class="ios-install-backdrop no-print" id="expense-editor-modal" role="dialog" aria-modal="true" aria-labelledby="expense-editor-title" aria-hidden="true">
-    <div class="ios-install-sheet upgrade-modal-sheet expense-editor-sheet">
-      <div class="sheet-grab-handle" aria-hidden="true"></div>
-      <div class="upgrade-modal-head">
-        <div>
-          <h2 class="ios-install-title m-0" id="expense-editor-title">Expense &amp; Split</h2>
-          <p class="ios-install-desc m-0">Choose single/multiple payers, unequal shares, or exclude yourself.</p>
+  <!-- Full-Screen Expense Split Editor Page -->
+  <div class="ios-install-backdrop wizard-fullscreen-backdrop no-print" id="expense-editor-modal" role="dialog" aria-modal="true" aria-labelledby="expense-editor-title" aria-hidden="true">
+    <div class="wizard-fullscreen-shell">
+      <header class="wizard-topbar">
+        <div class="wizard-topbar-inner">
+          <button type="button" class="btn btn-icon btn-ghost" data-exp-action="close" aria-label="Back from expense editor" title="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="wizard-topbar-copy">
+            <h2 class="wizard-topbar-title m-0" id="expense-editor-title">Add Expense</h2>
+            <p class="wizard-topbar-sub m-0" id="expense-editor-subtitle">Scan a bill, paste UPI/SMS text, or enter details manually.</p>
+          </div>
+          <div class="wizard-topbar-actions"></div>
         </div>
-        <button type="button" class="btn btn-icon btn-ghost" data-exp-action="close" aria-label="Close expense editor" title="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
-      <div id="expense-editor-body"></div>
+        <progress class="m3-linear-progress wizard-topbar-progress is-hidden" id="expense-editor-progress" aria-label="Reading receipt or expense text"></progress>
+      </header>
+      <div class="wizard-fullscreen-body" id="expense-editor-body"></div>
+      <div id="expense-editor-footer"></div>
     </div>
   </div>
 
-  <!-- Add / Edit Stop Modal -->
-  <div class="ios-install-backdrop no-print" id="stop-editor-modal" role="dialog" aria-modal="true" aria-labelledby="stop-editor-title" aria-hidden="true">
-    <div class="ios-install-sheet upgrade-modal-sheet expense-editor-sheet">
-      <div class="sheet-grab-handle" aria-hidden="true"></div>
-      <div class="upgrade-modal-head">
-        <div>
-          <h2 class="ios-install-title m-0" id="stop-editor-title">Edit Stop</h2>
-          <p class="ios-install-desc m-0" id="stop-editor-subtitle">Pick a place, set its time, and add an optional estimate.</p>
+  <!-- Full-Screen Add / Edit Stop Page -->
+  <div class="ios-install-backdrop wizard-fullscreen-backdrop no-print" id="stop-editor-modal" role="dialog" aria-modal="true" aria-labelledby="stop-editor-title" aria-hidden="true">
+    <div class="wizard-fullscreen-shell">
+      <header class="wizard-topbar">
+        <div class="wizard-topbar-inner">
+          <button type="button" class="btn btn-icon btn-ghost" data-stop-ed-action="close" aria-label="Back from stop editor" title="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="wizard-topbar-copy">
+            <h2 class="wizard-topbar-title m-0" id="stop-editor-title">Add Stop</h2>
+            <p class="wizard-topbar-sub m-0" id="stop-editor-subtitle">Drop a screenshot, paste a Maps link, or enter details manually.</p>
+          </div>
+          <div class="wizard-topbar-actions"></div>
         </div>
-        <button type="button" class="btn btn-icon btn-ghost" data-stop-ed-action="close" aria-label="Close stop editor" title="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
-      <div id="stop-editor-body"></div>
+        <progress class="m3-linear-progress wizard-topbar-progress is-hidden" id="stop-editor-progress" aria-label="Reading place details"></progress>
+      </header>
+      <div class="wizard-fullscreen-body" id="stop-editor-body"></div>
+      <div id="stop-editor-footer"></div>
     </div>
   </div>
 

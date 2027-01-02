@@ -76,7 +76,6 @@ import {
   computeTravelerBalances,
   describeExpenseSplit,
   formatBalancesShareText,
-  parseQuickExpenseOffline,
 } from './shared/splits.ts';
 import {
   dataUrlToBlob,
@@ -111,7 +110,6 @@ import { BalancesViewController, type ExpenseListFilter } from './ui/balancesVie
 import {
   buildBookingIconLabel,
   buildBookingIconSvg,
-  compressImageForAi,
   copyToClipboard,
   downloadFile,
   escapeHtml,
@@ -163,7 +161,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
   let activePdfBlobUrl: string | null = null;
   let openStopIds = new Set<string>();
   let weatherCache: Record<string, EnrichedWeatherSnapshot> = {};
-  let pendingReceiptFile: File | null = null;
   let pendingWalletScan: {
     documentType: string;
     summary: string;
@@ -656,6 +653,10 @@ import { TripWizardController } from './ui/tripWizard.ts';
     getExpenses: () => Object.values(expensesMap),
     getSettlements: () => Object.values(settlementsMap),
     getDefaultPayerId,
+    getIdToken: async () => {
+      if (!cloudSync) return '';
+      return await cloudSync.getIdToken();
+    },
     getExpenseFilter: () => expenseListFilter,
     getActiveDay: () => Number(progress?.activeDay) || 1,
     getStopsForDay: (day: number) => getStopsForDay(day),
@@ -3752,118 +3753,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     qrCaption.textContent = res.caption;
   }
 
-  /* ---------- Quick Expense Submit (Offline Regex + Optional AI) ---------- */
-  async function handleQuickExpenseSubmit(): Promise<void> {
-    if (!activeTrip) return;
-    const noteEl = document.getElementById('ai-expense-note') as HTMLInputElement | null;
-    const statusEl = document.getElementById('ai-expense-status');
-    const note = noteEl?.value.trim() || '';
-    if (!note && !pendingReceiptFile) {
-      showToast('Type an expense (e.g., Dinner 2400 UPI) or attach a receipt.');
-      return;
-    }
-
-    const modeIds = activeTrip.paymentBuckets.map((b) => b.id);
-    const defaultPayerId = getDefaultPayerId();
-
-    if (pendingReceiptFile && navigator.onLine !== false) {
-      if (statusEl) statusEl.textContent = 'Reading receipt…';
-      try {
-        const idToken = cloudSync ? await cloudSync.getIdToken() : '';
-        if (!idToken) {
-          if (statusEl) statusEl.textContent = 'Sign in with Google to scan receipts — saved offline.';
-          return;
-        }
-        const image = await compressImageForAi(pendingReceiptFile);
-        const res = await fetch('./api/ai', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            mode: 'expense',
-            note,
-            image,
-            tripSummary: activeTrip.title,
-            totalDays: activeTrip.totalDays,
-            activeDay: progress?.activeDay || 1,
-            travelers: activeTrip.travelers
-              .filter((t) => !t.isFormer)
-              .map((t) => ({ id: t.id, name: t.name })),
-            paymentModes: modeIds,
-          }),
-        });
-        const json = (await res.json().catch(() => ({}))) as {
-          expense?: {
-            amount: number;
-            title: string;
-            paymentMode: string;
-            category: string;
-            suggestedDay: number;
-            paidByTravelerId: string;
-            splitMode: 'equal' | 'selected';
-            participantIds: string[];
-            note: string;
-          };
-        };
-        if (res.ok && json.expense) {
-          pendingReceiptFile = null;
-          document.getElementById('ai-receipt-meta')?.classList.remove('is-visible');
-          if (noteEl) noteEl.value = '';
-          if (statusEl) statusEl.textContent = '';
-          const activeTravelers = activeTrip.travelers.filter((t) => !t.isFormer);
-          const pool = activeTravelers.length ? activeTravelers : activeTrip.travelers;
-          const activeIds = new Set(pool.map((t) => t.id));
-          const safeParticipants = json.expense.participantIds.filter((id) => activeIds.has(id));
-          const safePayer = activeIds.has(json.expense.paidByTravelerId)
-            ? json.expense.paidByTravelerId
-            : defaultPayerId;
-          balancesView.openExpenseEditor({
-            title: json.expense.title,
-            amount: json.expense.amount,
-            day: json.expense.suggestedDay,
-            category: json.expense.category,
-            paymentMode: json.expense.paymentMode,
-            payers: [{ travelerId: safePayer, amount: json.expense.amount }],
-            splitMode: json.expense.splitMode,
-            participants: safeParticipants.length
-              ? safeParticipants.map((id) => ({ travelerId: id }))
-              : pool.map((t) => ({ travelerId: t.id })),
-            note: json.expense.note,
-          });
-          return;
-        }
-      } catch {
-        /* fallback to offline parser below */
-      }
-      if (statusEl) statusEl.textContent = '';
-    }
-
-    const parsed = parseQuickExpenseOffline(note, activeTrip.travelers, defaultPayerId, modeIds);
-    if (parsed.amount <= 0) {
-      balancesView.openExpenseEditor({ title: parsed.title, paymentMode: parsed.paymentMode, category: parsed.category });
-      return;
-    }
-
-    const exp: ExpenseEntry = {
-      id: makeSafeId('ex'),
-      title: parsed.title,
-      day: progress?.activeDay || 1,
-      category: parsed.category,
-      paymentMode: parsed.paymentMode,
-      amount: parsed.amount,
-      payers: [{ travelerId: parsed.paidByTravelerId || defaultPayerId, amount: parsed.amount }],
-      splitMode: parsed.splitMode,
-      participants: parsed.participantIds.map((id) => ({ travelerId: id })),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    saveExpense(exp);
-    if (noteEl) noteEl.value = '';
-    showToast(`Added ${exp.title} (${formatINR(exp.amount)})`);
-  }
-
   /* ---------- Theme & Full Render ---------- */
   let themeTransitionSeq = 0;
   let activeThemeTransition: { skipTransition?: () => void } | null = null;
@@ -5550,16 +5439,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
       (el as HTMLInputElement).value = '';
       return;
     }
-    if (el.id === 'ai-receipt-input') {
-      const file = (el as HTMLInputElement).files?.[0];
-      if (file) {
-        pendingReceiptFile = file;
-        const nameEl = document.getElementById('ai-receipt-name');
-        if (nameEl) nameEl.textContent = file.name;
-        document.getElementById('ai-receipt-meta')?.classList.add('is-visible');
-      }
-      return;
-    }
     if (el.id === 'offline-updates-import-input') {
       const file = (el as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -5695,11 +5574,6 @@ import { TripWizardController } from './ui/tripWizard.ts';
     const form = e.target as HTMLFormElement | null;
     if (!form) return;
 
-    if (form.hasAttribute('data-ai-expense-form')) {
-      e.preventDefault();
-      void handleQuickExpenseSubmit();
-      return;
-    }
     if (form.hasAttribute('data-add-packing-form') && progress && activeTrip) {
       e.preventDefault();
       const inp = document.getElementById('packing-add-input') as HTMLInputElement | null;

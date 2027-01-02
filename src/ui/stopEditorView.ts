@@ -8,7 +8,7 @@ import {
   parseTimeRange,
 } from '../shared/stopSchedule.ts';
 import { makeSafeId, type StopSlot, type TripDefinition, type TripStop } from '../shared/tripModel.ts';
-import { escapeHtml } from './domUtils.ts';
+import { compressImageForAi, escapeHtml } from './domUtils.ts';
 
 export interface StopEditorSavePayload {
   mode: 'create' | 'edit_custom' | 'edit_plan';
@@ -73,6 +73,14 @@ export class StopEditorViewController {
   private moreDetailsOpen = false;
   private titleErr = '';
 
+  // Booking-style capture strip state (Add mode only)
+  private showPasteText = false;
+  private pasteText = '';
+  private captureBusy = false;
+  private captureMsg = '';
+  private captureError = '';
+  private uploadedPhotoName = '';
+
   // Online-only Mappls Autosuggest availability + ephemeral search state
   private placesConfigured: boolean | null = null;
   private placesCheckPromise: Promise<boolean> | null = null;
@@ -105,6 +113,7 @@ export class StopEditorViewController {
     this.mapQuery = '';
     this.moreDetailsOpen = false;
     this.titleErr = '';
+    this.resetCaptureState();
     this.resetSearchState();
     this.render();
     openManagedModal(this.modal);
@@ -152,6 +161,7 @@ export class StopEditorViewController {
     this.mapQuery = stop.maps?.[0]?.query || stop.mapQuery || '';
     this.moreDetailsOpen = Boolean(this.mapQuery && this.mapQuery !== this.title);
     this.titleErr = '';
+    this.resetCaptureState();
     this.resetSearchState();
     this.render();
     openManagedModal(this.modal);
@@ -161,7 +171,240 @@ export class StopEditorViewController {
   public close(): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);
     this.searchAbort?.abort();
+    this.resetCaptureState();
     closeManagedModal(this.modal);
+  }
+
+  private resetCaptureState(): void {
+    this.showPasteText = false;
+    this.pasteText = '';
+    this.captureBusy = false;
+    this.captureMsg = '';
+    this.captureError = '';
+    this.uploadedPhotoName = '';
+    this.setProgress(false);
+  }
+
+  private setProgress(active: boolean): void {
+    const el = document.getElementById('stop-editor-progress');
+    if (el) el.classList.toggle('is-hidden', !active);
+  }
+
+  private applyExtractedStop(
+    parsed: {
+      title?: string;
+      slot?: string;
+      startTime?: string;
+      endTime?: string;
+      est?: number;
+      desc?: string;
+      mapQuery?: string;
+      suggestedDay?: number;
+    },
+    sourceLabel: string
+  ): void {
+    const trip = this.opts.getTrip();
+    if (!trip) return;
+    if (parsed.title) this.title = parsed.title.slice(0, 140);
+    if (parsed.mapQuery) {
+      this.mapQuery = parsed.mapQuery.slice(0, 200);
+      if (this.mapQuery !== this.title) this.moreDetailsOpen = true;
+    }
+    if (parsed.slot && ['Morning', 'Afternoon', 'Evening', 'Night'].includes(parsed.slot)) {
+      this.fallbackSlot = parsed.slot as StopSlot;
+    }
+    if (parsed.startTime && /^\d{2}:\d{2}$/.test(parsed.startTime)) {
+      this.isFlexibleTime = false;
+      this.startMin = hhmmToMinutes(parsed.startTime, this.startMin);
+      if (parsed.endTime && /^\d{2}:\d{2}$/.test(parsed.endTime)) {
+        this.endMin = hhmmToMinutes(parsed.endTime, (this.startMin + 120) % 1440);
+      } else {
+        this.endMin = (this.startMin + 120) % 1440;
+      }
+      this.endsNextDay = this.endMin < this.startMin;
+    }
+    if (typeof parsed.est === 'number' && parsed.est > 0) {
+      this.est = Math.round(parsed.est);
+    }
+    if (parsed.desc) this.desc = parsed.desc.slice(0, 360);
+    if (typeof parsed.suggestedDay === 'number' && parsed.suggestedDay >= 1 && parsed.suggestedDay <= trip.totalDays) {
+      this.targetDay = Math.round(parsed.suggestedDay);
+    }
+    this.titleErr = '';
+    this.captureError = '';
+    this.captureMsg = `Filled from ${sourceLabel} — review details below.`;
+    this.opts.showToast(`Filled from ${sourceLabel}.`);
+  }
+
+  private async handlePhotoFile(file: File): Promise<void> {
+    const trip = this.opts.getTrip();
+    if (!trip || this.captureBusy) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      this.captureError = 'Please upload a JPG, PNG, or WebP photo or screenshot.';
+      this.render();
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      this.captureError = 'Image must be under 5 MB.';
+      this.render();
+      return;
+    }
+    this.syncFields();
+    this.uploadedPhotoName = file.name;
+    this.captureError = '';
+    if (navigator.onLine === false) {
+      this.captureMsg = 'Offline — enter the stop details below.';
+      this.render();
+      return;
+    }
+    this.captureBusy = true;
+    this.captureMsg = 'Reading place details…';
+    this.setProgress(true);
+    this.render();
+    try {
+      const token = await this.opts.getIdToken();
+      if (!token) {
+        this.captureError = 'Sign in with Google to extract stops from screenshots.';
+        return;
+      }
+      const image = await compressImageForAi(file);
+      const regionHint = trip.days.find((d) => d.day === this.targetDay)?.region || '';
+      const res = await fetch('./api/ai', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          mode: 'stop_parse',
+          text: this.pasteText.trim(),
+          image,
+          tripSummary: trip.title,
+          totalDays: trip.totalDays,
+          activeDay: this.targetDay,
+          regionHint,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        stop?: {
+          title?: string;
+          slot?: string;
+          startTime?: string;
+          endTime?: string;
+          est?: number;
+          desc?: string;
+          mapQuery?: string;
+          suggestedDay?: number;
+        } | null;
+        error?: string;
+        summary?: string;
+      };
+      if (res.ok && json.stop?.title) {
+        this.applyExtractedStop(json.stop, 'screenshot');
+      } else {
+        this.captureError = json.error || json.summary || 'Could not read place — enter details below.';
+      }
+    } catch {
+      this.captureError = 'Could not reach AI right now — enter details below.';
+    } finally {
+      this.captureBusy = false;
+      this.setProgress(false);
+      this.render();
+    }
+  }
+
+  private async handlePasteExtract(): Promise<void> {
+    const trip = this.opts.getTrip();
+    if (!trip || this.captureBusy) return;
+    const pasteEl = document.getElementById('stop-ed-paste-text') as HTMLTextAreaElement | null;
+    if (pasteEl) this.pasteText = pasteEl.value;
+    const raw = this.pasteText.trim();
+    if (!raw) {
+      this.captureError = 'Paste a Google Maps link, WhatsApp message, or place note first.';
+      this.render();
+      return;
+    }
+    this.syncFields();
+    this.captureError = '';
+
+    // Instant offline Google Maps URL parsing
+    const urlMatch = raw.match(/https?:\/\/\S+/i);
+    if (urlMatch) {
+      const parsedMap = parseGoogleMapsUrl(urlMatch[0]);
+      if (parsedMap?.title) {
+        this.applyExtractedStop(
+          {
+            title: parsedMap.title,
+            mapQuery: parsedMap.mapQuery || parsedMap.title,
+          },
+          'Maps link'
+        );
+        this.render();
+        return;
+      }
+    }
+
+    if (navigator.onLine === false) {
+      this.title = raw.slice(0, 140);
+      this.captureMsg = 'Filled offline — adjust timings and estimate below.';
+      this.render();
+      return;
+    }
+
+    this.captureBusy = true;
+    this.captureMsg = 'Extracting place details…';
+    this.setProgress(true);
+    this.render();
+    try {
+      const token = await this.opts.getIdToken();
+      if (!token) {
+        this.title = raw.slice(0, 140);
+        this.captureMsg = 'Sign in with Google for smart extraction — filled title below.';
+        return;
+      }
+      const regionHint = trip.days.find((d) => d.day === this.targetDay)?.region || '';
+      const res = await fetch('./api/ai', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          mode: 'stop_parse',
+          text: raw,
+          tripSummary: trip.title,
+          totalDays: trip.totalDays,
+          activeDay: this.targetDay,
+          regionHint,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        stop?: {
+          title?: string;
+          slot?: string;
+          startTime?: string;
+          endTime?: string;
+          est?: number;
+          desc?: string;
+          mapQuery?: string;
+          suggestedDay?: number;
+        } | null;
+        error?: string;
+      };
+      if (res.ok && json.stop?.title) {
+        this.applyExtractedStop(json.stop, 'pasted text');
+      } else {
+        this.title = raw.slice(0, 140);
+        this.captureError = json.error || 'Could not auto-extract details — filled title below.';
+      }
+    } catch {
+      this.title = raw.slice(0, 140);
+      this.captureError = 'Could not reach AI right now — filled title below.';
+    } finally {
+      this.captureBusy = false;
+      this.setProgress(false);
+      this.render();
+    }
   }
 
   private resetSearchState(): void {
@@ -279,6 +522,7 @@ export class StopEditorViewController {
   private render(): void {
     const trip = this.opts.getTrip();
     const body = document.getElementById('stop-editor-body');
+    const footerEl = document.getElementById('stop-editor-footer');
     const titleEl = document.getElementById('stop-editor-title');
     const subEl = document.getElementById('stop-editor-subtitle');
     if (!trip || !body) return;
@@ -291,7 +535,9 @@ export class StopEditorViewController {
     if (subEl) {
       subEl.textContent = isProposal
         ? 'Sent to the trip owner for review in Group → Conflicts.'
-        : 'Pick a place, set its time, and add an optional estimate.';
+        : this.mode === 'create'
+          ? 'Drop a screenshot, paste a Maps link, or enter details manually.'
+          : 'Adjust place, timing, or estimate.';
     }
 
     const dayOpts = trip.days
@@ -307,21 +553,69 @@ export class StopEditorViewController {
     const startVal = minutesToHHMM(this.startMin);
     const endVal = minutesToHHMM(this.endMin);
 
-    body.innerHTML =
-      '<div class="stop-editor-stack">' +
-        '<div class="form-field stop-title-field">' +
-          '<label for="stop-ed-title" class="stop-title-label">' +
-            '<span>Place or activity <span class="req-star" aria-hidden="true">*</span></span>' +
-            '<span id="stop-ed-places-badge" class="places-live-hint is-hidden">Mappls autocomplete</span>' +
-          '</label>' +
-          `<input id="stop-ed-title" type="text" class="text-input${this.titleErr ? ' is-invalid' : ''}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="stop-ed-suggest-list" aria-expanded="false" maxlength="140" placeholder="e.g., Hawa Mahal or Tapri Central" value="${escapeHtml(this.title)}" aria-invalid="${this.titleErr ? 'true' : 'false'}" />` +
-          '<div id="stop-ed-suggest-wrap" class="stop-suggest-wrap is-hidden"></div>' +
-          (this.titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.titleErr)}</p>` : '') +
-        '</div>' +
+    const captureHtml = this.mode === 'create'
+      ? '<div class="wizard-hero-card editor-capture-card">' +
+          '<div class="wizard-dropzone" id="stop-ed-dropzone">' +
+            '<div class="wizard-dropzone-copy">' +
+              '<strong>Drop screenshot or ticket</strong>' +
+              '<span>JPG, PNG, WebP (max 5 MB) · fills place, time &amp; estimate below</span>' +
+            '</div>' +
+            `<label class="btn btn-primary btn-sm${this.captureBusy ? ' is-disabled' : ''}" for="stop-ed-photo-input">${this.captureBusy ? 'Reading…' : '+ Upload'}</label>` +
+            `<input id="stop-ed-photo-input" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only"${this.captureBusy ? ' disabled' : ''} />` +
+          '</div>' +
+          (this.uploadedPhotoName
+            ? '<div class="wizard-doc-chips mt-xs">' +
+                `<span class="wizard-doc-chip"><span>${escapeHtml(this.uploadedPhotoName)}</span></span>` +
+              '</div>'
+            : '') +
+          '<div class="wizard-bookings-toolbar mt-sm">' +
+            '<span class="wizard-sub-label">Or enter details</span>' +
+            '<div class="wizard-bookings-toolbar-btns">' +
+              `<button type="button" class="btn btn-sm btn-ghost" data-stop-ed-action="toggle-paste">${this.showPasteText ? 'Hide paste' : 'Paste text'}</button>` +
+            '</div>' +
+          '</div>' +
+          (this.showPasteText
+            ? '<div class="wizard-paste-row mt-xs">' +
+                `<textarea id="stop-ed-paste-text" class="text-input wizard-paste-box" rows="2" maxlength="2000" placeholder="Paste a Google Maps link, WhatsApp message, or place note…">${escapeHtml(this.pasteText)}</textarea>` +
+                `<button type="button" class="btn btn-sm btn-primary" data-stop-ed-action="extract-paste"${this.captureBusy ? ' disabled' : ''}>Extract</button>` +
+              '</div>'
+            : '') +
+          (this.captureError
+            ? `<p class="wizard-field-error mt-xs" role="alert">${escapeHtml(this.captureError)}</p>`
+            : this.captureMsg
+              ? `<p class="ai-status-msg mt-xs" role="status" aria-live="polite">${escapeHtml(this.captureMsg)}</p>`
+              : '') +
+        '</div>'
+      : '';
 
-        '<div class="form-field">' +
-          '<label for="stop-ed-day">Day</label>' +
-          `<select id="stop-ed-day" class="form-select">${dayOpts}</select>` +
+    body.innerHTML =
+      '<div class="wizard-canvas">' +
+        captureHtml +
+        '<div class="wizard-hero-card stop-editor-stack">' +
+          '<div class="form-field stop-title-field">' +
+            '<label for="stop-ed-title" class="stop-title-label">' +
+              '<span>Place or activity <span class="req-star" aria-hidden="true">*</span></span>' +
+              '<span id="stop-ed-places-badge" class="places-live-hint is-hidden">Mappls autocomplete</span>' +
+            '</label>' +
+            `<input id="stop-ed-title" type="text" class="text-input${this.titleErr ? ' is-invalid' : ''}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="stop-ed-suggest-list" aria-expanded="false" maxlength="140" placeholder="e.g., Hawa Mahal or Tapri Central" value="${escapeHtml(this.title)}" aria-invalid="${this.titleErr ? 'true' : 'false'}" />` +
+            '<div id="stop-ed-suggest-wrap" class="stop-suggest-wrap is-hidden"></div>' +
+            (this.titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(this.titleErr)}</p>` : '') +
+          '</div>' +
+
+          '<div class="form-field">' +
+            '<label for="stop-ed-day">Day</label>' +
+            `<select id="stop-ed-day" class="form-select">${dayOpts}</select>` +
+          '</div>' +
+
+          '<div class="form-field">' +
+            '<label for="stop-ed-est">Estimated Cost (₹)</label>' +
+            `<input id="stop-ed-est" type="number" min="0" step="10" class="text-input tabular" placeholder="0" value="${this.est > 0 ? this.est : ''}" />` +
+          '</div>' +
+
+          '<div class="form-field">' +
+            '<label for="stop-ed-desc">Note (optional)</label>' +
+            `<input id="stop-ed-desc" type="text" class="text-input" maxlength="360" placeholder="e.g., Entry ticket, reminder, or what not to miss" value="${escapeHtml(this.desc)}" />` +
+          '</div>' +
         '</div>' +
 
         '<div class="exp-section-box stop-timing-box">' +
@@ -346,16 +640,6 @@ export class StopEditorViewController {
           '<p class="stop-timing-preview mt-xs" id="stop-ed-timing-preview"></p>' +
         '</div>' +
 
-        '<div class="form-field">' +
-          '<label for="stop-ed-est">Estimated Cost (₹)</label>' +
-          `<input id="stop-ed-est" type="number" min="0" step="10" class="text-input tabular" placeholder="0" value="${this.est > 0 ? this.est : ''}" />` +
-        '</div>' +
-
-        '<div class="form-field">' +
-          '<label for="stop-ed-desc">Note (optional)</label>' +
-          `<input id="stop-ed-desc" type="text" class="text-input" maxlength="360" placeholder="e.g., Entry ticket, reminder, or what not to miss" value="${escapeHtml(this.desc)}" />` +
-        '</div>' +
-
         `<details class="stop-more-details" id="stop-ed-more-details"${this.moreDetailsOpen ? ' open' : ''}>` +
           '<summary class="stop-more-summary">More details <span class="stop-more-hint">Maps link</span></summary>' +
           '<div class="stop-more-body">' +
@@ -365,17 +649,22 @@ export class StopEditorViewController {
             '</div>' +
           '</div>' +
         '</details>' +
-
-        '<div class="wizard-footer expense-editor-footer">' +
-          (canDelete
-            ? `<button type="button" class="btn btn-sm btn-danger-outline" data-stop-ed-action="delete">${escapeHtml(deleteLabel)}</button>`
-            : '<span></span>') +
-          '<div class="expense-editor-footer-right">' +
-            '<button type="button" class="btn btn-sm btn-ghost" data-stop-ed-action="close">Cancel</button>' +
-            `<button type="button" class="btn btn-sm btn-primary" data-stop-ed-action="save">${escapeHtml(saveLabel)}</button>` +
-          '</div>' +
-        '</div>' +
       '</div>';
+
+    if (footerEl) {
+      footerEl.innerHTML =
+        '<footer class="wizard-bottom-bar">' +
+          '<div class="wizard-bottom-inner editor-footer-inner">' +
+            (canDelete
+              ? `<button type="button" class="btn btn-sm btn-danger-outline" data-stop-ed-action="delete">${escapeHtml(deleteLabel)}</button>`
+              : '<span></span>') +
+            '<div class="wizard-bottom-actions">' +
+              '<button type="button" class="btn btn-ghost" data-stop-ed-action="close">Cancel</button>' +
+              `<button type="button" class="btn btn-primary" data-stop-ed-action="save"${this.captureBusy ? ' disabled' : ''}>${escapeHtml(saveLabel)}</button>` +
+            '</div>' +
+          '</div>' +
+        '</footer>';
+    }
 
     this.renderSearchSection();
     this.renderTimingPreview();
@@ -550,6 +839,20 @@ export class StopEditorViewController {
         this.close();
         return;
       }
+      if (action === 'toggle-paste') {
+        const pasteEl = document.getElementById('stop-ed-paste-text') as HTMLTextAreaElement | null;
+        if (pasteEl) this.pasteText = pasteEl.value;
+        this.syncFields();
+        this.showPasteText = !this.showPasteText;
+        this.captureError = '';
+        this.render();
+        if (this.showPasteText) document.getElementById('stop-ed-paste-text')?.focus();
+        return;
+      }
+      if (action === 'extract-paste') {
+        void this.handlePasteExtract();
+        return;
+      }
       if (action === 'delete' && this.origStop && (this.mode === 'edit_custom' || this.mode === 'edit_plan')) {
         const id = this.origStop.id;
         const day = this.origDay;
@@ -608,6 +911,13 @@ export class StopEditorViewController {
     document.addEventListener('change', (e) => {
       const target = e.target as HTMLInputElement | HTMLSelectElement | null;
       if (!target || !this.modal?.contains(target)) return;
+      if (target.id === 'stop-ed-photo-input') {
+        const inputEl = target as HTMLInputElement;
+        const file = inputEl.files?.[0];
+        if (file) void this.handlePhotoFile(file);
+        inputEl.value = '';
+        return;
+      }
       if (target.id === 'stop-ed-flexible') {
         this.syncFields();
         this.isFlexibleTime = (target as HTMLInputElement).checked;
@@ -640,6 +950,10 @@ export class StopEditorViewController {
     document.addEventListener('input', (e) => {
       const target = e.target as HTMLInputElement | null;
       if (!target || !this.modal?.contains(target)) return;
+      if (target.id === 'stop-ed-paste-text') {
+        this.pasteText = target.value;
+        return;
+      }
       if (target.id === 'stop-ed-title') {
         if (/^https?:\/\//i.test(target.value.trim())) {
           this.searchSuggestions = [];
@@ -654,6 +968,28 @@ export class StopEditorViewController {
       if (target.id === 'stop-ed-map' && /^https?:\/\//i.test(target.value.trim())) {
         this.applyGoogleMapsUrlIfPresent(target.value.trim(), 'map');
       }
+    });
+
+    this.modal?.addEventListener('dragover', (e) => {
+      const target = e.target as HTMLElement | null;
+      const dz = target?.closest('#stop-ed-dropzone');
+      if (!dz) return;
+      e.preventDefault();
+      dz.classList.add('is-dragover');
+    });
+    this.modal?.addEventListener('dragleave', (e) => {
+      const target = e.target as HTMLElement | null;
+      const dz = target?.closest('#stop-ed-dropzone');
+      if (dz && !dz.contains(e.relatedTarget as Node | null)) dz.classList.remove('is-dragover');
+    });
+    this.modal?.addEventListener('drop', (e) => {
+      const target = e.target as HTMLElement | null;
+      const dz = target?.closest('#stop-ed-dropzone');
+      if (!dz) return;
+      e.preventDefault();
+      dz.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) void this.handlePhotoFile(file);
     });
   }
 }

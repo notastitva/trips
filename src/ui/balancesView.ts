@@ -4,6 +4,7 @@ import {
   computeSimplifiedSettlements,
   computeTravelerBalances,
   isValidUpiId,
+  parseQuickExpenseOffline,
   resolveExpensePayers,
   validateExpenseSplit,
 } from '../shared/splits.ts';
@@ -15,7 +16,7 @@ import {
   type TripDefinition,
 } from '../shared/tripModel.ts';
 import { closeManagedModal, openManagedModal } from '../shared/modalFocus.ts';
-import { buildExpenseCategoryIconSvg, escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
+import { buildExpenseCategoryIconSvg, compressImageForAi, escapeHtml, formatINR, renderAvatar } from './domUtils.ts';
 
 export type ExpenseListFilter = 'all' | 'i_paid' | 'my_share';
 
@@ -31,6 +32,7 @@ export interface BalancesViewOptions {
   getExpenses: () => ExpenseEntry[];
   getSettlements: () => SettlementEntry[];
   getDefaultPayerId: () => string;
+  getIdToken?: () => Promise<string>;
   getExpenseFilter?: () => ExpenseListFilter;
   getActiveDay?: () => number;
   getStopsForDay?: (day: number) => ExpenseStopOption[];
@@ -58,6 +60,14 @@ export class BalancesViewController {
   private editorErrors: Record<string, string> = {};
   private editedExactIds = new Set<string>();
   private upiEditKey = '';
+
+  // Booking-style capture strip state (Add mode only)
+  private showPasteText = false;
+  private pasteText = '';
+  private captureBusy = false;
+  private captureMsg = '';
+  private captureError = '';
+  private uploadedReceiptName = '';
 
   constructor(opts: BalancesViewOptions) {
     this.opts = opts;
@@ -415,8 +425,248 @@ export class BalancesViewController {
     }
 
     this.editorErrors = {};
+    this.showPasteText = false;
+    this.pasteText = '';
+    this.captureBusy = false;
+    this.captureMsg = '';
+    this.captureError = '';
+    this.uploadedReceiptName = '';
     this.renderEditorModal();
     openManagedModal(this.modal);
+  }
+
+  private setProgress(active: boolean): void {
+    const el = document.getElementById('expense-editor-progress');
+    if (el) el.classList.toggle('is-hidden', !active);
+  }
+
+  private applyExtractedExpense(
+    parsed: {
+      amount?: number;
+      title?: string;
+      paymentMode?: string;
+      category?: string;
+      suggestedDay?: number;
+      paidByTravelerId?: string;
+      splitMode?: 'equal' | 'selected';
+      participantIds?: string[];
+      note?: string;
+    },
+    sourceLabel: string
+  ): void {
+    const trip = this.opts.getTrip();
+    const draft = this.editingDraft;
+    if (!trip || !draft) return;
+    const pool = this.getEligibleTravelers(trip);
+    const poolIds = new Set(pool.map((t) => t.id));
+    const defaultPayerId = this.opts.getDefaultPayerId();
+    const safePayer = parsed.paidByTravelerId && poolIds.has(parsed.paidByTravelerId)
+      ? parsed.paidByTravelerId
+      : poolIds.has(defaultPayerId)
+        ? defaultPayerId
+        : pool[0]?.id || defaultPayerId;
+    const amt = Math.max(0, Math.round(Number(parsed.amount) || 0));
+
+    if (parsed.title) draft.title = parsed.title.slice(0, 120);
+    if (amt > 0) draft.amount = amt;
+    if (typeof parsed.suggestedDay === 'number' && parsed.suggestedDay >= 1 && parsed.suggestedDay <= trip.totalDays) {
+      draft.day = Math.round(parsed.suggestedDay);
+      this.dayChosen = true;
+    } else if (!this.dayChosen) {
+      draft.day = this.opts.getActiveDay?.() ?? 1;
+      this.dayChosen = true;
+    }
+    if (parsed.category && trip.spendCategories.some((c) => c.id === parsed.category)) {
+      draft.category = parsed.category;
+    }
+    if (parsed.paymentMode && trip.paymentBuckets.some((b) => b.id === parsed.paymentMode)) {
+      draft.paymentMode = parsed.paymentMode;
+    }
+    if (parsed.note) draft.note = parsed.note.slice(0, 240);
+
+    draft.payers = [{ travelerId: safePayer, amount: draft.amount }];
+    this.multiPayerOpen = false;
+    const safeParts = (parsed.participantIds || []).filter((id) => poolIds.has(id));
+    if (parsed.splitMode === 'selected' && safeParts.length > 0) {
+      draft.splitMode = 'selected';
+      draft.participants = safeParts.map((id) => ({ travelerId: id }));
+    } else if (draft.splitMode === 'equal') {
+      draft.participants = pool.map((t) => ({ travelerId: t.id, shares: 1 }));
+    }
+    this.editorErrors = {};
+    this.captureError = '';
+    this.captureMsg = `Filled from ${sourceLabel} — review details and split below.`;
+    this.opts.showToast(`Filled from ${sourceLabel}.`);
+  }
+
+  private async handleReceiptFile(file: File): Promise<void> {
+    const trip = this.opts.getTrip();
+    if (!trip || !this.editingDraft || this.captureBusy) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      this.captureError = 'Please upload a JPG, PNG, or WebP receipt photo.';
+      this.renderEditorModal();
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      this.captureError = 'Receipt image must be under 5 MB.';
+      this.renderEditorModal();
+      return;
+    }
+    this.syncEditorFields();
+    this.uploadedReceiptName = file.name;
+    this.captureError = '';
+    if (navigator.onLine === false) {
+      this.captureMsg = 'Offline — enter the bill details below.';
+      this.renderEditorModal();
+      return;
+    }
+    this.captureBusy = true;
+    this.captureMsg = 'Reading receipt…';
+    this.setProgress(true);
+    this.renderEditorModal();
+    try {
+      const idToken = (await this.opts.getIdToken?.()) || '';
+      if (!idToken) {
+        this.captureError = 'Sign in with Google to scan receipts automatically.';
+        return;
+      }
+      const image = await compressImageForAi(file);
+      const activeTravelers = this.getEligibleTravelers(trip);
+      const res = await fetch('./api/ai', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          mode: 'expense',
+          note: this.pasteText.trim(),
+          image,
+          tripSummary: trip.title,
+          totalDays: trip.totalDays,
+          activeDay: this.editingDraft.day || this.opts.getActiveDay?.() || 1,
+          travelers: activeTravelers.map((t) => ({ id: t.id, name: t.name })),
+          paymentModes: trip.paymentBuckets.map((b) => b.id),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        expense?: {
+          amount: number;
+          title: string;
+          paymentMode: string;
+          category: string;
+          suggestedDay: number;
+          paidByTravelerId: string;
+          splitMode: 'equal' | 'selected';
+          participantIds: string[];
+          note: string;
+        };
+        error?: string;
+      };
+      if (res.ok && json.expense) {
+        this.applyExtractedExpense(json.expense, 'receipt');
+      } else {
+        this.captureError = json.error || 'Could not read receipt — enter details below.';
+      }
+    } catch {
+      this.captureError = 'Could not reach AI right now — enter details below.';
+    } finally {
+      this.captureBusy = false;
+      this.setProgress(false);
+      this.renderEditorModal();
+    }
+  }
+
+  private async handlePasteExtract(): Promise<void> {
+    const trip = this.opts.getTrip();
+    if (!trip || !this.editingDraft || this.captureBusy) return;
+    const pasteEl = document.getElementById('exp-ed-paste-text') as HTMLTextAreaElement | null;
+    if (pasteEl) this.pasteText = pasteEl.value;
+    const raw = this.pasteText.trim();
+    if (!raw) {
+      this.captureError = 'Paste a UPI alert, bank SMS, or quick expense note first.';
+      this.renderEditorModal();
+      return;
+    }
+    this.syncEditorFields();
+    this.captureError = '';
+    const activeTravelers = this.getEligibleTravelers(trip);
+    const modeIds = trip.paymentBuckets.map((b) => b.id);
+    const defaultPayerId = this.opts.getDefaultPayerId();
+
+    const applyOffline = () => {
+      const parsed = parseQuickExpenseOffline(raw, activeTravelers, defaultPayerId, modeIds);
+      this.applyExtractedExpense(
+        {
+          amount: parsed.amount,
+          title: parsed.title,
+          paymentMode: parsed.paymentMode,
+          category: parsed.category,
+          paidByTravelerId: parsed.paidByTravelerId,
+          splitMode: parsed.splitMode === 'selected' ? 'selected' : 'equal',
+          participantIds: parsed.participantIds,
+        },
+        'pasted text'
+      );
+    };
+
+    if (navigator.onLine === false || !this.opts.getIdToken) {
+      applyOffline();
+      this.renderEditorModal();
+      return;
+    }
+
+    this.captureBusy = true;
+    this.captureMsg = 'Extracting expense details…';
+    this.setProgress(true);
+    this.renderEditorModal();
+    try {
+      const idToken = await this.opts.getIdToken();
+      if (!idToken) {
+        applyOffline();
+        return;
+      }
+      const res = await fetch('./api/ai', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          mode: 'expense',
+          note: raw,
+          tripSummary: trip.title,
+          totalDays: trip.totalDays,
+          activeDay: this.editingDraft.day || this.opts.getActiveDay?.() || 1,
+          travelers: activeTravelers.map((t) => ({ id: t.id, name: t.name })),
+          paymentModes: modeIds,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        expense?: {
+          amount: number;
+          title: string;
+          paymentMode: string;
+          category: string;
+          suggestedDay: number;
+          paidByTravelerId: string;
+          splitMode: 'equal' | 'selected';
+          participantIds: string[];
+          note: string;
+        };
+      };
+      if (res.ok && json.expense) {
+        this.applyExtractedExpense(json.expense, 'pasted text');
+      } else {
+        applyOffline();
+      }
+    } catch {
+      applyOffline();
+    } finally {
+      this.captureBusy = false;
+      this.setProgress(false);
+      this.renderEditorModal();
+    }
   }
 
   private isTravelerInactive(t: { uid?: string; isFormer?: boolean }): boolean {
@@ -454,14 +704,31 @@ export class BalancesViewController {
     this.isEditingExisting = false;
     this.dayChosen = false;
     this.editorErrors = {};
+    this.showPasteText = false;
+    this.pasteText = '';
+    this.captureBusy = false;
+    this.captureMsg = '';
+    this.captureError = '';
+    this.uploadedReceiptName = '';
+    this.setProgress(false);
     closeManagedModal(this.modal);
   }
 
   private renderEditorModal(): void {
     const body = document.getElementById('expense-editor-body');
+    const footerEl = document.getElementById('expense-editor-footer');
+    const titleEl = document.getElementById('expense-editor-title');
+    const subEl = document.getElementById('expense-editor-subtitle');
     const trip = this.opts.getTrip();
     const draft = this.editingDraft;
     if (!body || !trip || !draft) return;
+
+    if (titleEl) titleEl.textContent = this.isEditingExisting ? 'Edit Expense' : 'Add Expense';
+    if (subEl) {
+      subEl.textContent = this.isEditingExisting
+        ? 'Adjust amount, payer, or how it is split.'
+        : 'Scan a bill, paste UPI/SMS text, or enter details manually.';
+    }
 
     const selectablePayers = this.getSelectablePayers(trip, draft);
     const selectableParticipants = this.getSelectableParticipants(trip, draft);
@@ -604,88 +871,133 @@ export class BalancesViewController {
     const amtErr = this.editorErrors['exp-ed-amount'] || '';
     const dayErr = this.editorErrors['exp-ed-day'] || '';
 
+    const captureHtml = !this.isEditingExisting
+      ? '<div class="wizard-hero-card editor-capture-card">' +
+          '<div class="wizard-dropzone" id="exp-ed-dropzone">' +
+            '<div class="wizard-dropzone-copy">' +
+              '<strong>Scan a bill or receipt</strong>' +
+              '<span>JPG, PNG, WebP (max 5 MB) · fills fields below to review before saving</span>' +
+            '</div>' +
+            `<label class="btn btn-primary btn-sm${this.captureBusy ? ' is-disabled' : ''}" for="exp-ed-receipt-input">${this.captureBusy ? 'Reading…' : '+ Upload'}</label>` +
+            `<input id="exp-ed-receipt-input" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only"${this.captureBusy ? ' disabled' : ''} />` +
+          '</div>' +
+          (this.uploadedReceiptName
+            ? '<div class="wizard-doc-chips mt-xs">' +
+                `<span class="wizard-doc-chip"><span>${escapeHtml(this.uploadedReceiptName)}</span></span>` +
+              '</div>'
+            : '') +
+          '<div class="wizard-bookings-toolbar mt-sm">' +
+            '<span class="wizard-sub-label">Or enter details</span>' +
+            '<div class="wizard-bookings-toolbar-btns">' +
+              `<button type="button" class="btn btn-sm btn-ghost" data-exp-action="toggle-paste">${this.showPasteText ? 'Hide paste' : 'Paste text'}</button>` +
+            '</div>' +
+          '</div>' +
+          (this.showPasteText
+            ? '<div class="wizard-paste-row mt-xs">' +
+                `<textarea id="exp-ed-paste-text" class="text-input wizard-paste-box" rows="2" maxlength="600" placeholder="e.g., Dinner 3400 UPI paid by Rohan, or paste a UPI/bank SMS…">${escapeHtml(this.pasteText)}</textarea>` +
+                `<button type="button" class="btn btn-sm btn-primary" data-exp-action="extract-paste"${this.captureBusy ? ' disabled' : ''}>Extract</button>` +
+              '</div>'
+            : '') +
+          (this.captureError
+            ? `<p class="wizard-field-error mt-xs" role="alert">${escapeHtml(this.captureError)}</p>`
+            : this.captureMsg
+              ? `<p class="ai-status-msg mt-xs" role="status" aria-live="polite">${escapeHtml(this.captureMsg)}</p>`
+              : '') +
+        '</div>'
+      : '';
+
     body.innerHTML =
-      '<div class="wizard-grid-2">' +
-        '<div class="form-field span-2">' +
-          '<label for="exp-ed-title">What was it for? <span class="req-star" aria-hidden="true">*</span></label>' +
-          `<input id="exp-ed-title" type="text" class="text-input${titleErr ? ' is-invalid' : ''}" maxlength="120" placeholder="e.g., Dinner, Cab, Tickets" value="${escapeHtml(draft.title)}" aria-invalid="${titleErr ? 'true' : 'false'}" />` +
-          (titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(titleErr)}</p>` : '') +
+      '<div class="wizard-canvas">' +
+        captureHtml +
+        '<div class="wizard-hero-card">' +
+          '<div class="wizard-grid-2">' +
+            '<div class="form-field span-2">' +
+              '<label for="exp-ed-title">What was it for? <span class="req-star" aria-hidden="true">*</span></label>' +
+              `<input id="exp-ed-title" type="text" class="text-input${titleErr ? ' is-invalid' : ''}" maxlength="120" placeholder="e.g., Dinner, Cab, Tickets" value="${escapeHtml(draft.title)}" aria-invalid="${titleErr ? 'true' : 'false'}" />` +
+              (titleErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(titleErr)}</p>` : '') +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="exp-ed-amount">Amount (₹) <span class="req-star" aria-hidden="true">*</span></label>' +
+              `<input id="exp-ed-amount" type="number" min="0" step="1" class="text-input tabular${amtErr ? ' is-invalid' : ''}" value="${draft.amount || ''}" placeholder="0" aria-invalid="${amtErr ? 'true' : 'false'}" />` +
+              (amtErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(amtErr)}</p>` : '') +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="exp-ed-mode">Payment Method</label>' +
+              '<select id="exp-ed-mode" class="form-select">' +
+                trip.paymentBuckets
+                  .map((b) => `<option value="${escapeHtml(b.id)}"${draft.paymentMode === b.id ? ' selected' : ''}>${escapeHtml(b.label)}</option>`)
+                  .join('') +
+              '</select>' +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="exp-ed-day">Day <span class="req-star" aria-hidden="true">*</span></label>' +
+              `<select id="exp-ed-day" class="form-select${dayErr ? ' is-invalid' : ''}" aria-invalid="${dayErr ? 'true' : 'false'}">${dayOpts}</select>` +
+              (dayErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(dayErr)}</p>` : '') +
+            '</div>' +
+            '<div class="form-field">' +
+              '<label for="exp-ed-cat">Category</label>' +
+              '<select id="exp-ed-cat" class="form-select">' +
+                trip.spendCategories
+                  .map((c) => `<option value="${escapeHtml(c.id)}"${draft.category === c.id ? ' selected' : ''}>${escapeHtml(c.label)}</option>`)
+                  .join('') +
+              '</select>' +
+            '</div>' +
+            linkedStopHtml +
+          '</div>' +
         '</div>' +
-        '<div class="form-field">' +
-          '<label for="exp-ed-amount">Amount (₹) <span class="req-star" aria-hidden="true">*</span></label>' +
-          `<input id="exp-ed-amount" type="number" min="0" step="1" class="text-input tabular${amtErr ? ' is-invalid' : ''}" value="${draft.amount || ''}" placeholder="0" aria-invalid="${amtErr ? 'true' : 'false'}" />` +
-          (amtErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(amtErr)}</p>` : '') +
-        '</div>' +
-        '<div class="form-field">' +
-          '<label for="exp-ed-mode">Payment Method</label>' +
-          '<select id="exp-ed-mode" class="form-select">' +
-            trip.paymentBuckets
-              .map((b) => `<option value="${escapeHtml(b.id)}"${draft.paymentMode === b.id ? ' selected' : ''}>${escapeHtml(b.label)}</option>`)
-              .join('') +
-          '</select>' +
-        '</div>' +
-        '<div class="form-field">' +
-          '<label for="exp-ed-day">Day <span class="req-star" aria-hidden="true">*</span></label>' +
-          `<select id="exp-ed-day" class="form-select${dayErr ? ' is-invalid' : ''}" aria-invalid="${dayErr ? 'true' : 'false'}">${dayOpts}</select>` +
-          (dayErr ? `<p class="wizard-field-error" role="alert">${escapeHtml(dayErr)}</p>` : '') +
-        '</div>' +
-        '<div class="form-field">' +
-          '<label for="exp-ed-cat">Category</label>' +
-          '<select id="exp-ed-cat" class="form-select">' +
-            trip.spendCategories
-              .map((c) => `<option value="${escapeHtml(c.id)}"${draft.category === c.id ? ' selected' : ''}>${escapeHtml(c.label)}</option>`)
-              .join('') +
-          '</select>' +
-        '</div>' +
-        linkedStopHtml +
-      '</div>' +
 
-      '<div class="exp-section-box mt-md">' +
-        '<div class="wizard-subhead">' +
-          '<span>Paid by</span>' +
-          `<button type="button" class="inline-disclosure-btn" data-exp-action="toggle-multi-payer">${this.multiPayerOpen ? 'Single payer' : 'Multiple payers'}</button>` +
+        '<div class="exp-section-box">' +
+          '<div class="wizard-subhead">' +
+            '<span>Paid by</span>' +
+            `<button type="button" class="inline-disclosure-btn" data-exp-action="toggle-multi-payer">${this.multiPayerOpen ? 'Single payer' : 'Multiple payers'}</button>` +
+          '</div>' +
+          payerSection +
         '</div>' +
-        payerSection +
-      '</div>' +
 
-      '<div class="exp-section-box mt-md">' +
-        '<div class="wizard-subhead"><span>Split between</span></div>' +
-        '<div class="phase-tabs exp-split-tabs mb-sm" role="tablist">' +
-          (
-            [
-              ['equal', 'Equal'],
-              ['selected', 'Select'],
-              ['exact', 'Exact ₹'],
-              ['shares', 'Shares'],
-            ] as Array<[SplitMode, string]>
-          )
-            .map(
-              ([mode, label]) =>
-                `<button type="button" class="phase-tab-btn${draft.splitMode === mode ? ' is-active' : ''}" data-exp-action="set-split-mode" data-mode="${mode}">${label}</button>`
+        '<div class="exp-section-box">' +
+          '<div class="wizard-subhead"><span>Split between</span></div>' +
+          '<div class="phase-tabs exp-split-tabs mb-sm" role="tablist">' +
+            (
+              [
+                ['equal', 'Equal'],
+                ['selected', 'Select'],
+                ['exact', 'Exact ₹'],
+                ['shares', 'Shares'],
+              ] as Array<[SplitMode, string]>
             )
-            .join('') +
+              .map(
+                ([mode, label]) =>
+                  `<button type="button" class="phase-tab-btn${draft.splitMode === mode ? ' is-active' : ''}" data-exp-action="set-split-mode" data-mode="${mode}">${label}</button>`
+              )
+              .join('') +
+          '</div>' +
+          splitSection +
         '</div>' +
-        splitSection +
-      '</div>' +
 
-      '<div class="form-field mt-md">' +
-        '<label for="exp-ed-note">Note (optional)</label>' +
-        `<input id="exp-ed-note" type="text" class="text-input" maxlength="240" placeholder="Add bill detail or reminder" value="${escapeHtml(draft.note || '')}" />` +
-      '</div>' +
-
-      (!validation.valid && validation.error
-        ? `<div class="wizard-error-bar mt-sm" id="exp-live-error" role="alert">${escapeHtml(validation.error)}</div>`
-        : '<div class="wizard-error-bar mt-sm is-hidden" id="exp-live-error" role="alert"></div>') +
-
-      '<div class="wizard-footer expense-editor-footer mt-md">' +
-        (this.isEditingExisting
-          ? '<button type="button" class="btn btn-sm btn-danger-outline" data-exp-action="delete-current">Delete</button>'
-          : '<span></span>') +
-        '<div class="expense-editor-footer-right">' +
-          '<button type="button" class="btn btn-sm btn-ghost" data-exp-action="close">Cancel</button>' +
-          '<button type="button" class="btn btn-sm btn-primary" data-exp-action="save-expense">Save Expense</button>' +
+        '<div class="form-field">' +
+          '<label for="exp-ed-note">Note (optional)</label>' +
+          `<input id="exp-ed-note" type="text" class="text-input" maxlength="240" placeholder="Add bill detail or reminder" value="${escapeHtml(draft.note || '')}" />` +
         '</div>' +
+
+        (!validation.valid && validation.error
+          ? `<div class="wizard-error-bar" id="exp-live-error" role="alert">${escapeHtml(validation.error)}</div>`
+          : '<div class="wizard-error-bar is-hidden" id="exp-live-error" role="alert"></div>') +
       '</div>';
+
+    if (footerEl) {
+      footerEl.innerHTML =
+        '<footer class="wizard-bottom-bar">' +
+          '<div class="wizard-bottom-inner editor-footer-inner">' +
+            (this.isEditingExisting
+              ? '<button type="button" class="btn btn-sm btn-danger-outline" data-exp-action="delete-current">Delete</button>'
+              : '<span></span>') +
+            '<div class="wizard-bottom-actions">' +
+              '<button type="button" class="btn btn-ghost" data-exp-action="close">Cancel</button>' +
+              `<button type="button" class="btn btn-primary" data-exp-action="save-expense"${this.captureBusy ? ' disabled' : ''}>Save Expense</button>` +
+            '</div>' +
+          '</div>' +
+        '</footer>';
+    }
   }
 
   private syncEditorFields(): void {
@@ -848,6 +1160,20 @@ export class BalancesViewController {
           this.closeEditor();
           return;
         }
+        if (action === 'toggle-paste') {
+          const pasteEl = document.getElementById('exp-ed-paste-text') as HTMLTextAreaElement | null;
+          if (pasteEl) this.pasteText = pasteEl.value;
+          this.syncEditorFields();
+          this.showPasteText = !this.showPasteText;
+          this.captureError = '';
+          this.renderEditorModal();
+          if (this.showPasteText) document.getElementById('exp-ed-paste-text')?.focus();
+          return;
+        }
+        if (action === 'extract-paste') {
+          void this.handlePasteExtract();
+          return;
+        }
         this.syncEditorFields();
 
         if (action === 'set-single-payer') {
@@ -978,6 +1304,10 @@ export class BalancesViewController {
     document.addEventListener('input', (e) => {
       const target = e.target as HTMLInputElement | null;
       if (!target || !this.modal?.contains(target) || !this.editingDraft) return;
+      if (target.id === 'exp-ed-paste-text') {
+        this.pasteText = target.value;
+        return;
+      }
       const trip = this.opts.getTrip();
       if (!trip) return;
       const draft = this.editingDraft;
@@ -1079,6 +1409,14 @@ export class BalancesViewController {
       const trip = this.opts.getTrip();
       if (!trip) return;
 
+      if (target.id === 'exp-ed-receipt-input') {
+        const inputEl = target as unknown as HTMLInputElement;
+        const file = inputEl.files?.[0];
+        if (file) void this.handleReceiptFile(file);
+        inputEl.value = '';
+        return;
+      }
+
       if (target.id === 'exp-ed-day') {
         this.syncEditorFields();
         if (this.dayChosen) delete this.editorErrors['exp-ed-day'];
@@ -1127,6 +1465,28 @@ export class BalancesViewController {
         }
         if (changed) this.renderEditorModal();
       }
+    });
+
+    this.modal?.addEventListener('dragover', (e) => {
+      const target = e.target as HTMLElement | null;
+      const dz = target?.closest('#exp-ed-dropzone');
+      if (!dz) return;
+      e.preventDefault();
+      dz.classList.add('is-dragover');
+    });
+    this.modal?.addEventListener('dragleave', (e) => {
+      const target = e.target as HTMLElement | null;
+      const dz = target?.closest('#exp-ed-dropzone');
+      if (dz && !dz.contains(e.relatedTarget as Node | null)) dz.classList.remove('is-dragover');
+    });
+    this.modal?.addEventListener('drop', (e) => {
+      const target = e.target as HTMLElement | null;
+      const dz = target?.closest('#exp-ed-dropzone');
+      if (!dz) return;
+      e.preventDefault();
+      dz.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) void this.handleReceiptFile(file);
     });
   }
 }

@@ -23,7 +23,7 @@ export { getHeaderIp, isOriginAllowed };
 
 const DEFAULT_PROJECT_ID = 'delta-manifest-dv85f';
 const MODEL_NAME = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
-const ALLOWED_MODES = new Set(['expense', 'wallet_scan', 'booking_parse', 'generate_trip_plan', 'text_to_trip']);
+const ALLOWED_MODES = new Set(['expense', 'wallet_scan', 'booking_parse', 'stop_parse', 'generate_trip_plan', 'text_to_trip']);
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_WALLET_DOC_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 const ALLOWED_SLOTS = new Set(['Morning', 'Afternoon', 'Evening', 'Night']);
@@ -173,6 +173,7 @@ export async function handleAiRequest(payload: unknown): Promise<AiHandlerResult
     if (mode === 'expense') return await runExpenseLogger(ai, reqObj);
     if (mode === 'wallet_scan') return await runWalletScan(ai, reqObj);
     if (mode === 'booking_parse') return await runBookingParse(ai, reqObj);
+    if (mode === 'stop_parse') return await runStopParse(ai, reqObj);
     if (mode === 'text_to_trip') return await runTextToTrip(ai, reqObj);
     return await runGenerateTripPlan(ai, reqObj);
   } catch (err) {
@@ -494,6 +495,85 @@ async function runBookingParse(ai: GoogleGenAI, reqObj: Record<string, unknown>)
     body: {
       summary: clampText(parsed.summary, 240) || `Found ${bookings.length} booking${bookings.length === 1 ? '' : 's'}.`,
       bookings,
+    },
+  };
+}
+
+async function runStopParse(ai: GoogleGenAI, reqObj: Record<string, unknown>): Promise<AiHandlerResult> {
+  const pastedText = clampText(reqObj.text, 2000);
+  const { part: imagePart, error: imgErr } = validateDocPart(reqObj.image, ALLOWED_MIME_TYPES, 'place screenshot');
+  if (imgErr) return { status: 400, body: { error: imgErr } };
+  if (!pastedText && !imagePart) {
+    return { status: 400, body: { error: 'Paste a place note/link or attach a screenshot first.' } };
+  }
+
+  const totalDays = safeInt(reqObj.totalDays, 1, 60, 14);
+  const activeDay = safeInt(reqObj.activeDay, 1, totalDays, 1);
+  const regionHint = clampText(reqObj.regionHint, 80);
+  const tripSummary = clampText(reqObj.tripSummary, 200) || 'Trip in India';
+
+  const promptText =
+    `Extract one itinerary stop / activity for this India trip: ${tripSummary}.\n` +
+    (regionHint ? `Current day region: ${regionHint}.\n` : '') +
+    `Active day: Day ${activeDay} of ${totalDays}.\n` +
+    `User input: ${pastedText || '(Screenshot attached with no text note)'}\n` +
+    'Return factual details only. Use 24-hour HH:MM strings for startTime and endTime if mentioned (else ""). ' +
+    'Use est=0 if no INR cost or ticket price is mentioned. Never invent prices or fake addresses.';
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  if (imagePart) parts.push(imagePart);
+  parts.push({ text: promptText });
+
+  const response = await generateWithRetry(() =>
+    ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: { parts },
+      config: {
+        systemInstruction:
+          'You are a concise travel itinerary stop parser. Extract the place or activity title, slot, optional HH:MM start/end time, optional INR cost estimate, brief note, and Google Maps query. Never invent missing details.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            slot: { type: Type.STRING, description: 'One of Morning, Afternoon, Evening, Night.' },
+            startTime: { type: Type.STRING, description: '24-hour HH:MM or empty string.' },
+            endTime: { type: Type.STRING, description: '24-hour HH:MM or empty string.' },
+            est: { type: Type.INTEGER },
+            desc: { type: Type.STRING },
+            mapQuery: { type: Type.STRING },
+            suggestedDay: { type: Type.INTEGER },
+          },
+          required: ['title', 'slot', 'startTime', 'endTime', 'est', 'desc', 'mapQuery', 'suggestedDay'],
+        },
+      },
+    })
+  );
+
+  const parsed = safeParseJson(response.text);
+  const title = clampText(parsed.title, 140);
+  if (!title) {
+    return { status: 200, body: { stop: null, summary: 'Could not detect a place or activity.' } };
+  }
+  const slotRaw = clampText(parsed.slot, 20);
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const startRaw = clampText(parsed.startTime, 5);
+  const endRaw = clampText(parsed.endTime, 5);
+
+  return {
+    status: 200,
+    body: {
+      stop: {
+        title,
+        slot: ALLOWED_SLOTS.has(slotRaw) ? slotRaw : 'Afternoon',
+        startTime: timeRe.test(startRaw) ? startRaw : '',
+        endTime: timeRe.test(endRaw) ? endRaw : '',
+        est: safeInt(parsed.est, 0, 50_000_000, 0),
+        desc: clampText(parsed.desc, 360),
+        mapQuery: clampText(parsed.mapQuery, 200) || title,
+        suggestedDay: safeInt(parsed.suggestedDay, 1, totalDays, activeDay),
+      },
     },
   };
 }
