@@ -5454,6 +5454,19 @@ import { TripWizardController } from './ui/tripWizard.ts';
   wireRovingTablist(document.querySelector('.budget-subtabs-bar') as HTMLElement | null);
   wireRovingTablist(document.querySelector('.group-subtabs') as HTMLElement | null);
 
+  const desktopMq = window.matchMedia('(min-width: 1024px)');
+  const syncDesktopFilterDrawerAria = (): void => {
+    const drawer = document.getElementById('itinerary-filter-drawer');
+    if (!drawer) return;
+    if (desktopMq.matches) {
+      drawer.setAttribute('aria-hidden', 'false');
+    } else if (!drawer.classList.contains('is-open')) {
+      drawer.setAttribute('aria-hidden', 'true');
+    }
+  };
+  syncDesktopFilterDrawerAria();
+  desktopMq.addEventListener?.('change', syncDesktopFilterDrawerAria);
+
   // Swipe-down-to-dismiss on Options (⋯) popover and every mobile bottom sheet modal
   wireSheetSwipeDismiss(
     document.getElementById('header-tools-popover'),

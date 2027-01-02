@@ -39,6 +39,7 @@
   </button>
 
   <div class="app-shell">
+    <div class="desktop-top-chrome">
     <!-- Compact 2-Row Header -->
     <header class="site-header">
       <div class="header-top">
@@ -171,6 +172,15 @@
         </div>
       </div>
     </header>
+
+    <!-- Clean 4-Tab Navigation -->
+    <nav class="main-tabs no-print is-hidden" id="main-tabs-nav" role="tablist" aria-label="Trip sections">
+      <button type="button" role="tab" id="tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="main-tab-btn is-active" data-app-action="switch-tab" data-tab="itinerary">Trip</button>
+      <button type="button" role="tab" id="tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="main-tab-btn" data-app-action="switch-tab" data-tab="logistics">Bookings</button>
+      <button type="button" role="tab" id="tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="main-tab-btn" data-app-action="switch-tab" data-tab="budget">Budget</button>
+      <button type="button" role="tab" id="tab-btn-group" aria-selected="false" aria-controls="panel-group" class="main-tab-btn" data-app-action="switch-tab" data-tab="group">Group <span class="tab-badge is-hidden" id="tab-badge-group">0</span></button>
+    </nav>
+    </div>
 
     <!-- Status Notices -->
     <div class="status-notice-bar is-offline no-print" id="offline-status-bar" role="status" aria-live="polite">
@@ -579,17 +589,10 @@
       </div>
     </section>
 
-    <!-- Clean 4-Tab Navigation -->
-    <nav class="main-tabs no-print is-hidden" id="main-tabs-nav" role="tablist" aria-label="Trip sections">
-      <button type="button" role="tab" id="tab-btn-itinerary" aria-selected="true" aria-controls="panel-itinerary" class="main-tab-btn is-active" data-app-action="switch-tab" data-tab="itinerary">Trip</button>
-      <button type="button" role="tab" id="tab-btn-logistics" aria-selected="false" aria-controls="panel-logistics" class="main-tab-btn" data-app-action="switch-tab" data-tab="logistics">Bookings</button>
-      <button type="button" role="tab" id="tab-btn-budget" aria-selected="false" aria-controls="panel-budget" class="main-tab-btn" data-app-action="switch-tab" data-tab="budget">Budget</button>
-      <button type="button" role="tab" id="tab-btn-group" aria-selected="false" aria-controls="panel-group" class="main-tab-btn" data-app-action="switch-tab" data-tab="group">Group <span class="tab-badge is-hidden" id="tab-badge-group">0</span></button>
-    </nav>
-
     <main id="main-content" tabindex="-1" class="print-order-root is-hidden">
       <!-- ==================== TAB 1: TRIP ==================== -->
       <section id="panel-itinerary" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-itinerary">
+        <div class="itinerary-desktop-grid">
         <div class="controls-block simple-controls no-print">
           <div class="simple-controls-top">
             <div class="day-strip" id="day-strip" role="navigation" aria-label="Select day"></div>
@@ -625,6 +628,7 @@
           </div>
         </div>
 
+        <div class="itinerary-main-col">
         <div id="itinerary-route-map-panel" class="route-map-panel no-print" aria-label="Route stop directory">
           <div class="route-map-scope-row" id="route-map-scope-row" role="group" aria-label="Route location"></div>
           <p class="route-map-status">Tap Maps on any stop for free turn-by-turn directions.</p>
@@ -632,6 +636,8 @@
         </div>
 
         <div id="itinerary-days-root"></div>
+        </div>
+        </div>
       </section>
 
       <!-- ==================== TAB 2: BOOKINGS ==================== -->
@@ -644,6 +650,7 @@
 
         <!-- Sub-Tab 1: Passes (Bookings & Tickets) -->
         <div id="bookings-subtab-passes" class="bookings-subtab-panel is-active" role="tabpanel" aria-labelledby="bookings-subtab-btn-passes">
+          <div class="bookings-passes-grid">
           <article class="section-card">
             <div class="wallet-head-row">
               <div class="section-head">
@@ -707,6 +714,7 @@
               </div>
             </div>
           </article>
+          </div>
         </div>
 
         <!-- Sub-Tab 2: Checklist -->
@@ -751,12 +759,7 @@
 
       <!-- ==================== TAB 3: BUDGET & WHO PAID WHAT ==================== -->
       <section id="panel-budget" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-budget">
-        <div class="segmented-bar budget-subtabs-bar no-print" role="tablist" aria-label="Budget sections">
-          <button type="button" role="tab" id="budget-subtab-btn-expenses" aria-selected="true" aria-controls="budget-subtab-expenses" class="segmented-btn is-active" data-app-action="switch-budget-subtab" data-subtab="expenses">Expenses</button>
-          <button type="button" role="tab" id="budget-subtab-btn-balances" aria-selected="false" aria-controls="budget-subtab-balances" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="balances">Balances</button>
-          <button type="button" role="tab" id="budget-subtab-btn-insights" aria-selected="false" aria-controls="budget-subtab-insights" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="insights">Insights</button>
-        </div>
-
+        <div class="budget-desktop-grid">
         <article class="section-card budget-hero-card">
           <div class="budget-kpi-head-row">
             <span class="kpi-label">Logged Spend</span>
@@ -809,6 +812,13 @@
           </div>
         </article>
 
+        <div class="budget-main-col">
+        <div class="segmented-bar budget-subtabs-bar no-print" role="tablist" aria-label="Budget sections">
+          <button type="button" role="tab" id="budget-subtab-btn-expenses" aria-selected="true" aria-controls="budget-subtab-expenses" class="segmented-btn is-active" data-app-action="switch-budget-subtab" data-subtab="expenses">Expenses</button>
+          <button type="button" role="tab" id="budget-subtab-btn-balances" aria-selected="false" aria-controls="budget-subtab-balances" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="balances">Balances</button>
+          <button type="button" role="tab" id="budget-subtab-btn-insights" aria-selected="false" aria-controls="budget-subtab-insights" class="segmented-btn" data-app-action="switch-budget-subtab" data-subtab="insights">Insights</button>
+        </div>
+
         <!-- Sub-Tab 1: Expenses (Splitwise ledger + Quick Add) -->
         <div id="budget-subtab-expenses" class="budget-subtab-panel is-active" role="tabpanel" aria-labelledby="budget-subtab-btn-expenses">
           <article class="section-card">
@@ -853,6 +863,7 @@
               <h2 class="section-title m-0">Spend Insights</h2>
               <p class="section-subtitle m-0">Daily pacing, categories &amp; payment split</p>
             </div>
+            <div class="budget-insights-grid">
             <div id="daily-spend-chart-card" class="is-hidden mt-md">
               <div class="spend-chart-wrap" id="daily-spend-chart-container"></div>
               <div class="spend-chart-legend">
@@ -861,6 +872,7 @@
                 <span><span class="spend-legend-dot is-over"></span>Over Est.</span>
               </div>
             </div>
+            <div class="budget-insights-side">
             <div class="category-breakdown-list mt-md" id="category-breakdown-list"></div>
             <div class="cash-split-grid mt-md" id="payment-buckets-root"></div>
             <div class="cash-buffer-control mt-md">
@@ -870,7 +882,11 @@
                 <input type="text" inputmode="numeric" id="island-cash-buffer" class="actual-input tabular" value="2000" />
               </div>
             </div>
+            </div>
+            </div>
           </article>
+        </div>
+        </div>
         </div>
       </section>
 
@@ -899,6 +915,7 @@
 
         <!-- Sub-Tab 1: Members & Roles -->
         <div id="group-subtab-members" class="group-subtab-panel is-active" role="tabpanel" aria-labelledby="group-subtab-btn-members">
+          <div class="group-members-grid">
           <div class="card group-card">
             <div id="cloud-signed-out-pane">
               <div class="wizard-info-box is-hidden" id="cloud-pending-invite-banner" role="status" aria-live="polite"></div>
@@ -962,6 +979,7 @@
             </div>
           </div>
 
+          <div class="group-members-side">
           <div class="card group-card join-trip-card is-hidden" id="cloud-join-card">
             <p class="cloud-code-label join-trip-eyebrow m-0">Join Another Trip</p>
             <p class="cloud-helper-note m-0 mt-xs">Have a private trip code or invite link? Enter it below to join.</p>
@@ -1013,6 +1031,8 @@
                 <div id="cloud-travelers-root" class="member-list mt-sm"></div>
               </div>
             </details>
+          </div>
+          </div>
           </div>
         </div>
 

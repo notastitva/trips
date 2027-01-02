@@ -74,4 +74,17 @@ Single source of truth for keeping buttons, checkboxes, inputs, segmented contro
 - Always use defined CSS custom properties from `:root` / `html[data-theme="dark"]` (`--ink`, `--surface`, `--surface-soft`, `--surface-warm`, `--md-surface-container-*`, `--md-primary-container`, `--md-on-primary-container`, `--md-error-container`, `--md-on-error-container`, `--muted`, `--subtle`, `--border`, `--border-strong`, `--teal`, `--teal-dark`, `--on-teal`, `--amber`, `--danger`, `--focus-ring`, `--space-1`…`--space-6`, `--md-spring-spatial-fast`, `--md-spring-spatial-default`, `--md-spring-effects`).
 - Never use undefined aliases like `var(--text)` or `var(--card)`, and never hardcode `#0d9488` for brand accents.
 
+---
+
+## 7. Desktop Workspace Layout (`>= 1024px`)
+
+- **Mobile-first preservation:** Layout wrappers (`.desktop-top-chrome`, `.itinerary-desktop-grid`, `.bookings-passes-grid`, `.budget-desktop-grid`, `.group-members-grid`) use `display: contents` below `1024px` so mobile (`< 768px`) and tablet (`768–1023px`) remain untouched.
+- **Unified Sticky Top Bar (`.desktop-top-chrome`):** Single-row translucent sticky header (`backdrop-filter: blur(14px)`, `scrollbar-gutter: stable` on `html`, `scroll-padding-top: 96px`) pairing trip title/meta (left), `.main-tabs` pill track (center), and sync chip + avatar (right).
+- **Two-Column Tab Workspaces:**
+  - **Trip:** Timeline / Map Directory (`minmax(0, 1fr)`) + sticky `320px` right rail (compact 2-col day jump grid, always-visible search, filter chips, `Map Directory`, `Show All Days`). Multi-day **Show All Days** and **Map Directory** shift to 2-column grids at `>= 1200px`.
+  - **Bookings:** Natural-width sub-tab pills; **Passes** side-by-side (`1.15fr` Bookings & Transit + sticky `0.85fr` Ticket Vault); **Checklist** capped at `1040px`; **Rules** 3-col at `>= 1280px` when `>= 3` items.
+  - **Budget:** Persistent sticky `360px` left KPI rail beside natural-width sub-tabs and active panel; **Insights** pairs chart and breakdown side-by-side.
+  - **Group:** Natural-width sub-tab pills; **Members** pairs active trip card (`1.2fr`) beside sticky `Join Another Trip` + `Trip Details & Permissions` (`320–380px`); **Conflicts / History / Offline** capped at `980px`.
+- **Print safety:** `@media print` collapses all desktop grid wrappers back to `display: block; position: static;`.
+
 
