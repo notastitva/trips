@@ -14091,11 +14091,11 @@ progress.m3-spinner:indeterminate {
   color: var(--ink);
 }
 
-/* Optional progressive disclosure pills — balanced left-to-right grid */
+/* Optional progressive disclosure pills — compact single-line scrollable row */
 .wizard-optional-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .wizard-optional-label {
@@ -14108,38 +14108,49 @@ progress.m3-spinner:indeterminate {
 }
 
 .wizard-optional-pills {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: var(--space-2);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  margin-inline: -16px;
+  padding: 2px 16px 4px;
+  scroll-padding-inline: 16px;
 }
 
-@media (max-width: 519px) {
-  .wizard-optional-pills:has(> :nth-child(3):last-child) > :nth-child(3) {
-    grid-column: 1 / -1;
-  }
+.wizard-optional-pills::-webkit-scrollbar {
+  display: none;
 }
 
-@media (min-width: 520px) {
-  .wizard-optional-pills:has(> :nth-child(3):last-child) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@media (min-width: 768px) {
+  .wizard-optional-pills {
+    margin-inline: 0;
+    padding: 2px 2px 4px;
+    scroll-padding-inline: 2px;
   }
 }
 
 .wizard-optional-pill {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-width: 0;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
   gap: 6px;
-  min-height: 44px;
+  min-height: 36px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--border-strong) 78%, transparent);
   background: var(--md-surface-container-lowest);
   color: var(--ink);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--md-elevation-1);
   transition:
@@ -14157,7 +14168,7 @@ progress.m3-spinner:indeterminate {
 
 .wizard-optional-pill:active {
   transform: scale(0.96);
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
 .wizard-optional-pill.is-active {
@@ -14166,21 +14177,13 @@ progress.m3-spinner:indeterminate {
   color: var(--md-on-primary-container);
 }
 
-.wizard-optional-pill > span:first-child {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .wizard-optional-meta {
   font-size: 11px;
   font-weight: 600;
   color: var(--subtle);
   padding-left: 6px;
   border-left: 1px solid color-mix(in oklab, var(--border-strong) 70%, transparent);
-  min-width: 0;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .wizard-optional-pill.is-active .wizard-optional-meta {
