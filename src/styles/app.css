@@ -15315,6 +15315,68 @@ progress.m3-spinner:indeterminate {
   }
 }
 
+/* ==========================================================================
+   Day <-> Night Theme Toggle Transition
+   Circular reveal via View Transitions API radiating from the toggle button,
+   with a soft color-fade fallback and instant switch for reduced motion.
+   ========================================================================== */
+@keyframes theme-reveal-expand {
+  from {
+    clip-path: circle(0px at var(--theme-vt-x, 90%) var(--theme-vt-y, 48px));
+  }
+  to {
+    clip-path: circle(var(--theme-vt-r, 150vmax) at var(--theme-vt-x, 90%) var(--theme-vt-y, 48px));
+  }
+}
+
+/* Capture crisp final snapshots without mid-fade element colors inside the wipe */
+html.is-theme-transitioning *,
+html.is-theme-transitioning *::before,
+html.is-theme-transitioning *::after {
+  transition: none !important;
+}
+
+html.is-theme-transitioning::view-transition-old(root),
+html.is-theme-transitioning::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.is-theme-transitioning::view-transition-old(root) {
+  z-index: 1;
+}
+
+html.is-theme-transitioning::view-transition-new(root) {
+  z-index: 9999;
+  animation: theme-reveal-expand 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Soft fade fallback for browsers without document.startViewTransition */
+html.is-theme-fading body,
+html.is-theme-fading .desktop-top-chrome,
+html.is-theme-fading .site-header,
+html.is-theme-fading .section-card,
+html.is-theme-fading .group-card,
+html.is-theme-fading .day-card,
+html.is-theme-fading .stop-row,
+html.is-theme-fading .tools-popover,
+html.is-theme-fading .mobile-bottom-nav,
+html.is-theme-fading .main-tabs {
+  transition:
+    background-color 320ms var(--md-spring-effects),
+    color 320ms var(--md-spring-effects),
+    border-color 320ms var(--md-spring-effects),
+    box-shadow 320ms var(--md-spring-effects) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
 
 
 

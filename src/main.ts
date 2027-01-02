@@ -3777,6 +3777,9 @@ import { TripWizardController } from './ui/tripWizard.ts';
   }
 
   /* ---------- Theme & Full Render ---------- */
+  let themeTransitionSeq = 0;
+  let activeThemeTransition: { skipTransition?: () => void } | null = null;
+
   function applyTheme(theme: 'light' | 'dark'): void {
     document.documentElement.setAttribute('data-theme', theme);
     storage.set(THEME_KEY, theme);
@@ -3784,6 +3787,71 @@ import { TripWizardController } from './ui/tripWizard.ts';
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#141311' : '#0a7c73');
     const lbl = document.getElementById('theme-toggle-label');
     if (lbl) lbl.textContent = theme === 'dark' ? 'Day' : 'Night';
+  }
+
+  function applyThemeWithTransition(theme: 'light' | 'dark', triggerEl?: HTMLElement | null): void {
+    const root = document.documentElement;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (reduceMotion) {
+      applyTheme(theme);
+      return;
+    }
+
+    const docWithVT = document as Document & {
+      startViewTransition?: (cb: () => void) => {
+        finished: Promise<void>;
+        ready: Promise<void>;
+        skipTransition?: () => void;
+      };
+    };
+
+    if (typeof docWithVT.startViewTransition !== 'function') {
+      const seq = ++themeTransitionSeq;
+      root.classList.add('is-theme-fading');
+      applyTheme(theme);
+      window.setTimeout(() => {
+        if (seq === themeTransitionSeq) root.classList.remove('is-theme-fading');
+      }, 360);
+      return;
+    }
+
+    const rect = triggerEl?.getBoundingClientRect();
+    const x = rect && (rect.width > 0 || rect.height > 0) ? rect.left + rect.width / 2 : window.innerWidth - 36;
+    const y = rect && (rect.width > 0 || rect.height > 0) ? rect.top + rect.height / 2 : 36;
+    const maxRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+
+    if (activeThemeTransition?.skipTransition) {
+      try {
+        activeThemeTransition.skipTransition();
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const seq = ++themeTransitionSeq;
+    root.style.setProperty('--theme-vt-x', `${Math.round(x)}px`);
+    root.style.setProperty('--theme-vt-y', `${Math.round(y)}px`);
+    root.style.setProperty('--theme-vt-r', `${Math.ceil(maxRadius)}px`);
+    root.classList.add('is-theme-transitioning');
+
+    const transition = docWithVT.startViewTransition(() => {
+      applyTheme(theme);
+    });
+    activeThemeTransition = transition;
+
+    void transition.finished.finally(() => {
+      if (seq === themeTransitionSeq) {
+        activeThemeTransition = null;
+        root.classList.remove('is-theme-transitioning');
+        root.style.removeProperty('--theme-vt-x');
+        root.style.removeProperty('--theme-vt-y');
+        root.style.removeProperty('--theme-vt-r');
+      }
+    });
   }
 
   function renderAll(): void {
@@ -4920,7 +4988,7 @@ import { TripWizardController } from './ui/tripWizard.ts';
     }
     if (action === 'toggle-theme') {
       const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-      applyTheme(cur);
+      applyThemeWithTransition(cur, btn);
       return;
     }
     if (action === 'install-pwa') {
